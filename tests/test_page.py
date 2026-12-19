@@ -57,3 +57,16 @@ def test_the_page_script_never_builds_markup_from_text() -> None:
     page = resources.files('docket_server').joinpath('page', 'index.html').read_text(encoding='utf-8')
     assert not re.search(r'\son[a-z]+\s*=', page)
     assert '<script>' not in page and '<style' not in page
+
+
+def test_the_page_names_its_files_by_their_contents(tmp_path) -> None:
+    import hashlib
+
+    with TestClient(create_app(tmp_path / 'docket.sqlite3')) as http:
+        page = http.get('/docket').text
+        for asset in ('app.js', 'style.css'):
+            body = http.get(f'/docket/{asset}').content
+            stamp = hashlib.sha256(body).hexdigest()[:12]
+            assert f'/docket/{asset}?v={stamp}"' in page, asset
+            # The fingerprinted address serves the same file.
+            assert http.get(f'/docket/{asset}?v={stamp}').content == body

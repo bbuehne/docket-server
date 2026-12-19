@@ -13,6 +13,7 @@ reaches another person's targets.
 import asyncio
 import contextlib
 import functools
+import hashlib
 import ipaddress
 import secrets
 import time
@@ -798,7 +799,16 @@ PAGE_HEADERS = {
 
 @functools.cache
 def page_bytes(name: str) -> bytes:
-    return resources.files(__package__).joinpath('page', name).read_bytes()
+    raw = resources.files(__package__).joinpath('page', name).read_bytes()
+    if name != 'index.html':
+        return raw
+    # The page names its script and stylesheet with a fingerprint of their
+    # contents, so a new version has a new address: no cache, Cloudflare's or
+    # a browser's, can then hand back the old one after a deploy.
+    for asset in ('app.js', 'style.css'):
+        stamp = hashlib.sha256(page_bytes(asset)).hexdigest()[:12]
+        raw = raw.replace(f'/docket/{asset}"'.encode(), f'/docket/{asset}?v={stamp}"'.encode())
+    return raw
 
 
 def page_file(name: str) -> Response:
