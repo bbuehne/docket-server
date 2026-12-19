@@ -248,11 +248,12 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 }
 
 .filters {
-  position: sticky; top: 3.2rem; z-index: 1;
-  background: var(--bg); padding: 0.5rem 0 0.6rem; margin-bottom: 0.5rem;
+  /* Scrolls away with the page: the dockets get the screen. */
+  padding: 0.5rem 0 0.4rem; margin-bottom: 0.5rem;
   border-bottom: 1px solid var(--line);
 }
-.filter-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-bottom: 0.4rem; }
+.filter-row { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: center; margin-bottom: 0.35rem; }
+.filters .quiet { padding: 0.2rem 0.6rem; font-size: 0.85rem; }
 .filter-row input[type="search"] { flex: 1 1 14rem; }
 .filters .check { display: flex; gap: 0.4rem; align-items: center; font-size: 0.9rem; }
 .filters .check input { width: auto; }
@@ -265,9 +266,13 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 .segmented button + button { border-left: 1px solid var(--line); }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 
-.project-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.project-chips {
+  /* One line, scrolled sideways, however many projects there are. */
+  display: flex; flex-wrap: nowrap; gap: 0.4rem; overflow-x: auto;
+  scrollbar-width: thin; padding-bottom: 0.2rem;
+}
 .project-chip {
-  flex: 0 0 auto; display: inline-flex; gap: 0.4rem; align-items: baseline;
+  flex: 0 0 auto; display: inline-flex; gap: 0.4rem; align-items: baseline; white-space: nowrap;
   padding: 0.2rem 0.7rem; border-radius: 999px; font-size: 0.85rem;
   border: 1px solid var(--pc, var(--line)); color: var(--pc, var(--text));
   background: color-mix(in srgb, var(--pc, transparent) 10%, transparent);
