@@ -139,3 +139,38 @@ the clear, so the server gets a certificate your devices trust:
 4. Open `https://192.168.1.20:7390/docket` on the phone.
 
 *Not yet checked.*
+
+## Notifications to a native iPhone or iPad app
+
+Only the holder of an app's Apple push key can notify that app, so this is
+for the server of whoever publishes the app. The docket page's own web
+notifications need none of this.
+
+1. In your Apple developer account, under Certificates, Identifiers &
+   Profiles, then Keys, make a key with Apple Push Notifications service
+   enabled. Download its `.p8` file (Apple offers it once) and note its Key
+   ID; your Team ID is under Membership.
+2. Put the `.p8` file beside `compose.yaml` as `apns/AuthKey.p8`, readable by
+   the container's user only: `sudo chown 999:999 apns/AuthKey.p8 && sudo
+   chmod 400 apns/AuthKey.p8`.
+3. Add a `compose.override.yaml` (kept out of git) that mounts it and names
+   the settings:
+
+   ```yaml
+   services:
+     docket:
+       volumes:
+         - ./apns/AuthKey.p8:/run/secrets/apns.p8:ro
+       environment:
+         DOCKET_APNS_KEY_FILE: /run/secrets/apns.p8
+         DOCKET_APNS_KEY_ID: ABC123DEFG
+         DOCKET_APNS_TEAM_ID: DEF123GHIJ
+         DOCKET_APNS_TOPIC: com.example.docket
+   ```
+
+4. `docker compose up -d`. The app registers its device token with
+   `PUT /v1/push/apns`, and gets a notification for each new question or
+   task, without its words unless it asked for them.
+
+Installed with uv instead: `serve --apns-key FILE --apns-key-id ID
+--apns-team-id ID --apns-topic BUNDLE`.

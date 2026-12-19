@@ -35,7 +35,7 @@ from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .models import Response as ResponseOut
 from .models import (API, Connected, ConnectIn, DeviceDecided, DeviceDecideIn, DeviceRequest, DeviceStarted,
                      DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
-                     Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
+                     ApnsDeviceIn, ApnsDeviceRemoveIn, Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
                      QueueIn, QueueTaken, RespondIn, ResolveIn, Responses, Settings, SettingsIn, SignedIn, SignInIn,
                      SignInMethods, Team, TeamMemberIn, TeamRemoveIn, TeamRetentionIn, Teams,
                      Targets)
@@ -642,6 +642,19 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(400, 'that is not the address of a browser push service')
         store.subscribe(key, body.endpoint, body.keys.p256dh, body.keys.auth, body.showText, public_base(request))
         return {'subscribed': True, 'showText': body.showText}
+
+    @app.put('/v1/push/apns', response_model=PushSubscribed)
+    def apns_register(body: ApnsDeviceIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        """A native app registering its device token with Apple's push service."""
+        if push.apns is None:
+            raise HTTPException(404, 'this server sends no native notifications: it has no Apple push key')
+        store.add_apns_device(key, body.deviceToken, body.environment, body.showText)
+        return {'subscribed': True, 'showText': body.showText}
+
+    @app.post('/v1/push/apns/remove', response_model=PushSubscribed)
+    def apns_remove(body: ApnsDeviceRemoveIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        store.remove_apns_device(key.person_id, body.deviceToken)
+        return {'subscribed': False, 'showText': False}
 
     @app.post('/v1/push/unsubscribe', response_model=PushSubscribed)
     def push_unsubscribe(body: PushUnsubscribeIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:

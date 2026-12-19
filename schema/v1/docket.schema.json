@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "cf4d38f74659e9f8",
+  "x-formats": "8493d0de2bfe77ce",
   "x-endpoints": [
     {
       "method": "POST",
@@ -65,6 +65,18 @@
       "path": "/v1/me",
       "request": null,
       "response": "#/$defs/Me"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/push/apns",
+      "request": "#/$defs/ApnsDeviceIn",
+      "response": "#/$defs/PushSubscribed"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push/apns/remove",
+      "request": "#/$defs/ApnsDeviceRemoveIn",
+      "response": "#/$defs/PushSubscribed"
     },
     {
       "method": "GET",
@@ -212,6 +224,51 @@
     "response": "#/$defs/Response"
   },
   "$defs": {
+    "ApnsDeviceIn": {
+      "additionalProperties": false,
+      "description": "A native app's device token from Apple, as hex; `environment` is\n`sandbox` for a development build, `production` otherwise.",
+      "properties": {
+        "deviceToken": {
+          "pattern": "^[0-9a-fA-F]{64,200}$",
+          "title": "Devicetoken",
+          "type": "string"
+        },
+        "environment": {
+          "default": "production",
+          "enum": [
+            "production",
+            "sandbox"
+          ],
+          "title": "Environment",
+          "type": "string"
+        },
+        "showText": {
+          "default": false,
+          "title": "Showtext",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deviceToken"
+      ],
+      "title": "ApnsDeviceIn",
+      "type": "object"
+    },
+    "ApnsDeviceRemoveIn": {
+      "additionalProperties": false,
+      "properties": {
+        "deviceToken": {
+          "pattern": "^[0-9a-fA-F]{64,200}$",
+          "title": "Devicetoken",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceToken"
+      ],
+      "title": "ApnsDeviceRemoveIn",
+      "type": "object"
+    },
     "ConnectIn": {
       "additionalProperties": false,
       "properties": {

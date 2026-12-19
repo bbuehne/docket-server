@@ -36,7 +36,8 @@ TYPES_FILE = 'docket.d.ts'
 INBOUND: tuple[type[BaseModel], ...] = (
     models.ConnectIn, models.QueueIn, models.OutcomeIn, models.RespondIn, models.ResolveIn, models.SettingsIn,
     models.SignInIn, models.DeviceStartIn, models.DeviceTokenIn, models.DeviceDecideIn, models.KeyNewIn,
-    models.PushSubscribeIn, models.PushUnsubscribeIn, models.SigningKeyIn, models.TeamMemberIn, models.TeamRemoveIn,
+    models.PushSubscribeIn, models.PushUnsubscribeIn, models.ApnsDeviceIn, models.ApnsDeviceRemoveIn,
+    models.SigningKeyIn, models.TeamMemberIn, models.TeamRemoveIn,
     models.TeamRetentionIn,
 )
 #: What the server sends back, and on the event stream.

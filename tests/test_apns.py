@@ -1,0 +1,149 @@
+"""Native app notifications through Apple's push service."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from typing import Any
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from fastapi.testclient import TestClient
+
+from docket_server import main
+from docket_server.apns import TOKEN_LIFETIME, ApnsSender
+from docket_server.app import create_app
+from docket_server.push import Pusher
+from docket_server.store import Store
+from test_server import Clock, World, make_key, question
+
+APPLE_KEY = ec.generate_private_key(ec.SECP256R1())
+KEY_PEM = APPLE_KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                  serialization.NoEncryption()).decode()
+TOKEN = 'a' * 64
+
+
+class FakeApple:
+    def __init__(self) -> None:
+        self.answer: tuple[int, str] = (200, '')
+        self.sent: list[dict[str, Any]] = []
+
+    def post(self, url: str, headers: dict[str, str], body: bytes) -> tuple[int, str]:
+        self.sent.append({'url': url, 'headers': headers, 'body': json.loads(body)})
+        return self.answer
+
+
+def sender(apple: FakeApple, clock: Clock | None = None) -> ApnsSender:
+    return ApnsSender(KEY_PEM, 'ABC123DEFG', 'DEF123GHIJ', 'com.example.docket', post=apple.post,
+                      now=clock or Clock())
+
+
+def test_a_request_is_what_apple_asks_for() -> None:
+    apple = FakeApple()
+    assert sender(apple).send(TOKEN, 'production', 'Docket', 'A question waits for you.') == 'sent'
+    request = apple.sent[0]
+    assert request['url'] == f'https://api.push.apple.com/3/device/{TOKEN}'
+    headers = request['headers']
+    assert headers['apns-topic'] == 'com.example.docket' and headers['apns-push-type'] == 'alert'
+    token = headers['authorization'].removeprefix('bearer ')
+    assert jwt.get_unverified_header(token) == {'alg': 'ES256', 'kid': 'ABC123DEFG', 'typ': 'JWT'}
+    claims = jwt.decode(token, APPLE_KEY.public_key(), algorithms=['ES256'], options={'verify_iat': False})
+    assert claims == {'iss': 'DEF123GHIJ', 'iat': 1_800_000_000}
+    assert request['body']['aps']['alert'] == {'title': 'Docket', 'body': 'A question waits for you.'}
+    sandbox = sender(apple)
+    sandbox.send(TOKEN, 'sandbox', 'Docket', 'x')
+    assert apple.sent[-1]['url'].startswith('https://api.sandbox.push.apple.com/3/device/')
+
+
+def test_the_provider_token_is_reused_then_made_afresh() -> None:
+    apple, clock = FakeApple(), Clock()
+    apns = sender(apple, clock)
+    first = apns.token()
+    clock.advance(TOKEN_LIFETIME - 1)
+    assert apns.token() == first, 'not more often than every 20 minutes'
+    clock.advance(2)
+    assert apns.token() != first, 'and well within the hour Apple allows'
+
+
+@pytest.mark.parametrize(('answer', 'result'), [((410, 'Unregistered'), 'gone'), ((400, 'BadDeviceToken'), 'gone'),
+                                                ((400, 'BadTopic'), 'failed'), ((503, 'ServiceUnavailable'), 'failed')])
+def test_apples_answers(answer: tuple[int, str], result: str) -> None:
+    apple = FakeApple()
+    apple.answer = answer
+    assert sender(apple).send(TOKEN, 'production', 'Docket', 'x') == result
+
+
+def test_settings_that_cannot_work_are_refused() -> None:
+    for bad in (dict(key_id='short'), dict(team_id='lower12345'), dict(topic='has space'), dict(key='not a key')):
+        args = dict(key=KEY_PEM, key_id='ABC123DEFG', team_id='DEF123GHIJ', topic='com.example.docket') | bad
+        with pytest.raises(ValueError):
+            ApnsSender(post=lambda *a: (200, ''), **args)
+
+
+@pytest.fixture
+def setup(tmp_path) -> Iterator[tuple[World, FakeApple, Store]]:
+    apple = FakeApple()
+    pusher = Pusher(Store(':memory:'), send=lambda **kwargs: None, apns=sender(apple))
+    app = create_app(tmp_path / 'docket.sqlite3', now=Clock(), pusher=pusher)
+    store: Store = app.state.store
+    barry = store.add_person('barry')
+    keys = {'session': make_key(store, barry, 'session', set(), 'desktop'),
+            'iphone': make_key(store, barry, 'client', {'see', 'answer'}, 'iPhone app')}
+    with TestClient(app) as http:
+        yield World(http=http, clock=Clock(), keys=keys), apple, store
+
+
+def queue_new(world: World, *items: dict) -> None:
+    target = world.http.post('/v1/targets', headers=world.as_('session'), json={
+        'tool': 'cc-docket', 'session': 's1', 'name': 'bookshelf', 'cwd': 'c', 'root': 'r', 'machine': 'm'}).json()['target']
+    world.http.put(f'/v1/targets/{target}/items', headers=world.as_('session'), json={'items': list(items)})
+
+
+def test_a_registered_app_is_told_of_new_items_without_their_words(setup) -> None:
+    world, apple, _ = setup
+    registered = world.http.put('/v1/push/apns', headers=world.as_('iphone'),
+                                json={'deviceToken': TOKEN.upper(), 'environment': 'sandbox'})
+    assert registered.json() == {'subscribed': True, 'showText': False}
+    queue_new(world, question('q1', 'Tabs or spaces?'))
+    assert len(apple.sent) == 1
+    assert apple.sent[0]['url'].endswith(f'/3/device/{TOKEN}') and 'sandbox' in apple.sent[0]['url']
+    assert apple.sent[0]['body']['aps']['alert']['body'] == 'A question waits for you.'
+
+
+def test_a_gone_device_is_dropped_and_a_revoked_key_stops_it(setup) -> None:
+    world, apple, store = setup
+    world.http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN, 'showText': True})
+    apple.answer = (410, 'Unregistered')
+    queue_new(world, question('q1'))
+    assert store.apns_devices_of(1) == []
+
+    world.http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
+    store.revoke_key(next(row['id'] for row in store.keys_of(1) if row['label'] == 'iPhone app'))
+    assert store.apns_devices_of(1) == []
+
+
+def test_a_server_without_an_apple_key_says_so(tmp_path) -> None:
+    app = create_app(tmp_path / 'db.sqlite3')
+    store: Store = app.state.store
+    key = make_key(store, store.add_person('barry'), 'client', {'see'}, 'iPhone app')
+    with TestClient(app) as http:
+        answer = http.put('/v1/push/apns', headers={'Authorization': f'Bearer {key}'}, json={'deviceToken': TOKEN})
+        assert answer.status_code == 404 and 'Apple push key' in answer.json()['detail']
+        bad = http.put('/v1/push/apns', headers={'Authorization': f'Bearer {key}'}, json={'deviceToken': 'xyz'})
+        assert bad.status_code == 422
+
+
+def test_serve_wants_all_four_apple_settings(tmp_path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr('uvicorn.run', lambda *args, **kwargs: pytest.fail('should not start'))
+    for name in ('DOCKET_APNS_KEY_FILE', 'DOCKET_APNS_KEY_ID', 'DOCKET_APNS_TEAM_ID', 'DOCKET_APNS_TOPIC'):
+        monkeypatch.delenv(name, raising=False)
+    db = str(tmp_path / 'db.sqlite3')
+    assert main(['--db', db, 'serve', '--port', '0', '--apns-key-id', 'ABC123DEFG']) == 1
+    assert 'missing: key file, team id, topic' in capsys.readouterr().err
+    key_file = tmp_path / 'AuthKey.p8'
+    key_file.write_text(KEY_PEM, encoding='utf-8')
+    assert main(['--db', db, 'serve', '--port', '0', '--apns-key', str(key_file), '--apns-key-id', 'nope',
+                 '--apns-team-id', 'DEF123GHIJ', '--apns-topic', 'com.example.docket']) == 1
+    assert 'key id' in capsys.readouterr().err

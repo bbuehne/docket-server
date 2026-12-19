@@ -257,6 +257,19 @@ class PushSubscribeIn(Strict):
     showText: bool = False
 
 
+class ApnsDeviceIn(Strict):
+    """A native app's device token from Apple, as hex; `environment` is
+    `sandbox` for a development build, `production` otherwise."""
+
+    deviceToken: Annotated[str, Field(pattern=r'^[0-9a-fA-F]{64,200}$')]
+    environment: Literal['production', 'sandbox'] = 'production'
+    showText: bool = False
+
+
+class ApnsDeviceRemoveIn(Strict):
+    deviceToken: Annotated[str, Field(pattern=r'^[0-9a-fA-F]{64,200}$')]
+
+
 class PushUnsubscribeIn(Strict):
     endpoint: Annotated[str, Field(min_length=1, max_length=2048)]
 

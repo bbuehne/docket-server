@@ -61,6 +61,14 @@ CREATE TABLE IF NOT EXISTS team_members (
   added_at REAL NOT NULL,
   PRIMARY KEY (team_id, person_id)
 );
+CREATE TABLE IF NOT EXISTS apns_devices (
+  token TEXT PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  key_id INTEGER NOT NULL REFERENCES keys(id),
+  environment TEXT NOT NULL CHECK (environment IN ('production', 'sandbox')),
+  show_text INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS server_settings (
   name TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -472,6 +480,27 @@ class Store:
     def drop_subscription(self, endpoint: str) -> None:
         """The push service says the subscription is gone."""
         self._run('DELETE FROM push_subscriptions WHERE endpoint = ?', (endpoint,))
+
+    def add_apns_device(self, key: Key, token: str, environment: str, show_text: bool) -> None:
+        """A native app's device token, held for the key it signed in with:
+        revoking that key ends its notifications."""
+        self._run('INSERT INTO apns_devices (token, person_id, key_id, environment, show_text, created_at)'
+                  ' VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET person_id = excluded.person_id,'
+                  ' key_id = excluded.key_id, environment = excluded.environment, show_text = excluded.show_text',
+                  (token.lower(), key.person_id, key.id, environment, int(show_text), self.now()))
+        self.audit('push.apns', person_id=key.person_id, key_id=key.id, detail={'environment': environment})
+
+    def remove_apns_device(self, person_id: int, token: str) -> None:
+        self._run('DELETE FROM apns_devices WHERE token = ? AND person_id = ?', (token.lower(), person_id))
+
+    def drop_apns_device(self, token: str) -> None:
+        """Apple says the device token is gone."""
+        self._run('DELETE FROM apns_devices WHERE token = ?', (token.lower(),))
+
+    def apns_devices_of(self, person_id: int) -> list[sqlite3.Row]:
+        return self._all(
+            'SELECT d.* FROM apns_devices d JOIN keys k ON k.id = d.key_id WHERE d.person_id = ?'
+            ' AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?)', (person_id, self.now()))
 
     def subscriptions_of(self, person_id: int) -> list[sqlite3.Row]:
         """A person's subscriptions whose keys still work."""

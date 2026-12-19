@@ -22,6 +22,7 @@ DOCKET_ACCESS_TEAM and DOCKET_ACCESS_AUD.
 from __future__ import annotations
 
 import argparse
+from typing import Any
 import getpass
 import ipaddress
 import os
@@ -103,6 +104,12 @@ def main(argv: list[str] | None = None) -> int:
                        help='sign in through Cloudflare Access: the Cloudflare One team name (or DOCKET_ACCESS_TEAM)')
     serve.add_argument('--access-aud', default=None,
                        help="the Access application's AUD tag (or DOCKET_ACCESS_AUD)")
+    serve.add_argument('--apns-key', default=None,
+                       help="notify a native app through Apple: its .p8 key file (or DOCKET_APNS_KEY_FILE); with "
+                            "--apns-key-id, --apns-team-id and --apns-topic (or DOCKET_APNS_KEY_ID, _TEAM_ID, _TOPIC)")
+    serve.add_argument('--apns-key-id', default=None)
+    serve.add_argument('--apns-team-id', default=None)
+    serve.add_argument('--apns-topic', default=None, help="the app's bundle id")
     serve.add_argument('--oidc-issuer', default=None,
                        help='sign in through an OpenID Connect provider: its issuer, https://... (or DOCKET_OIDC_ISSUER); '
                             'the client secret comes from DOCKET_OIDC_SECRET only')
@@ -323,6 +330,30 @@ def access_gate(args: argparse.Namespace) -> AccessGate | None | bool:
         return False
 
 
+def apns_sender(args: argparse.Namespace) -> Any:
+    """Apple's push service, when its four settings are given; None when
+    none is; False, having said why, when some are missing or wrong."""
+    given = {
+        'key file': args.apns_key or os.environ.get('DOCKET_APNS_KEY_FILE', '').strip(),
+        'key id': args.apns_key_id or os.environ.get('DOCKET_APNS_KEY_ID', '').strip(),
+        'team id': args.apns_team_id or os.environ.get('DOCKET_APNS_TEAM_ID', '').strip(),
+        'topic': args.apns_topic or os.environ.get('DOCKET_APNS_TOPIC', '').strip(),
+    }
+    if not any(given.values()):
+        return None
+    missing = [name for name, value in given.items() if not value]
+    if missing:
+        print(f"Apple push needs all four settings; missing: {', '.join(missing)}.", file=sys.stderr)
+        return False
+    from .apns import ApnsSender
+
+    try:
+        return ApnsSender.from_file(given['key file'], given['key id'], given['team id'], given['topic'])
+    except (OSError, ValueError) as error:
+        print(f'Apple push: {error}.', file=sys.stderr)
+        return False
+
+
 def oidc_provider(args: argparse.Namespace) -> OidcProvider | None | bool:
     """The OpenID Connect provider, when its issuer is given; None when not;
     False, having said why, when the rest is missing."""
@@ -373,12 +404,19 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
     provider = oidc_provider(args)
     if provider is False:
         return 1
+    apple = apns_sender(args)
+    if apple is False:
+        return 1
 
     import uvicorn
 
     from .app import create_app
 
-    uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None),
+    from .push import Pusher
+    from .store import Store as _Store
+
+    pusher = Pusher(_Store(':memory:'), apns=apple or None)
+    uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None, pusher=pusher),
                 host=args.host, port=port,
                 ssl_certfile=args.tls_cert, ssl_keyfile=args.tls_key, log_level='info')
     return 0

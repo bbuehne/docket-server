@@ -11,6 +11,7 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.168.3",
+    "httpx2[http2]>=2.0.0",
     "pyjwt[crypto]>=2.10",
     "pywebpush>=2.0",
     "uvicorn[standard]>=0.58.0",

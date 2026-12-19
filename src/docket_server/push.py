@@ -77,8 +77,11 @@ class Pusher:
     """Sends a person's notifications. `send` is pywebpush's webpush, or a
     stand-in for tests."""
 
-    def __init__(self, store: Store, send: Callable[..., Any] | None = None, contact: str | None = None) -> None:
+    def __init__(self, store: Store, send: Callable[..., Any] | None = None, contact: str | None = None,
+                 apns: Any = None) -> None:
         self.store = store
+        #: An ApnsSender when this server notifies a native app; None otherwise.
+        self.apns = apns
         #: Who the push services may contact about this server's messages
         #: (the VAPID `sub`): DOCKET_PUSH_CONTACT, a mailto: or https: address;
         #: else the server's own https address; else a placeholder.
@@ -88,6 +91,19 @@ class Pusher:
 
             send = webpush
         self.send = send
+
+    def notify_apps(self, person_id: int, waiting: list[dict[str, Any]], where: str) -> int:
+        """The same notification to the person's native apps, through Apple."""
+        if self.apns is None:
+            return 0
+        sent = 0
+        for row in self.store.apns_devices_of(person_id):
+            message = what_waits(waiting, where, bool(row['show_text']))
+            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'])
+            if result == 'gone':
+                self.store.drop_apns_device(row['token'])
+            sent += result == 'sent'
+        return sent
 
     def private_key(self) -> str:
         return self.store.setting('vapid_private_key', _new_vapid_key)
@@ -112,8 +128,10 @@ class Pusher:
         waiting = list(items)
         if not waiting:
             return 0
+        sent = self.notify_apps(person_id, waiting, where)
+        if not self.store.subscriptions_of(person_id):
+            return sent
         vapid = Vapid02.from_der(self.private_key().encode('ascii'))
-        sent = 0
         for row in self.store.subscriptions_of(person_id):
             if not is_push_service(row['endpoint']):
                 self.store.drop_subscription(row['endpoint'])

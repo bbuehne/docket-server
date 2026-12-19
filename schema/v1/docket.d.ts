@@ -5,7 +5,23 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "cf4d38f74659e9f8"
+export declare const FORMATS: "8493d0de2bfe77ce"
+
+/**
+ * A native app's device token from Apple, as hex; `environment` is
+ * `sandbox` for a development build, `production` otherwise.
+ */
+export interface ApnsDeviceIn {
+  /** @pattern ^[0-9a-fA-F]{64,200}$ */
+  deviceToken: string
+  environment?: "production" | "sandbox"
+  showText?: boolean
+}
+
+export interface ApnsDeviceRemoveIn {
+  /** @pattern ^[0-9a-fA-F]{64,200}$ */
+  deviceToken: string
+}
 
 export interface ConnectIn {
   api?: number
