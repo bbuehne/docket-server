@@ -1,0 +1,13 @@
+.venv
+.git
+.beads
+.agents
+.claude
+.codex
+**/__pycache__
+*.sqlite3
+*.sqlite3-*
+tests
+schema
+docs
+graphify-out

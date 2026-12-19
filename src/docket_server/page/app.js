@@ -1,0 +1,1276 @@
+// The docket page: a person's queue from every session, on a phone or any
+// browser, with the same controls as CC-Docket's pane.
+//
+// Everything an item says was written by a model, and is shown as text only:
+// this file never builds HTML from strings, never follows a link from an item,
+// and never runs anything it is sent. (tests/test_page.py refuses every way
+// of writing markup into the page.)
+
+'use strict';
+
+const CLIENT = 'docket page';
+const KEY_STORE = 'docket.key';
+
+const state = {
+  key: null,            // a pasted key, sent in a header; null when signed in by password
+  signedIn: false,      // signed in by password: the key is in a cookie this script never sees
+  targets: new Map(),   // target id -> target, with its items
+  review: [],           // responses held for the person's review
+  latest: new Map(),    // "target/item" -> the newest response to it
+  drafts: new Map(),    // "target/item" -> { text, picks } the person is composing
+  busy: new Set(),      // "target/item" with a request on its way
+  errors: new Map(),    // "target/item" -> a refusal to show under the item
+  cards: new Map(),     // "target/item" -> { signature, node }: cards kept across renders
+  stream: null,         // the AbortController of the open event stream
+  live: false,          // whether the stream is connected now
+  signing: null,        // { pair, fingerprint } once this device's signing key is registered
+  signingReady: null,   // the registration under way, for what must wait for it
+};
+
+// -- small helpers ---------------------------------------------------------
+
+function el(tag, props, children) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (name === 'class') node.className = value;
+    else if (name === 'text') node.textContent = String(value);
+    else if (name.startsWith('on')) node.addEventListener(name.slice(2), value);
+    else node.setAttribute(name, value === true ? '' : String(value));
+  }
+  for (const child of [].concat(children || [])) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const $ = id => document.getElementById(id);
+const keyOf = (target, item) => `${target}/${item}`;
+const asText = value => (value === undefined || value === null ? '' : String(value));
+const optionLabel = option => asText(option && typeof option === 'object' ? (option.label ?? option.text ?? '') : option);
+
+function toMillis(when) {
+  if (typeof when === 'number') return when > 1e12 ? when : when * 1000;
+  if (typeof when === 'string') {
+    const parsed = Date.parse(when);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+function ago(when) {
+  const at = toMillis(when);
+  if (at === null) return '';
+  const seconds = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (seconds < 60) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} days ago`;
+}
+
+function said(response) {
+  const body = response.body || {};
+  const words = asText(body.text).trim();
+  // A follow-up keeps what the first response carried: say it the same way.
+  let action = response.action;
+  if (action === 'followup') {
+    action = typeof body.isDone === 'boolean' ? 'finish' : typeof body.isDeferred === 'boolean' ? 'defer'
+      : body.group ? 'send' : 'answer';
+  }
+  switch (action) {
+    case 'finish':
+      return (body.isDone ? 'Done' : "Can't do it") + (words ? `: ${words}` : '');
+    case 'defer':
+      return body.isDeferred ? 'Set aside' : 'Brought back';
+    case 'discuss':
+      return "Let's discuss";
+    case 'send':
+      return 'Send what I have';
+    default: {
+      const picked = (body.choices || []).map(asText).join(', ');
+      return [picked, words].filter(Boolean).join(' — ');
+    }
+  }
+}
+
+// -- talking to the server ---------------------------------------------------
+
+class Refused extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+const connected = () => state.key !== null || state.signedIn;
+
+// A pasted key goes in a header and the cookie stays out; signed in by
+// password, the browser sends its cookie, to this server only.
+function credentialsOf() {
+  return state.key
+    ? { headers: { Authorization: `Bearer ${state.key}` }, credentials: 'omit' }
+    : { headers: {}, credentials: 'same-origin' };
+}
+
+async function call(method, path, body, quiet) {
+  const how = credentialsOf();
+  const answer = await fetch(path, {
+    method,
+    headers: {
+      ...how.headers,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+    credentials: how.credentials,
+    referrerPolicy: 'no-referrer',
+  });
+  if (answer.status === 401 && !quiet) {
+    signOut(state.key ? 'The server no longer accepts this key. Paste another.' : 'Signed out. Sign in again.');
+    throw new Refused(401, 'unknown, revoked or expired key');
+  }
+  let data = null;
+  try {
+    data = await answer.json();
+  } catch {
+    data = null;
+  }
+  if (!answer.ok) {
+    const detail = data && data.detail;
+    throw new Refused(answer.status, typeof detail === 'string' ? detail : `The server answered ${answer.status}.`);
+  }
+  return data;
+}
+
+async function loadAll() {
+  const [listed, held] = await Promise.all([call('GET', '/v1/targets'), call('GET', '/v1/review')]);
+  state.targets = new Map(listed.targets.map(target => [target.id, target]));
+  state.review = held.responses;
+  for (const response of held.responses) note(response);
+  render();
+}
+
+// What became of each item's newest response. The stream tells of every
+// change in order, so while it is live it alone moves this on: the reply to a
+// POST can arrive after the stream has told of later states, and would undo
+// them. A reply counts only while the stream is down, until it reconnects and
+// everything is read again.
+function note(response) {
+  const key = keyOf(response.target, response.item);
+  const known = state.latest.get(key);
+  if (!known || known.id === response.id || (response.receivedAt ?? 0) >= (known.receivedAt ?? 0)) {
+    state.latest.set(key, response);
+  }
+}
+
+function heldAgain(response) {
+  state.review = state.review.filter(one => one.id !== response.id);
+  if (response.state === 'review') state.review.push(response);
+}
+
+function fromReply(response) {
+  if (state.live) return;
+  note(response);
+  heldAgain(response);
+}
+
+// The live connection. EventSource can't send a key in a header, so the stream
+// is read with fetch. After any gap, everything is read again: events missed
+// while away are not replayed.
+async function listen() {
+  if (state.stream) state.stream.abort();
+  const stop = new AbortController();
+  state.stream = stop;
+  let wait = 1000;
+  while (!stop.signal.aborted && connected()) {
+    try {
+      const how = credentialsOf();
+      const answer = await fetch('/v1/events', {
+        headers: how.headers,
+        cache: 'no-store',
+        credentials: how.credentials,
+        signal: stop.signal,
+      });
+      if (answer.status === 401) {
+        signOut(state.key ? 'The server no longer accepts this key. Paste another.' : 'Signed out. Sign in again.');
+        return;
+      }
+      if (!answer.ok || !answer.body) throw new Error(`events: ${answer.status}`);
+      const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value.replace(/\r\n?/g, '\n');
+        let cut;
+        while ((cut = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, cut);
+          buffer = buffer.slice(cut + 2);
+          const event = parseEvent(block);
+          if (event.name === 'hello') {
+            wait = 1000;
+            await loadAll();
+            state.live = true;
+            showLink('live', 'Live');
+          } else if (event.name) {
+            handle(event.name, event.data);
+          }
+        }
+      }
+      throw new Error('events: the stream ended');
+    } catch (error) {
+      state.live = false;
+      if (stop.signal.aborted) return;
+      showLink('down', `Reconnecting in ${Math.round(wait / 1000)} s`);
+      await new Promise(resolve => setTimeout(resolve, wait));
+      wait = Math.min(wait * 2, 30000);
+    }
+  }
+}
+
+function parseEvent(block) {
+  let name = '';
+  const data = [];
+  for (const line of block.split('\n')) {
+    if (line.startsWith(':')) continue;
+    const colon = line.indexOf(':');
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
+    if (field === 'event') name = value;
+    else if (field === 'data') data.push(value);
+  }
+  let parsed = null;
+  try {
+    parsed = data.length ? JSON.parse(data.join('\n')) : null;
+  } catch {
+    parsed = null;
+  }
+  return { name, data: parsed };
+}
+
+function handle(name, data) {
+  if (!data) return;
+  if (name === 'target') {
+    const known = state.targets.get(data.id);
+    state.targets.set(data.id, { ...(known || { items: [] }), ...data });
+  } else if (name === 'queue') {
+    const known = state.targets.get(data.target);
+    if (!known) {
+      loadAll().catch(() => {});
+      return;
+    }
+    known.items = data.items;
+  } else if (name === 'response') {
+    note(data);
+    heldAgain(data);
+  }
+  render();
+}
+
+// -- what the person does -------------------------------------------------------
+
+async function respond(target, item, action, extra) {
+  const key = keyOf(target.id, item.id);
+  if (state.busy.has(key)) return;
+  state.busy.add(key);
+  state.errors.delete(key);
+  render();
+  try {
+    const body = await signed(target.id, item.id, {
+      action,
+      itemRevision: item.revision,
+      client: CLIENT,
+      sentAt: Date.now() / 1000,
+      ...extra,
+    });
+    const response = await call('POST', `/v1/targets/${encodeURIComponent(target.id)}/items/${encodeURIComponent(item.id)}/responses`, body);
+    fromReply(response);
+    if (action === 'answer' || action === 'finish') state.drafts.delete(key);
+  } catch (error) {
+    state.errors.set(key, error.message);
+  } finally {
+    state.busy.delete(key);
+    render();
+  }
+}
+
+// An item Claude moved on from: say what it went with, and send the person's
+// answer as a correction only once they confirm, as the pane does.
+function confirmCorrection(item) {
+  if (item.status !== 'assumed') return { ok: true, extra: {} };
+  const went = asText((item.meta || {}).assumption);
+  const ok = window.confirm(
+    `Claude already moved on from this${went ? `, going with: ${went}` : ''}. ` +
+    'It may have built on that. Send yours as a correction?');
+  return { ok, extra: { asCorrection: true } };
+}
+
+function answer(target, item, choices, text) {
+  const { ok, extra } = confirmCorrection(item);
+  if (!ok) return;
+  respond(target, item, 'answer', { choices, text, ...extra });
+}
+
+async function resolve(response, decision) {
+  const key = `review/${response.id}`;
+  if (state.busy.has(key)) return;
+  state.busy.add(key);
+  state.errors.delete(key);
+  render();
+  try {
+    const settled = await call('POST', `/v1/responses/${encodeURIComponent(response.id)}/resolve`,
+      decision === 'send' ? await signedResend(response) : { decision });
+    fromReply(settled);
+  } catch (error) {
+    state.errors.set(key, error.message);
+  } finally {
+    state.busy.delete(key);
+    render();
+  }
+}
+
+// -- drawing ------------------------------------------------------------------
+
+function showLink(kind, words) {
+  const link = $('link');
+  link.className = `link ${kind}`;
+  link.textContent = words;
+}
+
+const STATE_WORDS = {
+  pending: ['Sent. Waiting for the session to take it.', ''],
+  delivered: ['With the session.', ''],
+  accepted: ['Applied.', 'good'],
+  review: ['Held for your review.', 'warn'],
+};
+
+function responseNote(response) {
+  if (!response) return null;
+  const words = STATE_WORDS[response.state];
+  if (!words) return null;
+  const from = response.client === CLIENT ? 'You' : asText(response.client);
+  const reason = response.state === 'review' && response.reason ? ` ${asText(response.reason)}` : '';
+  return el('p', { class: `note ${words[1]}` }, `${from}: ${said(response)}. ${words[0]}${reason}`);
+}
+
+function drawItem(target, item) {
+  const key = keyOf(target.id, item.id);
+  const content = item.content || {};
+  const meta = item.meta || {};
+  const busy = state.busy.has(key);
+  const draft = state.drafts.get(key) || { text: '', picks: [] };
+  state.drafts.set(key, draft);
+  const assumed = item.status === 'assumed';
+  const deferred = meta.isDeferred === true;
+
+  const chips = [];
+  if (meta.priority) chips.push(el('span', { class: `chip ${asText(meta.priority)}`, text: asText(meta.priority) }));
+  if (meta.ifUnanswered === 'blocked') chips.push(el('span', { class: 'chip blocked', text: meta.blocks ? `blocks ${asText(meta.blocks)}` : 'blocked' }));
+  else if (meta.ifUnanswered === 'wait') chips.push(el('span', { class: 'chip wait', text: meta.blocks ? `waits: ${asText(meta.blocks)}` : 'waits' }));
+  if (item.kind === 'task') chips.push(el('span', { class: 'chip', text: 'for you to do' }));
+  if (deferred) chips.push(el('span', { class: 'chip', text: 'set aside' }));
+  if (meta.askedBy) chips.push(el('span', { class: 'chip', text: `asked by ${asText(meta.askedBy)}` }));
+  if (meta.askedAt) chips.push(el('span', { class: 'chip', text: ago(meta.askedAt) }));
+
+  const parts = [
+    el('p', { class: 'title', text: item.title }),
+    chips.length ? el('div', { class: 'chips' }, chips) : null,
+  ];
+  if (content.context) parts.push(el('p', { class: 'text', text: content.context }));
+  if (assumed) {
+    parts.push(el('p', { class: 'note warn', text: `Claude moved on${meta.assumption ? `, going with: ${asText(meta.assumption)}` : '.'}` }));
+  }
+  if (meta.recommend) {
+    parts.push(el('p', { class: 'muted', text: `Claude would pick: ${asText(meta.recommend)}${meta.because ? ` — ${asText(meta.because)}` : ''}` }));
+  }
+  if (meta.heldAnswer) {
+    parts.push(el('p', { class: 'note', text: `Held in its group: ${asText(meta.heldAnswer)}` }));
+  }
+
+  if (item.kind === 'task') {
+    const steps = Array.isArray(content.steps) ? content.steps : [];
+    if (steps.length) parts.push(el('ol', { class: 'steps' }, steps.map(step => el('li', { text: asText(step) }))));
+    if (content.check) parts.push(el('p', { class: 'muted', text: `Claude will check: ${asText(content.check)}` }));
+  }
+
+  // The controls.
+  const text = el('textarea', {
+    placeholder: item.kind === 'task' ? 'A note, if you cannot do it (optional)' : 'Or write an answer',
+    'aria-label': item.kind === 'task' ? 'Note' : 'Your answer',
+    oninput: event => { draft.text = event.target.value; },
+  });
+  text.value = draft.text;
+  text.dataset.focus = `${key}/text`;
+
+  if (item.kind === 'question') {
+    const options = (Array.isArray(content.options) ? content.options : []).map(optionLabel).filter(Boolean);
+    const isMulti = content.isMulti === true;
+    const recommended = asText(meta.recommend);
+    if (options.length) {
+      parts.push(el('div', { class: 'options' }, options.map(label => {
+        const picked = draft.picks.includes(label);
+        return el('button', {
+          type: 'button',
+          class: `option${picked ? ' picked' : ''}${label === recommended ? ' recommended' : ''}`,
+          'aria-pressed': isMulti ? String(picked) : undefined,
+          disabled: busy,
+          text: label,
+          onclick: () => {
+            if (!isMulti) {
+              answer(target, item, [label], draft.text.trim());
+              return;
+            }
+            draft.picks = picked ? draft.picks.filter(one => one !== label) : draft.picks.concat([label]);
+            render();
+          },
+        });
+      })));
+    }
+    parts.push(text);
+    parts.push(el('div', { class: 'row' }, [
+      el('button', {
+        type: 'button',
+        disabled: busy,
+        text: isMulti && options.length ? 'Send' : 'Send answer',
+        onclick: () => {
+          const words = draft.text.trim();
+          const picks = isMulti ? draft.picks.slice() : [];
+          if (!picks.length && !words) {
+            state.errors.set(key, isMulti ? 'Pick at least one option, or write an answer.' : 'Write an answer, or press an option.');
+            render();
+            return;
+          }
+          answer(target, item, picks, words);
+        },
+      }),
+    ]));
+  } else if (item.kind === 'task') {
+    parts.push(text);
+    parts.push(el('div', { class: 'row' }, [
+      el('button', { type: 'button', disabled: busy, text: 'Done', onclick: () => respond(target, item, 'finish', { isDone: true, text: draft.text.trim() }) }),
+      el('button', { type: 'button', class: 'quiet', disabled: busy, text: "Can't do it", onclick: () => respond(target, item, 'finish', { isDone: false, text: draft.text.trim() }) }),
+    ]));
+  } else {
+    parts.push(el('p', { class: 'muted', text: `This page doesn't know "${asText(item.kind)}" items. Its content:` }));
+    parts.push(el('pre', { class: 'text', text: JSON.stringify(content, null, 2) }));
+  }
+
+  const secondary = [
+    el('button', {
+      type: 'button',
+      class: 'quiet',
+      disabled: busy,
+      text: "Let's discuss",
+      onclick: () => respond(target, item, 'discuss', assumed ? { asCorrection: true } : {}),
+    }),
+  ];
+  if (!assumed && (item.kind === 'question' || item.kind === 'task')) {
+    secondary.push(el('button', {
+      type: 'button',
+      class: 'quiet',
+      disabled: busy,
+      text: deferred ? 'Bring back' : 'Defer',
+      onclick: () => respond(target, item, 'defer', { isDeferred: !deferred }),
+    }));
+  }
+  parts.push(el('div', { class: 'row' }, secondary));
+
+  const after = responseNote(state.latest.get(key));
+  if (after) parts.push(after);
+  if (busy) parts.push(el('p', { class: 'muted', text: 'Sending…' }));
+  const refusal = state.errors.get(key);
+  if (refusal) parts.push(el('p', { class: 'note bad', role: 'alert', text: refusal }));
+
+  return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
+}
+
+// A card is rebuilt only when what it shows changed, so a box being typed in
+// keeps its focus while other items come and go.
+function card(target, item) {
+  const key = keyOf(target.id, item.id);
+  const draft = state.drafts.get(key);
+  const signature = JSON.stringify([
+    item, state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
+    draft ? draft.picks : [], Math.floor(Date.now() / 60000),
+  ]);
+  const kept = state.cards.get(key);
+  if (kept && kept.signature === signature) return kept.node;
+  const node = drawItem(target, item);
+  state.cards.set(key, { signature, node });
+  return node;
+}
+
+function drawGroup(target, name, items) {
+  const open = items.find(item => {
+    const latest = state.latest.get(keyOf(target.id, item.id));
+    return item.status === 'open' && !(latest && (latest.state === 'pending' || latest.state === 'delivered'));
+  });
+  const head = el('div', { class: 'group-head' }, [
+    el('span', { text: `Group: ${name}` }),
+    el('button', {
+      type: 'button',
+      class: 'quiet',
+      disabled: !open,
+      text: 'Send what I have',
+      onclick: () => respond(target, open, 'send', { group: name }),
+    }),
+  ]);
+  return el('div', { class: 'group' }, [head, ...items.map(item => card(target, item))]);
+}
+
+function drawTarget(target) {
+  const items = Array.isArray(target.items) ? target.items : [];
+  const where = [asText(target.machine), asText(target.repoRoot || target.root)].filter(Boolean).join(' · ');
+  const children = [
+    el('h2', {}, [
+      el('span', { text: target.name || target.id }),
+      el('span', { class: 'where', text: where + (target.endedAt ? ' · ended' : '') }),
+    ]),
+  ];
+  const seen = new Set();
+  for (const item of items) {
+    const group = asText((item.meta || {}).group);
+    if (!group) {
+      children.push(card(target, item));
+    } else if (!seen.has(group)) {
+      seen.add(group);
+      children.push(drawGroup(target, group, items.filter(one => asText((one.meta || {}).group) === group)));
+    }
+  }
+  return el('section', { class: `session${target.endedAt ? ' ended' : ''}` }, children);
+}
+
+function drawHeld(response) {
+  const target = state.targets.get(response.target);
+  const item = target && (target.items || []).find(one => one.id === response.item);
+  const key = `review/${response.id}`;
+  const busy = state.busy.has(key);
+  const send = response.conflict === 'moved_on' ? 'Send as a correction'
+    : (response.conflict === 'gone' || response.conflict === 'rejected' || !item) ? 'Send as a follow-up'
+      : 'Send anyway';
+  const refusal = state.errors.get(key);
+  return el('article', { class: 'held' }, [
+    el('p', { class: 'title', text: item ? item.title : `${response.item} (no longer queued)` }),
+    el('p', { class: 'muted', text: `${target ? target.name : 'A session'} · ${asText(response.client)} · ${ago(response.receivedAt)}` }),
+    el('p', { class: 'text', text: `Said: ${said(response)}` }),
+    response.reason ? el('p', { class: 'note warn', text: asText(response.reason) }) : null,
+    el('div', { class: 'row' }, [
+      el('button', { type: 'button', disabled: busy, text: send, onclick: () => resolve(response, 'send') }),
+      el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Dismiss', onclick: () => resolve(response, 'dismiss') }),
+    ]),
+    refusal ? el('p', { class: 'note bad', role: 'alert', text: refusal }) : null,
+  ]);
+}
+
+function render() {
+  // The connect and keys pages show their own forms, not the queue.
+  if (!connected() || onConnectPage() || onKeysPage()) return;
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
+
+  $('review').hidden = state.review.length === 0;
+  $('review-list').replaceChildren(...state.review.map(drawHeld));
+
+  const withItems = [...state.targets.values()]
+    .filter(target => Array.isArray(target.items) && target.items.length > 0)
+    .sort((a, b) => (a.endedAt ? 1 : 0) - (b.endedAt ? 1 : 0) || (b.lastSeen ?? 0) - (a.lastSeen ?? 0));
+  $('sessions').replaceChildren(...withItems.map(drawTarget));
+  $('empty').hidden = withItems.length > 0 || state.review.length > 0;
+
+  const live = new Set(withItems.flatMap(target => target.items.map(item => keyOf(target.id, item.id))));
+  for (const key of state.cards.keys()) if (!live.has(key)) state.cards.delete(key);
+
+  if (focused) {
+    const again = document.querySelector(`[data-focus="${CSS.escape(focused)}"]`);
+    if (again && again !== document.activeElement) again.focus();
+  }
+}
+
+// -- signing in -----------------------------------------------------------------
+
+// Why a sign-in through a provider came back without signing in, by the code
+// the server put in the address. Only these words are shown: never text
+// taken from the address itself.
+const SIGN_IN_FAILURES = {
+  failed: 'That sign-in did not check out. Try again.',
+  'unknown-email': 'You signed in, but nobody here has that email. The server\'s admin can add it with docket-server person email.',
+  'provider-unavailable': 'The identity provider could not be reached just now. Try again shortly.',
+};
+
+async function offerSignInMethods() {
+  try {
+    const methods = await fetch('/v1/signin/methods', { cache: 'no-store', credentials: 'omit' }).then(r => r.json());
+    if (typeof methods.oidc === 'string' && methods.oidc) {
+      $('oidc-link').textContent = `Sign in with ${methods.oidc}`;
+      $('oidc').hidden = false;
+    }
+  } catch {
+    // The password form is there either way.
+  }
+}
+
+function signOut(why) {
+  if (state.stream) state.stream.abort();
+  state.live = false;
+  state.stream = null;
+  state.key = null;
+  state.signedIn = false;
+  try {
+    localStorage.removeItem(KEY_STORE);
+  } catch {
+    // Storage may be off; nothing was kept then.
+  }
+  state.targets.clear();
+  state.review = [];
+  state.cards.clear();
+  $('sessions').replaceChildren();
+  $('review').hidden = true;
+  $('empty').hidden = true;
+  $('forget').hidden = true;
+  $('nav').hidden = true;
+  $('connect').hidden = true;
+  $('keys').hidden = true;
+  $('notify').hidden = true;
+  $('key-list').replaceChildren();
+  hideNewKey();
+  $('signin').hidden = false;
+  offerSignInMethods();
+  const failure = new URLSearchParams(location.search).get('signin');
+  $('signin-error').textContent = why || SIGN_IN_FAILURES[failure] || '';
+  showLink('', 'Not connected');
+}
+
+async function signIn(key) {
+  state.key = key;
+  state.signedIn = false;
+  $('signin-error').textContent = '';
+  try {
+    await loadAll();
+  } catch (error) {
+    if (error instanceof Refused && error.status === 403) {
+      signOut('This key cannot see a docket. Use a client key with the see scope (and answer, to answer).');
+    } else if (state.key) {
+      signOut(`Could not reach the server: ${error.message}`);
+    }
+    return false;
+  }
+  try {
+    localStorage.setItem(KEY_STORE, key);
+  } catch {
+    // Kept for this visit only.
+  }
+  $('forget').textContent = 'Forget key';
+  return opened();
+}
+
+// Signed in by password, or by a cookie still good from an earlier visit.
+async function withCookie() {
+  state.key = null;
+  state.signedIn = true;
+  try {
+    await loadAll();
+  } catch (error) {
+    if (state.signedIn) signOut(`Could not reach the server: ${error.message}`);
+    return false;
+  }
+  $('forget').textContent = 'Sign out';
+  return opened();
+}
+
+function opened() {
+  state.signingReady = readySigning();
+  $('signin').hidden = true;
+  $('forget').hidden = false;
+  $('nav').hidden = onKeysPage();
+  if (onKeysPage()) {
+    showLink('live', 'Signed in');
+    showKeys();
+    return true;
+  }
+  if (onConnectPage()) {
+    showLink('live', 'Signed in');
+    showConnect();
+    return true;
+  }
+  listen();
+  showNotify();
+  return true;
+}
+
+async function signInWithPassword(name, password) {
+  $('signin-error').textContent = '';
+  let answer;
+  try {
+    answer = await fetch('/v1/signin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, password }),
+      cache: 'no-store',
+      credentials: 'same-origin',
+      referrerPolicy: 'no-referrer',
+    });
+  } catch (error) {
+    $('signin-error').textContent = `Could not reach the server: ${error.message}`;
+    return;
+  }
+  if (!answer.ok) {
+    let detail = '';
+    try {
+      detail = (await answer.json()).detail;
+    } catch {
+      detail = '';
+    }
+    $('signin-error').textContent = typeof detail === 'string' && detail ? `${detail}.` : `The server answered ${answer.status}.`;
+    return;
+  }
+  await withCookie();
+}
+
+async function leave() {
+  if (state.signedIn) {
+    try {
+      await call('POST', '/v1/signout', undefined, true);
+    } catch {
+      // Signed out here either way; the server's key lapses on its own.
+    }
+    signOut('Signed out.');
+  } else {
+    signOut('Forgotten. Paste a key to connect again.');
+  }
+}
+
+// -- signing: this device's answers can be checked by the session ------------------
+//
+// The browser makes one ECDSA P-256 key pair and keeps it in IndexedDB; the
+// private half can't be exported, even by this script. The public half is
+// registered with the server at each sign-in, and each response is signed
+// over the same text the server makes (docket_server/signing.py): its fields,
+// keys sorted, as JSON.stringify writes them. A session that has approved this
+// device's fingerprint can then tell its answers from anything else.
+
+const SIGNED_DEFAULTS = {
+  choices: [], text: '', isDone: null, isDeferred: null, group: null, asCorrection: false, sentAt: null, nonce: null,
+};
+
+function base64Url(bytes) {
+  let text = '';
+  for (const byte of new Uint8Array(bytes)) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function openKeyStore() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('docket', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('keys');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function keyPair() {
+  const db = await openKeyStore();
+  const kept = await new Promise((resolve, reject) => {
+    const read = db.transaction('keys').objectStore('keys').get('signing');
+    read.onsuccess = () => resolve(read.result);
+    read.onerror = () => reject(read.error);
+  });
+  if (kept) return kept;
+  const made = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  await new Promise((resolve, reject) => {
+    const write = db.transaction('keys', 'readwrite').objectStore('keys').put(made, 'signing');
+    write.onsuccess = () => resolve();
+    write.onerror = () => reject(write.error);
+  });
+  return made;
+}
+
+// Registered once per sign-in; until then, and wherever the browser can't
+// sign (no WebCrypto outside https), responses go unsigned, as before.
+async function readySigning() {
+  state.signing = null;
+  if (!window.crypto || !crypto.subtle || !window.indexedDB) return;
+  try {
+    const pair = await keyPair();
+    const raw = await crypto.subtle.exportKey('raw', pair.publicKey);
+    const { fingerprint } = await call('PUT', '/v1/signing-key', { publicKey: base64Url(raw) }, true);
+    state.signing = { pair, fingerprint };
+  } catch {
+    state.signing = null;
+  }
+}
+
+function signedText(target, item, fields) {
+  const material = { ...SIGNED_DEFAULTS, ...fields, target, item };
+  const names = ['action', 'asCorrection', 'choices', 'client', 'group', 'isDeferred', 'isDone', 'item',
+    'itemRevision', 'nonce', 'sentAt', 'target', 'text'];
+  const sorted = {};
+  for (const name of names) sorted[name] = material[name] === undefined ? null : material[name];
+  return JSON.stringify(sorted);
+}
+
+async function signed(target, item, fields) {
+  if (!state.signing) return fields;
+  const nonce = base64Url(crypto.getRandomValues(new Uint8Array(18)));
+  const body = { ...SIGNED_DEFAULTS, ...fields, nonce };
+  const text = signedText(target, item, body);
+  const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, state.signing.pair.privateKey,
+    new TextEncoder().encode(text));
+  return { ...body, signature: { key: state.signing.fingerprint, value: base64Url(signature) } };
+}
+
+// Sending a held response on is signed too, over what will go out: a
+// follow-up when its item is gone or the session refused it, against the
+// item's revision now, as a correction. If that has changed by the time it
+// arrives, the server says so, and the person looks again.
+async function signedResend(response) {
+  const target = state.targets.get(response.target);
+  const item = target && Array.isArray(target.items) ? target.items.find(one => one.id === response.item) : null;
+  const body = response.body || {};
+  const fields = {
+    action: !item || response.conflict === 'rejected' ? 'followup' : response.action,
+    itemRevision: item ? item.revision : response.itemRevision,
+    client: response.client,
+    choices: body.choices ?? [],
+    text: body.text ?? '',
+    isDone: body.isDone ?? null,
+    isDeferred: body.isDeferred ?? null,
+    group: body.group ?? null,
+    asCorrection: true,
+    sentAt: Date.now() / 1000,
+  };
+  const made = await signed(response.target, response.item, fields);
+  if (!made.signature) return { decision: 'send' };
+  return { decision: 'send', sentAt: made.sentAt, nonce: made.nonce, signature: made.signature };
+}
+
+// -- notifications on this device -------------------------------------------------
+
+const PUSH_TEXT = 'docket.pushText';
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function fromBase64Url(text) {
+  const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
+  return Uint8Array.from(atob(padded), char => char.charCodeAt(0));
+}
+
+async function pushSubscription() {
+  const registration = await navigator.serviceWorker.getRegistration('/docket/');
+  return registration ? registration.pushManager.getSubscription() : null;
+}
+
+async function showNotify() {
+  if (!canPush() || onKeysPage() || onConnectPage()) return;
+  $('notify').hidden = false;
+  try {
+    $('notify-text').checked = localStorage.getItem(PUSH_TEXT) === 'yes';
+  } catch {
+    $('notify-text').checked = false;
+  }
+  const subscription = await pushSubscription().catch(() => null);
+  drawNotify(Boolean(subscription));
+}
+
+function drawNotify(on, words) {
+  $('notify-toggle').textContent = on ? 'Turn off' : 'Turn on';
+  $('notify-toggle').dataset.on = on ? 'yes' : 'no';
+  $('notify-state').textContent = words ?? (on ? 'On for this device.' : 'Off for this device.');
+}
+
+async function sendSubscription(subscription) {
+  const given = subscription.toJSON();
+  await call('PUT', '/v1/push/subscription', {
+    endpoint: given.endpoint,
+    keys: { p256dh: given.keys.p256dh, auth: given.keys.auth },
+    showText: $('notify-text').checked,
+  });
+}
+
+async function toggleNotify() {
+  $('notify-toggle').disabled = true;
+  try {
+    if ($('notify-toggle').dataset.on === 'yes') {
+      const subscription = await pushSubscription();
+      if (subscription) {
+        await call('POST', '/v1/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => undefined);
+        await subscription.unsubscribe();
+      }
+      drawNotify(false);
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      drawNotify(false, 'This browser was not allowed to show notifications. Allow them in its settings for this site.');
+      return;
+    }
+    const registration = await navigator.serviceWorker.register('/docket/sw.js', { scope: '/docket/' });
+    await navigator.serviceWorker.ready;
+    const { publicKey } = await call('GET', '/v1/push/key');
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: fromBase64Url(publicKey),
+    });
+    await sendSubscription(subscription);
+    drawNotify(true);
+  } catch (error) {
+    drawNotify(false, `Could not turn notifications on: ${asText(error.message)}`);
+  } finally {
+    $('notify-toggle').disabled = false;
+  }
+}
+
+async function changeNotifyText() {
+  try {
+    localStorage.setItem(PUSH_TEXT, $('notify-text').checked ? 'yes' : 'no');
+  } catch {
+    // Kept for this visit only.
+  }
+  const subscription = await pushSubscription().catch(() => null);
+  if (subscription) {
+    try {
+      await sendSubscription(subscription);
+      drawNotify(true);
+    } catch (error) {
+      drawNotify(true, `Could not change it: ${asText(error.message)}`);
+    }
+  }
+}
+
+// -- the person's keys: the page at /docket/keys ------------------------------------
+
+const onKeysPage = () => location.pathname.replace(/\/+$/, '') === '/docket/keys';
+
+const KIND_WORDS = {
+  session: 'Claude Code on a machine',
+  see: 'sees the docket',
+  answer: 'sees and answers',
+};
+
+function describeKey(key) {
+  if (key.kind === 'session') return KIND_WORDS.session;
+  return key.scopes.includes('answer') ? KIND_WORDS.answer : KIND_WORDS.see;
+}
+
+function when(at) {
+  const ms = toMillis(at);
+  return ms === null ? '' : new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+async function showKeys() {
+  $('keys').hidden = false;
+  $('keys-error').textContent = '';
+  await state.signingReady;
+  const fingerprint = state.signing ? state.signing.fingerprint : null;
+  $('signing-print').textContent = fingerprint
+    ? `This device signs its answers. Its fingerprint: ${fingerprint}. When a session asks you to approve this device, check the pane shows the same.`
+    : 'This device does not sign its answers yet (it needs https, or this computer).';
+  let listed;
+  try {
+    listed = await call('GET', '/v1/keys');
+  } catch (error) {
+    $('keys-error').textContent = error instanceof Refused && error.status === 403
+      ? 'This sign-in cannot manage keys: it needs to be able to see and answer.'
+      : asText(error.message);
+    return;
+  }
+  showTeams();
+  const live = listed.keys.filter(key => !key.revokedAt);
+  const gone = listed.keys.filter(key => key.revokedAt);
+  $('key-list').replaceChildren(
+    ...live.map(drawKey),
+    gone.length ? el('details', { class: 'revoked' }, [
+      el('summary', { text: `${gone.length} revoked` }),
+      ...gone.map(drawKey),
+    ]) : null,
+  );
+}
+
+function drawKey(key) {
+  const facts = [describeKey(key)];
+  facts.push(key.lastUsedAt ? `used ${ago(key.lastUsedAt)}` : 'never used');
+  if (key.revokedAt) facts.push(`revoked ${when(key.revokedAt)}`);
+  else if (key.expiresAt) facts.push(`expires ${when(key.expiresAt)}`);
+  return el('div', { class: `key-row${key.isThisKey ? ' this' : ''}` }, [
+    el('div', { class: 'key-text' }, [
+      el('strong', { text: key.label }),
+      key.isThisKey ? el('span', { class: 'chip', text: 'this browser' }) : null,
+      el('div', { class: 'hint', text: facts.join(' · ') }),
+    ]),
+    key.revokedAt ? null : el('button', {
+      class: 'quiet', type: 'button', text: 'Revoke', onclick: () => revokeKey(key),
+    }),
+  ]);
+}
+
+// -- teams, on the keys page ------------------------------------------------------------
+
+async function showTeams() {
+  $('teams-error').textContent = '';
+  let listed;
+  try {
+    listed = await call('GET', '/v1/teams');
+  } catch (error) {
+    $('teams-error').textContent = asText(error.message);
+    return;
+  }
+  $('teams-part').hidden = listed.teams.length === 0;
+  $('team-list').replaceChildren(...listed.teams.map(drawTeam));
+}
+
+function drawTeam(team) {
+  const keeps = team.retentionDays ? `keeps ${team.retentionDays} days` : "keeps the server's default";
+  const members = team.members.map(member => el('li', {}, [
+    el('span', { text: member.name }),
+    member.admin ? el('span', { class: 'chip', text: 'admin' }) : null,
+    team.admin ? el('button', {
+      class: 'quiet', type: 'button', text: member.admin ? 'Make member' : 'Make admin',
+      onclick: () => teamCall(team, 'PUT', 'members', { person: member.name, admin: !member.admin }),
+    }) : null,
+    team.admin ? el('button', {
+      class: 'quiet', type: 'button', text: 'Remove',
+      onclick: () => window.confirm(`Remove ${member.name} from ${team.name}?`)
+        && teamCall(team, 'POST', 'members/remove', { person: member.name }),
+    }) : null,
+  ]));
+  const adminTools = team.admin ? el('form', {
+    class: 'team-add',
+    onsubmit: event => {
+      event.preventDefault();
+      const name = event.target.elements.person.value.trim();
+      if (name) teamCall(team, 'PUT', 'members', { person: name, admin: false });
+    },
+  }, [
+    el('input', { name: 'person', type: 'text', placeholder: 'Add a person by name', autocomplete: 'off', 'aria-label': `Add a person to ${team.name}` }),
+    el('button', { type: 'submit', text: 'Add' }),
+    el('select', {
+      'aria-label': `How long ${team.name} keeps what is settled`,
+      onchange: event => teamCall(team, 'PUT', 'retention', { days: event.target.value ? Number(event.target.value) : null }),
+    }, [['', "Server's default"], ['30', '30 days'], ['90', '90 days'], ['365', 'A year'], ['1095', 'Three years']]
+      .map(([value, words]) => el('option', {
+        value, text: words, selected: String(team.retentionDays ?? '') === value,
+      }))),
+  ]) : el('button', {
+    class: 'quiet', type: 'button', text: 'Leave this team',
+    onclick: () => window.confirm(`Leave ${team.name}?`) && leaveTeam(team),
+  });
+  return el('div', { class: 'team' }, [
+    el('div', {}, [el('strong', { text: team.name }), team.admin ? el('span', { class: 'chip', text: 'you admin it' }) : null]),
+    el('div', { class: 'hint', text: keeps }),
+    el('ul', { class: 'members' }, members),
+    adminTools,
+  ]);
+}
+
+async function teamCall(team, method, path, body) {
+  $('teams-error').textContent = '';
+  try {
+    await call(method, `/v1/teams/${encodeURIComponent(team.id)}/${path}`, body);
+  } catch (error) {
+    $('teams-error').textContent = asText(error.message);
+  }
+  showTeams();
+}
+
+async function leaveTeam(team) {
+  let me;
+  try {
+    me = await call('GET', '/v1/me');
+  } catch (error) {
+    $('teams-error').textContent = asText(error.message);
+    return;
+  }
+  teamCall(team, 'POST', 'members/remove', { person: me.person });
+}
+
+async function revokeKey(key) {
+  const warning = key.isThisKey
+    ? `Revoke "${key.label}"? It is the key this browser uses: you will be signed out here.`
+    : `Revoke "${key.label}"? Whatever holds it stops working at once. This cannot be undone.`;
+  if (!window.confirm(warning)) return;
+  $('keys-error').textContent = '';
+  try {
+    await call('POST', `/v1/keys/${encodeURIComponent(key.id)}/revoke`);
+  } catch (error) {
+    $('keys-error').textContent = asText(error.message);
+    return;
+  }
+  if (key.isThisKey) {
+    signOut('Signed out: this browser\'s key was revoked.');
+    return;
+  }
+  showKeys();
+}
+
+async function issueKey() {
+  const label = $('key-label').value.trim();
+  const choice = $('key-kind').value;
+  const days = $('key-days').value;
+  if (!label) return;
+  const body = choice === 'session'
+    ? { label, kind: 'session', scopes: [] }
+    : { label, kind: 'client', scopes: choice === 'answer' ? ['see', 'answer'] : ['see'] };
+  if (days) body.expiresInDays = Number(days);
+  $('keys-error').textContent = '';
+  let made;
+  try {
+    made = await call('POST', '/v1/keys', body);
+  } catch (error) {
+    $('keys-error').textContent = asText(error.message);
+    return;
+  }
+  $('key-label').value = '';
+  $('key-secret').value = made.key;
+  $('key-made').hidden = false;
+  $('key-form').hidden = true;
+  $('key-secret').select();
+  showKeys();
+}
+
+// The new key leaves the page as soon as the person is done with it.
+function hideNewKey() {
+  $('key-secret').value = '';
+  $('key-made').hidden = true;
+  $('key-form').hidden = false;
+  $('key-copy').textContent = 'Copy';
+}
+
+async function copyNewKey() {
+  try {
+    await navigator.clipboard.writeText($('key-secret').value);
+    $('key-copy').textContent = 'Copied';
+  } catch {
+    $('key-secret').select();
+    $('key-copy').textContent = 'Select and copy it';
+  }
+}
+
+// -- signing in a machine: the page at /docket/connect ---------------------------
+
+const onConnectPage = () => location.pathname.replace(/\/+$/, '') === '/docket/connect';
+
+function showConnect() {
+  $('connect').hidden = false;
+  $('connect-request').hidden = true;
+  $('connect-result').textContent = '';
+  $('connect-error').textContent = '';
+  const given = new URLSearchParams(location.search).get('code');
+  if (given && !$('user-code').value) {
+    $('user-code').value = given;
+    lookUpCode();
+  }
+}
+
+async function lookUpCode() {
+  const code = $('user-code').value.trim();
+  $('connect-request').hidden = true;
+  $('connect-result').textContent = '';
+  $('connect-error').textContent = '';
+  if (!code) return;
+  try {
+    const request = await call('GET', `/v1/device/${encodeURIComponent(code)}`);
+    $('connect-label').textContent = asText(request.label);
+    $('connect-request').hidden = false;
+  } catch (error) {
+    $('connect-error').textContent = error instanceof Refused && error.status === 403
+      ? 'This sign-in cannot let a machine in: it needs to be able to answer.'
+      : asText(error.message);
+  }
+}
+
+async function decideCode(approve) {
+  const code = $('user-code').value.trim();
+  $('connect-error').textContent = '';
+  try {
+    await call('POST', '/v1/device/decide', { userCode: code, approve });
+    $('connect-request').hidden = true;
+    $('user-code').value = '';
+    $('connect-result').textContent = approve
+      ? 'Approved. The machine is signed in; it says so within a few seconds.'
+      : 'Refused. The machine was not let in.';
+  } catch (error) {
+    $('connect-error').textContent = asText(error.message);
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  $('signin-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const key = $('key').value.trim();
+    $('key').value = '';
+    if (key) signIn(key);
+  });
+  $('password-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const name = $('name').value.trim();
+    const password = $('password').value;
+    $('password').value = '';
+    if (name && password) signInWithPassword(name, password);
+  });
+  $('connect-form').addEventListener('submit', event => {
+    event.preventDefault();
+    lookUpCode();
+  });
+  $('key-form').addEventListener('submit', event => {
+    event.preventDefault();
+    issueKey();
+  });
+  $('key-copy').addEventListener('click', () => copyNewKey());
+  $('notify-toggle').addEventListener('click', () => toggleNotify());
+  $('notify-text').addEventListener('change', () => changeNotifyText());
+  $('key-done').addEventListener('click', () => hideNewKey());
+  $('connect-approve').addEventListener('click', () => decideCode(true));
+  $('connect-refuse').addEventListener('click', () => decideCode(false));
+  $('forget').addEventListener('click', () => leave());
+  // Times like "5 min ago" move on even when nothing else does.
+  setInterval(() => { if (connected() && !onConnectPage() && !onKeysPage()) render(); }, 60000);
+
+  let kept = null;
+  try {
+    kept = localStorage.getItem(KEY_STORE);
+  } catch {
+    kept = null;
+  }
+  if (kept) {
+    signIn(kept);
+    return;
+  }
+  // A cookie from an earlier sign-in may still be good: ask who it is.
+  state.signedIn = true;
+  call('GET', '/v1/me', undefined, true)
+    .then(() => withCookie())
+    .catch(() => signInWithAccess());
+});
+
+// Behind Cloudflare Access, Cloudflare has already signed the person in: the
+// server checks its token and signs this browser in without a password. Where
+// the server doesn't use Access, or Access signed in nobody it knows, the
+// password form is shown, with the reason if there is one worth telling.
+async function signInWithAccess() {
+  const fallback = onConnectPage() ? 'Sign in first, then type the code.' : '';
+  let answer;
+  try {
+    answer = await fetch('/v1/signin/access', {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'same-origin',
+      referrerPolicy: 'no-referrer',
+    });
+  } catch {
+    signOut(fallback);
+    return;
+  }
+  if (answer.ok) {
+    await withCookie();
+    return;
+  }
+  let detail = '';
+  if (answer.status === 403 || answer.status === 503) {
+    try {
+      detail = (await answer.json()).detail;
+    } catch {
+      detail = '';
+    }
+  }
+  signOut(typeof detail === 'string' && detail ? `${detail}.` : fallback);
+}

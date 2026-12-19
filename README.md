@@ -1,0 +1,222 @@
+# docket-server
+
+A server that relays the questions Claude Code sessions and other tools queue
+for people to wherever those people answer them, and brings the answers back.
+[CC-Docket](https://github.com/bbuehne/cc-docket) is its first user: a session
+sends its queue here, and a phone page, a desktop app or a dashboard show it
+and answer it.
+
+**Status: version 0.1. Tested, not yet run in production; CC-Docket 0.6.0 is
+its first client.**
+
+## What it does
+
+- **Targets** (a CC-Docket session, another tool) connect with a session key,
+  send their whole queue whenever it changes, and hold one request open for
+  responses (long polling, up to 90 seconds, renewed).
+- **Clients** (a phone page, a desktop app, a dashboard) list their person's targets,
+  stream changes as Server-Sent Events, and respond.
+- **Responses are stored until their target confirms them,** and delivered
+  when it reconnects, as after a resume. A target accepts or rejects each one,
+  with a reason.
+- **Nothing conflicting goes through unreviewed.** A response is held for the
+  person when another one to the same item is already waiting, when the item
+  changed after they read it, when Claude has moved on from it (unless the
+  person chose to send those as corrections), when the item is gone, or when
+  the target rejected it. The person then sends it anyway, as a follow-up
+  where nothing is left to answer, or dismisses it.
+- **Each person sees only their own targets.** Keys act for one person; a
+  client key can `see`, or `see` and `answer`. Keys are stored as hashes.
+- **Retention per project,** 30 days by default: settled responses and ended
+  sessions are deleted after it, checked hourly.
+- **An audit log** of who did what, with which key.
+- **Limits:** 240 requests a minute per key, 1 MiB a request, and strict caps
+  and character rules on every field.
+
+## Running it
+
+It needs [uv](https://docs.astral.sh/uv/).
+
+```
+uv sync
+uv run docket-server person add sam
+uv run docket-server password sam
+uv run docket-server key add sam --kind session --label "Sam's desktop"
+uv run docket-server key add sam --kind client --scopes see,answer --label "Sam's phone"
+uv run docket-server key add sam --kind client --scopes see --label Dashboard
+uv run docket-server serve
+```
+
+`password` asks for a password twice, without echo (or reads one line from a
+pipe); it is what the docket page signs in with. Each `key add` prints the key once. Put it where it belongs; the server keeps
+only its hash. `key list` and `key revoke` manage them, and
+`retention NAME ROOT DAYS` sets a project's retention.
+
+The database is `~/.docket-server/docket.sqlite3`, or `--db PATH`, or the
+`DOCKET_SERVER_DB` variable.
+
+`serve` listens on `127.0.0.1:7390`; `--port` or the `DOCKET_SERVER_PORT`
+variable changes the port, and a port already in use is refused in words. It
+refuses plain HTTP on any address beyond the machine itself: put it behind
+something that encrypts, such as Cloudflare Tunnel or a reverse proxy, or give
+it `--tls-cert` and `--tls-key`.
+
+For hosting it where your phone and other machines can reach it (Cloudflare Tunnel, with or without Access; Tailscale; a reverse proxy such as Caddy; the local network only), and for running it as a container, see [docs/self-hosting.md](docs/self-hosting.md).
+
+## The docket page
+
+The server serves a page at `/docket` (and `/` leads there) for a phone or
+any browser: every session's items, grouped by session, with the pane's
+controls (option buttons, a text box, a task's steps with Done and Can't do
+it, Defer, Let's discuss, Send what I have for a group) and the list of what
+is held for review. It updates live. A question Claude moved on from shows
+what Claude went with, and an answer to it goes as a correction only after
+the person confirms. It can be added to a phone's home screen.
+
+It signs in with a name and password. The browser then holds a client key of
+its own (`see` and `answer`) in an HttpOnly cookie for 30 days; signing out
+revokes it, and `key list` shows it as `browser: ...`. A change made with
+that cookie must come from the page itself, and repeated failed sign-ins are
+refused for a while. A client key can still be pasted instead, kept in that
+browser until **Forget key**.
+
+Behind Cloudflare Access, the page signs in without a password: Cloudflare
+has already signed the person in, and the server checks the token Access
+sends (signature against the team's published keys, issuer, the
+application's AUD tag, expiry) and signs in the person whose email it names.
+Start it with `serve --access-team TEAM --access-aud TAG` (or
+`DOCKET_ACCESS_TEAM` and `DOCKET_ACCESS_AUD`), and give each person their
+email with `person email NAME EMAIL`. A browser signed in this way gets the
+same 30-day key as one signed in by password, labelled
+`browser (Cloudflare Access): ...`.
+
+The page can notify a device when a new question or task waits, even with
+the page closed (on an iPhone or iPad, once added to the home screen). Each
+message is encrypted to that device, so the browser's push service carries it
+without reading it; and by default it says only that something waits, not
+what, since it shows on a locked screen. A device's notifications end with
+its key. The push services contact address is the server's own https address,
+or `DOCKET_PUSH_CONTACT` (a `mailto:` or `https:` address).
+
+The page signs each answer it sends, so a session can tell it came from one
+of its person's devices and not from the server. The browser keeps an ECDSA
+P-256 key it can't export, registers the public half, and shows its
+fingerprint on `/docket/keys`; the server checks each signature and relays
+the signed text and signature untouched. A session approves each device's
+fingerprint the first time it sees it (in CC-Docket's pane), after which a
+server can relay answers but not forge them. CC-Docket's side of that check
+is not built yet.
+
+`/docket/keys` lists the person's keys (what each is for, when it was last
+used, when it expires, and which one this browser holds), issues a new one
+for a machine running Claude Code or for a program that sees, or sees and
+answers, the docket (shown once), and revokes any of them. It needs a key
+that can see and answer: a signed-in browser, or a desktop app with both scopes.
+
+Or through an OpenID Connect provider (Google, Microsoft, a company's own):
+register an app there with the redirect address
+`https://YOUR-SERVER/v1/signin/oidc/callback`, then start the server with
+`--oidc-issuer https://... --oidc-client-id ID --oidc-name Google` and the
+secret in `DOCKET_OIDC_SECRET` (never on the command line). The page then
+offers "Sign in with Google"; the person whose verified email the provider
+names is signed in, so give each person theirs with `person email`.
+
+**Teams.** The operator makes a team and its first admin
+(`team add lighting`, `team member lighting sam --admin`); from then on its
+admins add and remove members and set the team's default retention. A
+person's projects keep what is settled for their own setting if they have
+one, else the longest default of their teams, else the server's 30 days.
+Being in a team shows no one anyone else's sessions; that waits for sharing.
+Teams are listed, and managed by their admins, on `/docket/keys`.
+
+`/docket/connect` signs a machine in by device code: the machine (such as
+CC-Docket's `/docket server connect`) shows a short code, the person types it
+there while signed in, sees which machine asks, and approves or refuses. The
+machine then collects its own session key, once. Item text is shown only
+as text: the page builds no markup from it, follows no links in it, and is
+served with a policy that lets it run only its own script and talk only to
+this server.
+
+## The API, in brief
+
+Every call but `GET /v1/health`, signing in, and a machine's device-code calls
+takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
+
+| Who | Call | Does |
+| --- | --- | --- |
+| Target | `POST /v1/targets` | Connect: tool, session, name, folders, machine, and `project`: the project root by the rule CC-Docket and its clients share, which per-project retention follows. Answers the target's id. |
+| Target | `PUT /v1/targets/{id}/items` | The whole queue. An item's revision counts up when its title, kind or `content` changes. |
+| Target | `GET /v1/targets/{id}/responses?wait=60` | Responses waiting for it, held open until one arrives. |
+| Target | `POST /v1/targets/{id}/responses/{rid}/outcome` | Accepted, or rejected with a reason. |
+| Target | `POST /v1/targets/{id}/end` | The session ended. |
+| Client | `GET /v1/targets` | The person's targets, each with its items. |
+| Client | `GET /v1/events` | A stream of `target`, `queue` and `response` events. |
+| Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read. Needs `answer`. |
+| Client | `GET /v1/review` | What is held for the person's review. |
+| Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
+| Client | `PUT /v1/settings` | Moved-on answers: `review` (default) or `correction`. |
+| Browser | `POST /v1/signin`, `POST /v1/signout` | Name and password; the key goes in a cookie. Sign-out revokes it. |
+| Client | `GET /v1/teams`, `PUT /v1/teams/{id}/members`, `POST /v1/teams/{id}/members/remove`, `PUT /v1/teams/{id}/retention` | The person's teams; an admin adds, removes and promotes members and sets the default retention; anyone may leave. Needs `see` and `answer`. |
+| Browser | `GET /v1/signin/methods` | Which sign-ins this server offers: password, Cloudflare Access, an OpenID Connect provider by name. |
+| Browser | `GET /v1/signin/oidc` | Off to the provider to sign in; it comes back to `/v1/signin/oidc/callback`, then the docket. |
+| Browser | `POST /v1/signin/access` | Behind Cloudflare Access: checks its token, then the same as signing in. |
+| Any | `GET /v1/me` | Who the key acts for, its kind, scopes and expiry. |
+| Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. |
+| Machine | `POST /v1/device/token` | Poll: `pending`, `denied`, `expired`, or `approved` with the session key, once. |
+| Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only), unsubscribe. Needs `see`. |
+| Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |
+| Client | `GET /v1/keys`, `POST /v1/keys`, `POST /v1/keys/{id}/revoke` | List the person's keys, issue one (shown once), revoke one. Needs `see` and `answer`. |
+| Client | `GET /v1/device/{code}`, `POST /v1/device/decide` | See which machine asks, and approve or refuse it. Needs `answer`. |
+
+## The message formats
+
+The models in `src/docket_server/models.py` are the one place the formats are
+written, both what the server takes and what it sends. Each reply and event is
+checked against its model before it leaves. For clients in other languages
+they are exported to `schema/v1/`:
+
+| File | What it is |
+| --- | --- |
+| `docket.schema.json` | Every message as JSON Schema (2020-12), with the calls (`x-endpoints`) and the stream's events (`x-events`) |
+| `docket.d.ts` | TypeScript types made from it, with lengths and patterns in the comments |
+| `examples/*.json` | Messages that must be accepted, and ones that must be refused, for each message they name |
+
+After changing a model, write the files again and commit them with it:
+
+```
+uv run python -m docket_server.schema
+```
+
+The tests fail while the files are stale. They also check that the server
+and a standard JSON Schema validator reach the same verdict on every example,
+and that what the server really sends in a whole exchange fits the exported
+file. One rule can't be written in JSON Schema, so only the server checks it:
+a tool's `content` and `meta` nest at most 8 levels deep.
+
+## Tests
+
+```
+uv run playwright install chromium   # once, for the browser tests
+uv run pytest
+```
+
+The browser tests drive the docket page in Playwright's Chromium against a
+real server on a free port; without the browser installed they are skipped.
+Deprecation warnings fail the tests.
+
+## Not done yet
+
+- CC-Docket's side: its server link (connecting a session, sending its queue,
+  taking answers) is built on an unreleased branch; `/docket server connect`,
+  which would use the device-code calls here, is not.
+- Sign-in through GitHub, which doesn't offer OpenID Connect for this;
+  passwords, Cloudflare Access and OpenID Connect providers so far. OpenID
+  Connect is tested against a stand-in provider, not yet a real one. Access sign-in is tested
+  against tokens signed like Cloudflare's, not yet against a real Access
+  application.
+- Sharing with people and teams; the push relay for phones. Web
+  notifications are built and tested against real encryption, not yet
+  delivered to a real phone;
+  stakeholder questions; checking signed responses in the session (CC-Docket). The Docker image and the hosting
+  recipes are written but not yet run end to end.
+- Long polling through Cloudflare Tunnel, which is untested.

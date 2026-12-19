@@ -1,0 +1,138 @@
+"""Web notifications: telling a person's devices that something waits.
+
+A device subscribes through its browser's push service (Google's for Chrome,
+Mozilla's for Firefox, Apple's for Safari, Microsoft's for Edge). The server
+then sends each message encrypted to that device alone, signed with the
+server's own VAPID key, so the push service carries it without reading it.
+
+Two things keep this safe:
+
+- **Only real push services.** A subscription names an address the server
+  will send to. Left open, a client could aim the server at addresses inside
+  its own network; so an address must be HTTPS at one of the push services
+  browsers use.
+- **No question text unless asked.** A notification shows on a lock screen.
+  By default it says only that something waits; a device shows the question
+  itself only if its person turned that on.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+from collections.abc import Callable, Iterable
+from typing import Any
+from urllib.parse import urlsplit
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from .store import Store
+
+log = logging.getLogger(__name__)
+
+#: The push services browsers use, by the end of their host names.
+PUSH_SERVICES = (
+    'fcm.googleapis.com',               # Chrome, and Chromium-based browsers
+    'android.googleapis.com',           # Chrome, older subscriptions
+    'push.services.mozilla.com',        # Firefox
+    'push.apple.com',                   # Safari, and pages on an iPhone's home screen
+    'notify.windows.com',               # Edge
+)
+#: How long a push service keeps a message for a device that is offline.
+TTL = 12 * 3600
+
+
+def is_push_service(endpoint: str) -> bool:
+    parts = urlsplit(endpoint)
+    host = (parts.hostname or '').lower()
+    return (parts.scheme == 'https' and parts.port in (None, 443) and not parts.username
+            and any(host == service or host.endswith('.' + service) for service in PUSH_SERVICES))
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode('ascii')
+
+
+def _new_vapid_key() -> str:
+    key = ec.generate_private_key(ec.SECP256R1())
+    return _b64(key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8,
+                                  serialization.NoEncryption()))
+
+
+def what_waits(items: list[dict[str, Any]], where: str, show_text: bool) -> dict[str, str]:
+    """What a notification says. Without the person's say-so, no item's words."""
+    count = len(items)
+    if not show_text:
+        body = 'A question waits for you.' if count == 1 else f'{count} things wait for you.'
+    else:
+        first = str(items[0].get('title', ''))
+        body = f'{where}: {first}' + ('' if count == 1 else f' (and {count - 1} more)')
+    return {'title': 'Docket', 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
+
+
+class Pusher:
+    """Sends a person's notifications. `send` is pywebpush's webpush, or a
+    stand-in for tests."""
+
+    def __init__(self, store: Store, send: Callable[..., Any] | None = None, contact: str | None = None) -> None:
+        self.store = store
+        #: Who the push services may contact about this server's messages
+        #: (the VAPID `sub`): DOCKET_PUSH_CONTACT, a mailto: or https: address;
+        #: else the server's own https address; else a placeholder.
+        self.contact = contact or os.environ.get('DOCKET_PUSH_CONTACT', '').strip() or None
+        if send is None:
+            from pywebpush import webpush
+
+            send = webpush
+        self.send = send
+
+    def private_key(self) -> str:
+        return self.store.setting('vapid_private_key', _new_vapid_key)
+
+    def public_key(self) -> str:
+        """The applicationServerKey a browser subscribes with."""
+        raw = base64.urlsafe_b64decode(self.private_key() + '=' * (-len(self.private_key()) % 4))
+        key = serialization.load_der_private_key(raw, password=None)
+        assert isinstance(key, ec.EllipticCurvePrivateKey)
+        return _b64(key.public_key().public_bytes(serialization.Encoding.X962,
+                                                  serialization.PublicFormat.UncompressedPoint))
+
+    def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str) -> int:
+        """Tells each of the person's subscribed devices that items wait.
+        A subscription the push service says is gone is dropped. Returns how
+        many were sent."""
+        # Vapid02 signs as RFC 8292 says (Authorization: vapid t=..., k=...),
+        # which every current push service takes; Vapid01 is an older draft.
+        from py_vapid import Vapid02
+        from pywebpush import WebPushException
+
+        waiting = list(items)
+        if not waiting:
+            return 0
+        vapid = Vapid02.from_der(self.private_key().encode('ascii'))
+        sent = 0
+        for row in self.store.subscriptions_of(person_id):
+            if not is_push_service(row['endpoint']):
+                self.store.drop_subscription(row['endpoint'])
+                continue
+            message = what_waits(waiting, where, bool(row['show_text']))
+            contact = self.contact or (row['origin'] if row['origin'].startswith('https://') else
+                                       'mailto:docket-server@localhost')
+            try:
+                self.send(
+                    subscription_info={'endpoint': row['endpoint'], 'keys': {'p256dh': row['p256dh'], 'auth': row['auth']}},
+                    data=json.dumps(message), vapid_private_key=vapid, vapid_claims={'sub': contact},
+                    ttl=TTL, timeout=10,
+                )
+                sent += 1
+            except WebPushException as error:
+                if error.status_code in (404, 410):
+                    self.store.drop_subscription(row['endpoint'])
+                else:
+                    log.warning('push to %s failed: %s', urlsplit(row['endpoint']).hostname, error.status_code)
+            except Exception as error:  # noqa: BLE001 - a push service's trouble must not reach the session
+                log.warning('push to %s failed: %s', urlsplit(row['endpoint']).hostname, type(error).__name__)
+        return sent

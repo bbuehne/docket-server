@@ -1,0 +1,101 @@
+{
+  "valid": [
+    {
+      "why": "A CC-Docket session connecting, as it does today",
+      "message": {
+        "api": 1,
+        "tool": "cc-docket",
+        "session": "0b6f3c1e-8a52-4d0e-9a33-2f4f1d7c9e10",
+        "name": "bookshelf",
+        "cwd": "C:\\work\\bookshelf",
+        "root": "C:\\work\\bookshelf",
+        "repoRoot": "C:\\work\\bookshelf",
+        "machine": "DESKTOP",
+        "project": "C:\\work\\bookshelf"
+      }
+    },
+    {
+      "why": "In a linked worktree: the repository folder is the worktree, the project the main working tree",
+      "message": {
+        "tool": "cc-docket",
+        "session": "s2",
+        "name": "x",
+        "cwd": "C:\\work\\bookshelf\\.claude\\worktrees\\x",
+        "root": "C:\\work\\bookshelf\\.claude\\worktrees\\x",
+        "repoRoot": "C:\\work\\bookshelf\\.claude\\worktrees\\x",
+        "project": "C:\\work\\bookshelf",
+        "machine": "DESKTOP"
+      }
+    },
+    {
+      "why": "Outside a repository, and api left to its default",
+      "message": {
+        "tool": "cc-docket",
+        "session": "s1",
+        "name": "notes",
+        "cwd": "/home/dana/notes",
+        "root": "/home/dana/notes",
+        "repoRoot": null,
+        "machine": "laptop"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "why": "A tool name may not hold a space",
+      "message": {
+        "tool": "cc docket",
+        "session": "s1",
+        "name": "n",
+        "cwd": "c",
+        "root": "r",
+        "machine": "m"
+      }
+    },
+    {
+      "why": "A single-line field may not hold a newline",
+      "message": {
+        "tool": "cc-docket",
+        "session": "s1",
+        "name": "two\nlines",
+        "cwd": "c",
+        "root": "r",
+        "machine": "m"
+      }
+    },
+    {
+      "why": "An unknown field is refused, not ignored",
+      "message": {
+        "tool": "cc-docket",
+        "session": "s1",
+        "name": "n",
+        "cwd": "c",
+        "root": "r",
+        "machine": "m",
+        "color": "blue"
+      }
+    },
+    {
+      "why": "machine is required",
+      "message": {
+        "tool": "cc-docket",
+        "session": "s1",
+        "name": "n",
+        "cwd": "c",
+        "root": "r"
+      }
+    },
+    {
+      "why": "A project root is one line",
+      "message": {
+        "tool": "cc-docket",
+        "session": "s1",
+        "name": "n",
+        "cwd": "c",
+        "root": "r",
+        "machine": "m",
+        "project": "C:\\work\nbookshelf"
+      }
+    }
+  ]
+}

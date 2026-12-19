@@ -1,0 +1,532 @@
+"""The messages the server takes and sends, in both directions.
+
+These models are the one place the formats are written. What comes in is
+checked against them before anything else sees it; what goes out is checked
+against them before it leaves, so the server cannot send a shape it has not
+described.
+
+Text from a target was written by a model, and text from a client is what a
+person typed: either may be hostile. So every string has a cap, single-line
+fields refuse control characters, multi-line ones allow only newline, return
+and tab, and characters that reorder text on screen are refused everywhere.
+Unknown fields are refused, so a misspelt field is an error, not ignored.
+
+The rules are regular expressions rather than code, so they travel with the
+schema: each one reads the same in Python, Rust (Pydantic's engine) and
+ECMAScript.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+API = 1
+
+#: Control characters, and the bidirectional embeddings, overrides and
+#: isolates that make text read one way and mean another.
+LINE_PATTERN = r'^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$'
+#: As LINE_PATTERN, but newline, return and tab are allowed.
+TEXT_PATTERN = r'^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$'
+NAME_PATTERN = r'^[A-Za-z0-9._:-]+$'
+#: How deep a tool's content may nest: the content object is level 0, and a
+#: value inside it, of any type, is one level down. JSON Schema can't say
+#: this; the server checks it, and a sender should keep well inside it.
+MAX_DEPTH = 8
+
+
+def _line(max_length: int, min_length: int = 0) -> Any:
+    return Field(pattern=LINE_PATTERN, min_length=min_length, max_length=max_length)
+
+
+def _text(max_length: int) -> Any:
+    return Field(pattern=TEXT_PATTERN, max_length=max_length)
+
+
+def _name(max_length: int) -> Any:
+    return Field(pattern=NAME_PATTERN, min_length=1, max_length=max_length)
+
+
+def _depth(value: Any, at: int = 0) -> Any:
+    if at > MAX_DEPTH:
+        raise ValueError('nested too deeply')
+    if isinstance(value, list):
+        for one in value:
+            _depth(one, at + 1)
+    elif isinstance(value, dict):
+        for one in value.values():
+            _depth(one, at + 1)
+    return value
+
+
+# A tool's own content: plain JSON whose strings and keys keep the text rules.
+type JsonValue = (
+    Annotated[str, _text(20000)]
+    | int | float | bool | None
+    | list[JsonValue]
+    | dict[Annotated[str, _line(200)], JsonValue]
+)
+Json = Annotated[dict[Annotated[str, _line(200)], JsonValue], AfterValidator(_depth)]
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+# -- what a target sends ---------------------------------------------------------
+
+
+class ConnectIn(Strict):
+    api: int = API
+    tool: Annotated[str, _name(40)]
+    session: Annotated[str, _name(128)]
+    name: Annotated[str, _line(200)]
+    cwd: Annotated[str, _line(1024)]
+    root: Annotated[str, _line(1024)]
+    repoRoot: Annotated[str, _line(1024)] | None = None
+    machine: Annotated[str, _line(200)]
+    #: The project the session works in, by the rule CC-Docket and its clients share:
+    #: the main working tree's top-level folder, else the nearest folder
+    #: above holding a beads project, else null. Normalized by the sender.
+    project: Annotated[str, _line(1024)] | None = None
+
+
+class ItemIn(Strict):
+    """One item a target puts in front of its person. `content` is what an
+    answer depends on: when it, the title or the kind changes, the item's
+    revision counts up. `meta` is what doesn't (priority, and the like)."""
+
+    id: Annotated[str, _name(64)]
+    kind: Annotated[str, _name(40)]
+    title: Annotated[str, _line(500, min_length=1)]
+    status: Literal['open', 'assumed']
+    content: Json = Field(default_factory=dict)
+    meta: Json = Field(default_factory=dict)
+
+
+class QueueIn(Strict):
+    items: Annotated[list[ItemIn], Field(max_length=500)]
+
+
+class OutcomeIn(Strict):
+    """What a target made of a response it was given."""
+
+    accepted: bool
+    outcome: Annotated[str, _line(40)] | None = None
+    reason: Annotated[str, _text(2000)] | None = None
+
+
+# -- what a client sends -----------------------------------------------------------
+
+Action = Literal['answer', 'finish', 'defer', 'discuss', 'send']
+
+
+class RespondIn(Strict):
+    """A person's response to one item. `itemRevision` is the revision they
+    saw; `asCorrection` says they know Claude moved on and send it anyway."""
+
+    action: Action
+    itemRevision: int
+    client: Annotated[str, _line(40, min_length=1)]
+    choices: Annotated[list[Annotated[str, _line(300)]], Field(max_length=12)] = Field(default_factory=list)
+    text: Annotated[str, _text(20000)] = ''
+    isDone: bool | None = None
+    isDeferred: bool | None = None
+    group: Annotated[str, _line(500)] | None = None
+    asCorrection: bool = False
+    sentAt: float | None = None
+    #: With a signature: a value of the device's choosing, used once, so a
+    #: session can refuse a signed answer sent to it twice.
+    nonce: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{16,64}$')] | None = None
+    signature: Signature | None = None
+
+
+class Signature(Strict):
+    """A device's signature over a response: `key` is its signing key's
+    fingerprint, `value` the signature (r and s, 64 bytes, base64url)."""
+
+    key: Annotated[str, Field(pattern=r'^[0-9A-F]{4}(-[0-9A-F]{4}){4}$')]
+    value: Annotated[str, Field(min_length=80, max_length=90, pattern=r'^[A-Za-z0-9_-]+$')]
+
+
+class ResolveIn(Strict):
+    """A person's decision on a response held for review. Sending it on may
+    be signed, like a response: the signature then covers the response as it
+    will go out (its action, perhaps `followup`; the item's current revision;
+    asCorrection true), with this nonce and time."""
+
+    decision: Literal['send', 'dismiss']
+    sentAt: float | None = None
+    nonce: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{16,64}$')] | None = None
+    signature: Signature | None = None
+
+
+MovedOn = Literal['review', 'correction']
+
+
+class SettingsIn(Strict):
+    movedOn: MovedOn
+
+
+# -- signing in --------------------------------------------------------------------------
+
+
+class SignInIn(Strict):
+    """A person signing in from a browser with a local password."""
+
+    name: Annotated[str, _line(200, min_length=1)]
+    password: Annotated[str, Field(min_length=1, max_length=1024)]
+
+
+class DeviceStartIn(Strict):
+    """A machine asking to be signed in. `label` names it in the person's
+    list of keys, such as "Sam's desktop, Claude Code"."""
+
+    label: Annotated[str, _line(200, min_length=1)]
+
+
+class DeviceTokenIn(Strict):
+    """The machine asking whether its person has approved it yet."""
+
+    deviceCode: Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class DeviceDecideIn(Strict):
+    """A signed-in person approving, or refusing, a machine's request."""
+
+    userCode: Annotated[str, _line(20, min_length=1)]
+    approve: bool
+
+
+class TeamMemberIn(Strict):
+    """A team admin adding a person to the team, or changing whether they
+    are an admin too."""
+
+    person: Annotated[str, _line(200, min_length=1)]
+    admin: bool = False
+
+
+class TeamRemoveIn(Strict):
+    person: Annotated[str, _line(200, min_length=1)]
+
+
+class TeamRetentionIn(Strict):
+    """How long the team's members' projects keep what is settled, unless a
+    project says otherwise; null for the server's default."""
+
+    days: Annotated[int, Field(ge=1, le=3650)] | None
+
+
+class SigningKeyIn(Strict):
+    """A device's public signing key: a raw, uncompressed P-256 point
+    (65 bytes), base64url, as WebCrypto's exportKey('raw') gives it."""
+
+    publicKey: Annotated[str, Field(min_length=86, max_length=88, pattern=r'^[A-Za-z0-9_-]+=*$')]
+
+
+class KeyNewIn(Strict):
+    """A key a person issues from the settings page: for a machine running
+    Claude Code (`session`), or for a program that reads, and perhaps answers,
+    their docket (`client`, with `see`, or `see` and `answer`)."""
+
+    label: Annotated[str, _line(200, min_length=1)]
+    kind: Literal['session', 'client']
+    scopes: Annotated[list[Literal['see', 'answer']], Field(max_length=2)] = Field(default_factory=list)
+    expiresInDays: Annotated[int, Field(ge=1, le=3650)] | None = None
+
+
+class PushKeys(Strict):
+    p256dh: Annotated[str, Field(min_length=1, max_length=200, pattern=r'^[A-Za-z0-9_-]+=*$')]
+    auth: Annotated[str, Field(min_length=1, max_length=100, pattern=r'^[A-Za-z0-9_-]+=*$')]
+
+
+class PushSubscribeIn(Strict):
+    """A device's push subscription, as its browser gives it, and whether
+    its notifications may show the question itself (they don't, unless asked)."""
+
+    endpoint: Annotated[str, Field(min_length=1, max_length=2048, pattern=r'^https://[^\s]+$')]
+    keys: PushKeys
+    showText: bool = False
+
+
+class PushUnsubscribeIn(Strict):
+    endpoint: Annotated[str, Field(min_length=1, max_length=2048)]
+
+
+# -- what the server sends -----------------------------------------------------------
+#
+# Strings the server sends back are ones it took in under the rules above, or
+# its own words, so they are not held to the patterns a second time.
+
+
+class Health(Strict):
+    """`formats` is the fingerprint of the message formats this server
+    speaks; the exported types carry the same as FORMATS."""
+
+    ok: bool
+    api: int
+    version: str
+    formats: str
+
+
+class Connected(Strict):
+    api: int
+    target: str
+
+
+class Target(Strict):
+    id: str
+    tool: str
+    name: str
+    cwd: str
+    root: str
+    repoRoot: str | None
+    machine: str
+    project: str | None
+    connectedAt: float
+    lastSeen: float
+    endedAt: float | None
+
+
+class Item(Strict):
+    """An item as the server keeps it: what the target sent, and its revision."""
+
+    id: str
+    kind: str
+    title: str
+    status: Literal['open', 'assumed']
+    content: dict[str, Any]
+    meta: dict[str, Any]
+    revision: int
+
+
+class TargetWithItems(Target):
+    items: list[Item]
+
+
+class Targets(Strict):
+    targets: list[TargetWithItems]
+
+
+class Revision(Strict):
+    id: str
+    revision: int
+
+
+class QueueTaken(Strict):
+    items: list[Revision]
+
+
+class ResponseBody(Strict):
+    """What a person said. `isDone` and `isDeferred` are null unless one of them
+    was pressed; `group` is null unless the response sends a group."""
+
+    choices: list[str]
+    text: str
+    isDone: bool | None
+    isDeferred: bool | None
+    group: str | None
+
+
+ResponseState = Literal['pending', 'delivered', 'accepted', 'review', 'dismissed', 'superseded']
+Conflict = Literal['gone', 'pending', 'changed', 'moved_on', 'rejected']
+
+
+class Response(Strict):
+    """One response, as both a target and a client see it. `action` is
+    `followup` when a person sent a held response on and nothing is left for
+    it to answer: the target passes it on as a message."""
+
+    id: str
+    target: str
+    item: str
+    itemRevision: int
+    client: str
+    action: Action | Literal['followup']
+    body: ResponseBody
+    asCorrection: bool
+    sentAt: float | None
+    receivedAt: float
+    state: ResponseState
+    conflict: Conflict | None
+    reason: str | None
+    outcome: str | None
+    settledAt: float | None
+    #: When the device signed it: the exact text it signed, and the signature,
+    #: for the session to check against keys its person approved.
+    signed: str | None
+    signature: Signature | None
+    #: The signing device's public key (raw P-256, base64url), as it was
+    #: registered when it signed: for a session to pin on approving it.
+    signerKey: str | None
+
+
+class Responses(Strict):
+    responses: list[Response]
+
+
+class OutcomeTaken(Strict):
+    state: ResponseState
+
+
+class Ended(Strict):
+    ended: bool
+
+
+class Settings(Strict):
+    movedOn: MovedOn
+
+
+class SignInMethods(Strict):
+    """How this server lets a browser sign in. `oidc` names the provider
+    when there is one: the page offers "Sign in with <oidc>"."""
+
+    password: bool
+    access: bool
+    oidc: str | None
+
+
+class SignedIn(Strict):
+    """Signed in: the key is in an HttpOnly cookie, never in the reply."""
+
+    person: str
+    expiresAt: float
+
+
+class Me(Strict):
+    """Who a key acts for, and what it may do."""
+
+    person: str
+    label: str
+    kind: Literal['session', 'client']
+    scopes: list[str]
+    expiresAt: float | None
+
+
+class KeyInfo(Strict):
+    """One of a person's keys, as the settings page lists it. The key itself
+    is never listed: only the server's hash of it is kept."""
+
+    id: int
+    label: str
+    kind: Literal['session', 'client']
+    scopes: list[str]
+    createdAt: float
+    lastUsedAt: float | None
+    expiresAt: float | None
+    revokedAt: float | None
+    isThisKey: bool
+
+
+class Keys(Strict):
+    keys: list[KeyInfo]
+
+
+class KeyIssued(Strict):
+    """A new key, shown this once: `key` is the secret to put where it is
+    used, `issued` what the list will show for it."""
+
+    key: str
+    issued: KeyInfo
+
+
+class TeamMember(Strict):
+    name: str
+    admin: bool
+
+
+class Team(Strict):
+    """A team a person belongs to. Its members are listed by name only:
+    never their sessions, which stay their own."""
+
+    id: int
+    name: str
+    retentionDays: int | None
+    admin: bool
+    members: list[TeamMember]
+
+
+class Teams(Strict):
+    teams: list[Team]
+
+
+class SigningKey(Strict):
+    """This device's signing key, by its fingerprint; null before it has one."""
+
+    fingerprint: str | None
+
+
+class KeyRevoked(Strict):
+    revoked: bool
+
+
+class PushKey(Strict):
+    """The server's public key, which a browser subscribes with."""
+
+    publicKey: str
+
+
+class PushSubscribed(Strict):
+    subscribed: bool
+    showText: bool
+
+
+class DeviceStarted(Strict):
+    """What a machine shows its person: go to `verificationUri` and type
+    `userCode`. It keeps `deviceCode` to itself and polls with it every
+    `interval` seconds, for at most `expiresIn` seconds."""
+
+    deviceCode: str
+    userCode: str
+    verificationUri: str
+    expiresIn: int
+    interval: int
+
+
+class DeviceToken(Strict):
+    """`approved` comes once, with the machine's new session key; asked again
+    after that, the answer is `expired`."""
+
+    status: Literal['pending', 'approved', 'denied', 'expired']
+    key: str | None
+
+
+class DeviceRequest(Strict):
+    """A request waiting for its person, as the approval page shows it."""
+
+    userCode: str
+    label: str
+    expiresAt: float
+
+
+class DeviceDecided(Strict):
+    approved: bool
+
+
+class Problem(BaseModel):
+    """Any refusal. `detail` is words for a person, or, when a message failed
+    its checks, the list of what failed."""
+
+    detail: str | list[Any]
+
+
+# -- events, on the client's stream ----------------------------------------------------
+
+
+class Hello(Strict):
+    api: int
+
+
+class QueueChanged(Strict):
+    target: str
+    items: list[Item]
+
+
+#: Each event's name on the stream, and what its data holds.
+EVENTS: dict[str, type[BaseModel]] = {
+    'hello': Hello,
+    'target': Target,
+    'queue': QueueChanged,
+    'response': Response,
+}

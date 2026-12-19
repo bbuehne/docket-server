@@ -1,0 +1,2172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docket-server/schema/v1/docket.schema.json",
+  "title": "docket-server messages, api 1",
+  "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
+  "x-api": 1,
+  "x-formats": "de6ec444c676efa2",
+  "x-endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device",
+      "request": "#/$defs/DeviceStartIn",
+      "response": "#/$defs/DeviceStarted"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/decide",
+      "request": "#/$defs/DeviceDecideIn",
+      "response": "#/$defs/DeviceDecided"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/token",
+      "request": "#/$defs/DeviceTokenIn",
+      "response": "#/$defs/DeviceToken"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/{user_code}",
+      "request": null,
+      "response": "#/$defs/DeviceRequest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/events",
+      "request": null,
+      "response": "text/event-stream: see x-events"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/health",
+      "request": null,
+      "response": "#/$defs/Health"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/keys",
+      "request": null,
+      "response": "#/$defs/Keys"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/keys",
+      "request": "#/$defs/KeyNewIn",
+      "response": "#/$defs/KeyIssued"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/keys/{key_id}/revoke",
+      "request": null,
+      "response": "#/$defs/KeyRevoked"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me",
+      "request": null,
+      "response": "#/$defs/Me"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/push/key",
+      "request": null,
+      "response": "#/$defs/PushKey"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/push/subscription",
+      "request": "#/$defs/PushSubscribeIn",
+      "response": "#/$defs/PushSubscribed"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/push/unsubscribe",
+      "request": "#/$defs/PushUnsubscribeIn",
+      "response": "#/$defs/PushSubscribed"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/responses/{response_id}/resolve",
+      "request": "#/$defs/ResolveIn",
+      "response": "#/$defs/Response"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/review",
+      "request": null,
+      "response": "#/$defs/Responses"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/settings",
+      "request": "#/$defs/SettingsIn",
+      "response": "#/$defs/Settings"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/signin",
+      "request": "#/$defs/SignInIn",
+      "response": "#/$defs/SignedIn"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/signin/access",
+      "request": null,
+      "response": "#/$defs/SignedIn"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/signin/methods",
+      "request": null,
+      "response": "#/$defs/SignInMethods"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/signing-key",
+      "request": null,
+      "response": "#/$defs/SigningKey"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/signing-key",
+      "request": "#/$defs/SigningKeyIn",
+      "response": "#/$defs/SigningKey"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/signout",
+      "request": null,
+      "response": "#/$defs/Ended"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/targets",
+      "request": null,
+      "response": "#/$defs/Targets"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/targets",
+      "request": "#/$defs/ConnectIn",
+      "response": "#/$defs/Connected"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/end",
+      "request": null,
+      "response": "#/$defs/Ended"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/targets/{target_id}/items",
+      "request": "#/$defs/QueueIn",
+      "response": "#/$defs/QueueTaken"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/items/{item_id}/responses",
+      "request": "#/$defs/RespondIn",
+      "response": "#/$defs/Response"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/targets/{target_id}/responses",
+      "request": null,
+      "response": "#/$defs/Responses"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/responses/{response_id}/outcome",
+      "request": "#/$defs/OutcomeIn",
+      "response": "#/$defs/OutcomeTaken"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/teams",
+      "request": null,
+      "response": "#/$defs/Teams"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/teams/{team_id}/members",
+      "request": "#/$defs/TeamMemberIn",
+      "response": "#/$defs/Team"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/teams/{team_id}/members/remove",
+      "request": "#/$defs/TeamRemoveIn",
+      "response": "#/$defs/Team"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/teams/{team_id}/retention",
+      "request": "#/$defs/TeamRetentionIn",
+      "response": "#/$defs/Team"
+    }
+  ],
+  "x-events": {
+    "hello": "#/$defs/Hello",
+    "target": "#/$defs/Target",
+    "queue": "#/$defs/QueueChanged",
+    "response": "#/$defs/Response"
+  },
+  "$defs": {
+    "ConnectIn": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "default": 1,
+          "title": "Api",
+          "type": "integer"
+        },
+        "tool": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "session": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "title": "Session",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 0,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "cwd": {
+          "maxLength": 1024,
+          "minLength": 0,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Cwd",
+          "type": "string"
+        },
+        "root": {
+          "maxLength": 1024,
+          "minLength": 0,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Root",
+          "type": "string"
+        },
+        "repoRoot": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reporoot"
+        },
+        "machine": {
+          "maxLength": 200,
+          "minLength": 0,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Machine",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        }
+      },
+      "required": [
+        "tool",
+        "session",
+        "name",
+        "cwd",
+        "root",
+        "machine"
+      ],
+      "title": "ConnectIn",
+      "type": "object"
+    },
+    "Connected": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "title": "Api",
+          "type": "integer"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "api",
+        "target"
+      ],
+      "title": "Connected",
+      "type": "object"
+    },
+    "DeviceDecideIn": {
+      "additionalProperties": false,
+      "description": "A signed-in person approving, or refusing, a machine's request.",
+      "properties": {
+        "userCode": {
+          "maxLength": 20,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Usercode",
+          "type": "string"
+        },
+        "approve": {
+          "title": "Approve",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "userCode",
+        "approve"
+      ],
+      "title": "DeviceDecideIn",
+      "type": "object"
+    },
+    "DeviceDecided": {
+      "additionalProperties": false,
+      "properties": {
+        "approved": {
+          "title": "Approved",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "approved"
+      ],
+      "title": "DeviceDecided",
+      "type": "object"
+    },
+    "DeviceRequest": {
+      "additionalProperties": false,
+      "description": "A request waiting for its person, as the approval page shows it.",
+      "properties": {
+        "userCode": {
+          "title": "Usercode",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "expiresAt": {
+          "title": "Expiresat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "userCode",
+        "label",
+        "expiresAt"
+      ],
+      "title": "DeviceRequest",
+      "type": "object"
+    },
+    "DeviceStartIn": {
+      "additionalProperties": false,
+      "description": "A machine asking to be signed in. `label` names it in the person's\nlist of keys, such as \"Sam's desktop, Claude Code\".",
+      "properties": {
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "DeviceStartIn",
+      "type": "object"
+    },
+    "DeviceStarted": {
+      "additionalProperties": false,
+      "description": "What a machine shows its person: go to `verificationUri` and type\n`userCode`. It keeps `deviceCode` to itself and polls with it every\n`interval` seconds, for at most `expiresIn` seconds.",
+      "properties": {
+        "deviceCode": {
+          "title": "Devicecode",
+          "type": "string"
+        },
+        "userCode": {
+          "title": "Usercode",
+          "type": "string"
+        },
+        "verificationUri": {
+          "title": "Verificationuri",
+          "type": "string"
+        },
+        "expiresIn": {
+          "title": "Expiresin",
+          "type": "integer"
+        },
+        "interval": {
+          "title": "Interval",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "deviceCode",
+        "userCode",
+        "verificationUri",
+        "expiresIn",
+        "interval"
+      ],
+      "title": "DeviceStarted",
+      "type": "object"
+    },
+    "DeviceToken": {
+      "additionalProperties": false,
+      "description": "`approved` comes once, with the machine's new session key; asked again\nafter that, the answer is `expired`.",
+      "properties": {
+        "status": {
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "expired"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Key"
+        }
+      },
+      "required": [
+        "status",
+        "key"
+      ],
+      "title": "DeviceToken",
+      "type": "object"
+    },
+    "DeviceTokenIn": {
+      "additionalProperties": false,
+      "description": "The machine asking whether its person has approved it yet.",
+      "properties": {
+        "deviceCode": {
+          "maxLength": 100,
+          "minLength": 1,
+          "title": "Devicecode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "deviceCode"
+      ],
+      "title": "DeviceTokenIn",
+      "type": "object"
+    },
+    "Ended": {
+      "additionalProperties": false,
+      "properties": {
+        "ended": {
+          "title": "Ended",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ended"
+      ],
+      "title": "Ended",
+      "type": "object"
+    },
+    "Health": {
+      "additionalProperties": false,
+      "description": "`formats` is the fingerprint of the message formats this server\nspeaks; the exported types carry the same as FORMATS.",
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "api": {
+          "title": "Api",
+          "type": "integer"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        },
+        "formats": {
+          "title": "Formats",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "api",
+        "version",
+        "formats"
+      ],
+      "title": "Health",
+      "type": "object"
+    },
+    "Hello": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "title": "Api",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "api"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "Item": {
+      "additionalProperties": false,
+      "description": "An item as the server keeps it: what the target sent, and its revision.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "assumed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "content": {
+          "additionalProperties": true,
+          "title": "Content",
+          "type": "object"
+        },
+        "meta": {
+          "additionalProperties": true,
+          "title": "Meta",
+          "type": "object"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "status",
+        "content",
+        "meta",
+        "revision"
+      ],
+      "title": "Item",
+      "type": "object"
+    },
+    "ItemIn": {
+      "additionalProperties": false,
+      "description": "One item a target puts in front of its person. `content` is what an\nanswer depends on: when it, the title or the kind changes, the item's\nrevision counts up. `meta` is what doesn't (priority, and the like).",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Title",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "assumed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "content": {
+          "propertyNames": {
+            "maxLength": 200,
+            "minLength": 0,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$"
+          },
+          "title": "Content",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        "meta": {
+          "propertyNames": {
+            "maxLength": 200,
+            "minLength": 0,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$"
+          },
+          "title": "Meta",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "status"
+      ],
+      "title": "ItemIn",
+      "type": "object"
+    },
+    "JsonValue": {
+      "anyOf": [
+        {
+          "maxLength": 20000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "type": "array"
+        },
+        {
+          "propertyNames": {
+            "maxLength": 200,
+            "minLength": 0,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$"
+          },
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "KeyInfo": {
+      "additionalProperties": false,
+      "description": "One of a person's keys, as the settings page lists it. The key itself\nis never listed: only the server's hash of it is kept.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "session",
+            "client"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "number"
+        },
+        "lastUsedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Lastusedat"
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expiresat"
+        },
+        "revokedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Revokedat"
+        },
+        "isThisKey": {
+          "title": "Isthiskey",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "scopes",
+        "createdAt",
+        "lastUsedAt",
+        "expiresAt",
+        "revokedAt",
+        "isThisKey"
+      ],
+      "title": "KeyInfo",
+      "type": "object"
+    },
+    "KeyIssued": {
+      "additionalProperties": false,
+      "description": "A new key, shown this once: `key` is the secret to put where it is\nused, `issued` what the list will show for it.",
+      "properties": {
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "issued": {
+          "$ref": "#/$defs/KeyInfo"
+        }
+      },
+      "required": [
+        "key",
+        "issued"
+      ],
+      "title": "KeyIssued",
+      "type": "object"
+    },
+    "KeyNewIn": {
+      "additionalProperties": false,
+      "description": "A key a person issues from the settings page: for a machine running\nClaude Code (`session`), or for a program that reads, and perhaps answers,\ntheir docket (`client`, with `see`, or `see` and `answer`).",
+      "properties": {
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Label",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "session",
+            "client"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "enum": [
+              "see",
+              "answer"
+            ],
+            "type": "string"
+          },
+          "maxItems": 2,
+          "title": "Scopes",
+          "type": "array"
+        },
+        "expiresInDays": {
+          "anyOf": [
+            {
+              "maximum": 3650,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expiresindays"
+        }
+      },
+      "required": [
+        "label",
+        "kind"
+      ],
+      "title": "KeyNewIn",
+      "type": "object"
+    },
+    "KeyRevoked": {
+      "additionalProperties": false,
+      "properties": {
+        "revoked": {
+          "title": "Revoked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "revoked"
+      ],
+      "title": "KeyRevoked",
+      "type": "object"
+    },
+    "Keys": {
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "items": {
+            "$ref": "#/$defs/KeyInfo"
+          },
+          "title": "Keys",
+          "type": "array"
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "title": "Keys",
+      "type": "object"
+    },
+    "Me": {
+      "additionalProperties": false,
+      "description": "Who a key acts for, and what it may do.",
+      "properties": {
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "session",
+            "client"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expiresat"
+        }
+      },
+      "required": [
+        "person",
+        "label",
+        "kind",
+        "scopes",
+        "expiresAt"
+      ],
+      "title": "Me",
+      "type": "object"
+    },
+    "OutcomeIn": {
+      "additionalProperties": false,
+      "description": "What a target made of a response it was given.",
+      "properties": {
+        "accepted": {
+          "title": "Accepted",
+          "type": "boolean"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "maxLength": 40,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outcome"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "title": "OutcomeIn",
+      "type": "object"
+    },
+    "OutcomeTaken": {
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "enum": [
+            "pending",
+            "delivered",
+            "accepted",
+            "review",
+            "dismissed",
+            "superseded"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "title": "OutcomeTaken",
+      "type": "object"
+    },
+    "Problem": {
+      "description": "Any refusal. `detail` is words for a person, or, when a message failed\nits checks, the list of what failed.",
+      "properties": {
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {},
+              "type": "array"
+            }
+          ],
+          "title": "Detail"
+        }
+      },
+      "required": [
+        "detail"
+      ],
+      "title": "Problem",
+      "type": "object"
+    },
+    "PushKey": {
+      "additionalProperties": false,
+      "description": "The server's public key, which a browser subscribes with.",
+      "properties": {
+        "publicKey": {
+          "title": "Publickey",
+          "type": "string"
+        }
+      },
+      "required": [
+        "publicKey"
+      ],
+      "title": "PushKey",
+      "type": "object"
+    },
+    "PushKeys": {
+      "additionalProperties": false,
+      "properties": {
+        "p256dh": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_-]+=*$",
+          "title": "P256Dh",
+          "type": "string"
+        },
+        "auth": {
+          "maxLength": 100,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9_-]+=*$",
+          "title": "Auth",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p256dh",
+        "auth"
+      ],
+      "title": "PushKeys",
+      "type": "object"
+    },
+    "PushSubscribeIn": {
+      "additionalProperties": false,
+      "description": "A device's push subscription, as its browser gives it, and whether\nits notifications may show the question itself (they don't, unless asked).",
+      "properties": {
+        "endpoint": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "pattern": "^https://[^\\s]+$",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "keys": {
+          "$ref": "#/$defs/PushKeys"
+        },
+        "showText": {
+          "default": false,
+          "title": "Showtext",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "endpoint",
+        "keys"
+      ],
+      "title": "PushSubscribeIn",
+      "type": "object"
+    },
+    "PushSubscribed": {
+      "additionalProperties": false,
+      "properties": {
+        "subscribed": {
+          "title": "Subscribed",
+          "type": "boolean"
+        },
+        "showText": {
+          "title": "Showtext",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "subscribed",
+        "showText"
+      ],
+      "title": "PushSubscribed",
+      "type": "object"
+    },
+    "PushUnsubscribeIn": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Endpoint",
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint"
+      ],
+      "title": "PushUnsubscribeIn",
+      "type": "object"
+    },
+    "QueueChanged": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "target",
+        "items"
+      ],
+      "title": "QueueChanged",
+      "type": "object"
+    },
+    "QueueIn": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ItemIn"
+          },
+          "maxItems": 500,
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "QueueIn",
+      "type": "object"
+    },
+    "QueueTaken": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Revision"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "title": "QueueTaken",
+      "type": "object"
+    },
+    "ResolveIn": {
+      "additionalProperties": false,
+      "description": "A person's decision on a response held for review. Sending it on may\nbe signed, like a response: the signature then covers the response as it\nwill go out (its action, perhaps `followup`; the item's current revision;\nasCorrection true), with this nonce and time.",
+      "properties": {
+        "decision": {
+          "enum": [
+            "send",
+            "dismiss"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "sentAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sentat"
+        },
+        "nonce": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{16,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nonce"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signature"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "title": "ResolveIn",
+      "type": "object"
+    },
+    "RespondIn": {
+      "additionalProperties": false,
+      "description": "A person's response to one item. `itemRevision` is the revision they\nsaw; `asCorrection` says they know Claude moved on and send it anyway.",
+      "properties": {
+        "action": {
+          "enum": [
+            "answer",
+            "finish",
+            "defer",
+            "discuss",
+            "send"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "itemRevision": {
+          "title": "Itemrevision",
+          "type": "integer"
+        },
+        "client": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Client",
+          "type": "string"
+        },
+        "choices": {
+          "items": {
+            "maxLength": 300,
+            "minLength": 0,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+            "type": "string"
+          },
+          "maxItems": 12,
+          "title": "Choices",
+          "type": "array"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 20000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Text",
+          "type": "string"
+        },
+        "isDone": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Isdone"
+        },
+        "isDeferred": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Isdeferred"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group"
+        },
+        "asCorrection": {
+          "default": false,
+          "title": "Ascorrection",
+          "type": "boolean"
+        },
+        "sentAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sentat"
+        },
+        "nonce": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{16,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nonce"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signature"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "action",
+        "itemRevision",
+        "client"
+      ],
+      "title": "RespondIn",
+      "type": "object"
+    },
+    "Response": {
+      "additionalProperties": false,
+      "description": "One response, as both a target and a client see it. `action` is\n`followup` when a person sent a held response on and nothing is left for\nit to answer: the target passes it on as a message.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "item": {
+          "title": "Item",
+          "type": "string"
+        },
+        "itemRevision": {
+          "title": "Itemrevision",
+          "type": "integer"
+        },
+        "client": {
+          "title": "Client",
+          "type": "string"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "enum": [
+                "answer",
+                "finish",
+                "defer",
+                "discuss",
+                "send"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "followup",
+              "type": "string"
+            }
+          ],
+          "title": "Action"
+        },
+        "body": {
+          "$ref": "#/$defs/ResponseBody"
+        },
+        "asCorrection": {
+          "title": "Ascorrection",
+          "type": "boolean"
+        },
+        "sentAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentat"
+        },
+        "receivedAt": {
+          "title": "Receivedat",
+          "type": "number"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "delivered",
+            "accepted",
+            "review",
+            "dismissed",
+            "superseded"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "conflict": {
+          "anyOf": [
+            {
+              "enum": [
+                "gone",
+                "pending",
+                "changed",
+                "moved_on",
+                "rejected"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Conflict"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Outcome"
+        },
+        "settledAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Settledat"
+        },
+        "signed": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Signed"
+        },
+        "signature": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signature"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signerKey": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Signerkey"
+        }
+      },
+      "required": [
+        "id",
+        "target",
+        "item",
+        "itemRevision",
+        "client",
+        "action",
+        "body",
+        "asCorrection",
+        "sentAt",
+        "receivedAt",
+        "state",
+        "conflict",
+        "reason",
+        "outcome",
+        "settledAt",
+        "signed",
+        "signature",
+        "signerKey"
+      ],
+      "title": "Response",
+      "type": "object"
+    },
+    "ResponseBody": {
+      "additionalProperties": false,
+      "description": "What a person said. `isDone` and `isDeferred` are null unless one of them\nwas pressed; `group` is null unless the response sends a group.",
+      "properties": {
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Choices",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "isDone": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Isdone"
+        },
+        "isDeferred": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Isdeferred"
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Group"
+        }
+      },
+      "required": [
+        "choices",
+        "text",
+        "isDone",
+        "isDeferred",
+        "group"
+      ],
+      "title": "ResponseBody",
+      "type": "object"
+    },
+    "Responses": {
+      "additionalProperties": false,
+      "properties": {
+        "responses": {
+          "items": {
+            "$ref": "#/$defs/Response"
+          },
+          "title": "Responses",
+          "type": "array"
+        }
+      },
+      "required": [
+        "responses"
+      ],
+      "title": "Responses",
+      "type": "object"
+    },
+    "Revision": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "revision"
+      ],
+      "title": "Revision",
+      "type": "object"
+    },
+    "Settings": {
+      "additionalProperties": false,
+      "properties": {
+        "movedOn": {
+          "enum": [
+            "review",
+            "correction"
+          ],
+          "title": "Movedon",
+          "type": "string"
+        }
+      },
+      "required": [
+        "movedOn"
+      ],
+      "title": "Settings",
+      "type": "object"
+    },
+    "SettingsIn": {
+      "additionalProperties": false,
+      "properties": {
+        "movedOn": {
+          "enum": [
+            "review",
+            "correction"
+          ],
+          "title": "Movedon",
+          "type": "string"
+        }
+      },
+      "required": [
+        "movedOn"
+      ],
+      "title": "SettingsIn",
+      "type": "object"
+    },
+    "SignInIn": {
+      "additionalProperties": false,
+      "description": "A person signing in from a browser with a local password.",
+      "properties": {
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "password": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Password",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "password"
+      ],
+      "title": "SignInIn",
+      "type": "object"
+    },
+    "SignInMethods": {
+      "additionalProperties": false,
+      "description": "How this server lets a browser sign in. `oidc` names the provider\nwhen there is one: the page offers \"Sign in with <oidc>\".",
+      "properties": {
+        "password": {
+          "title": "Password",
+          "type": "boolean"
+        },
+        "access": {
+          "title": "Access",
+          "type": "boolean"
+        },
+        "oidc": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Oidc"
+        }
+      },
+      "required": [
+        "password",
+        "access",
+        "oidc"
+      ],
+      "title": "SignInMethods",
+      "type": "object"
+    },
+    "Signature": {
+      "additionalProperties": false,
+      "description": "A device's signature over a response: `key` is its signing key's\nfingerprint, `value` the signature (r and s, 64 bytes, base64url).",
+      "properties": {
+        "key": {
+          "pattern": "^[0-9A-F]{4}(-[0-9A-F]{4}){4}$",
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "maxLength": 90,
+          "minLength": 80,
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "title": "Signature",
+      "type": "object"
+    },
+    "SignedIn": {
+      "additionalProperties": false,
+      "description": "Signed in: the key is in an HttpOnly cookie, never in the reply.",
+      "properties": {
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "expiresAt": {
+          "title": "Expiresat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "person",
+        "expiresAt"
+      ],
+      "title": "SignedIn",
+      "type": "object"
+    },
+    "SigningKey": {
+      "additionalProperties": false,
+      "description": "This device's signing key, by its fingerprint; null before it has one.",
+      "properties": {
+        "fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Fingerprint"
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "title": "SigningKey",
+      "type": "object"
+    },
+    "SigningKeyIn": {
+      "additionalProperties": false,
+      "description": "A device's public signing key: a raw, uncompressed P-256 point\n(65 bytes), base64url, as WebCrypto's exportKey('raw') gives it.",
+      "properties": {
+        "publicKey": {
+          "maxLength": 88,
+          "minLength": 86,
+          "pattern": "^[A-Za-z0-9_-]+=*$",
+          "title": "Publickey",
+          "type": "string"
+        }
+      },
+      "required": [
+        "publicKey"
+      ],
+      "title": "SigningKeyIn",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "tool": {
+          "title": "Tool",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "root": {
+          "title": "Root",
+          "type": "string"
+        },
+        "repoRoot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reporoot"
+        },
+        "machine": {
+          "title": "Machine",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Project"
+        },
+        "connectedAt": {
+          "title": "Connectedat",
+          "type": "number"
+        },
+        "lastSeen": {
+          "title": "Lastseen",
+          "type": "number"
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Endedat"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "name",
+        "cwd",
+        "root",
+        "repoRoot",
+        "machine",
+        "project",
+        "connectedAt",
+        "lastSeen",
+        "endedAt"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
+    "TargetWithItems": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "tool": {
+          "title": "Tool",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "root": {
+          "title": "Root",
+          "type": "string"
+        },
+        "repoRoot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reporoot"
+        },
+        "machine": {
+          "title": "Machine",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Project"
+        },
+        "connectedAt": {
+          "title": "Connectedat",
+          "type": "number"
+        },
+        "lastSeen": {
+          "title": "Lastseen",
+          "type": "number"
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Endedat"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/Item"
+          },
+          "title": "Items",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "tool",
+        "name",
+        "cwd",
+        "root",
+        "repoRoot",
+        "machine",
+        "project",
+        "connectedAt",
+        "lastSeen",
+        "endedAt",
+        "items"
+      ],
+      "title": "TargetWithItems",
+      "type": "object"
+    },
+    "Targets": {
+      "additionalProperties": false,
+      "properties": {
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/TargetWithItems"
+          },
+          "title": "Targets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets"
+      ],
+      "title": "Targets",
+      "type": "object"
+    },
+    "Team": {
+      "additionalProperties": false,
+      "description": "A team a person belongs to. Its members are listed by name only:\nnever their sessions, which stay their own.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "retentionDays": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Retentiondays"
+        },
+        "admin": {
+          "title": "Admin",
+          "type": "boolean"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/TeamMember"
+          },
+          "title": "Members",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "retentionDays",
+        "admin",
+        "members"
+      ],
+      "title": "Team",
+      "type": "object"
+    },
+    "TeamMember": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "admin": {
+          "title": "Admin",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "admin"
+      ],
+      "title": "TeamMember",
+      "type": "object"
+    },
+    "TeamMemberIn": {
+      "additionalProperties": false,
+      "description": "A team admin adding a person to the team, or changing whether they\nare an admin too.",
+      "properties": {
+        "person": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Person",
+          "type": "string"
+        },
+        "admin": {
+          "default": false,
+          "title": "Admin",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "person"
+      ],
+      "title": "TeamMemberIn",
+      "type": "object"
+    },
+    "TeamRemoveIn": {
+      "additionalProperties": false,
+      "properties": {
+        "person": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Person",
+          "type": "string"
+        }
+      },
+      "required": [
+        "person"
+      ],
+      "title": "TeamRemoveIn",
+      "type": "object"
+    },
+    "TeamRetentionIn": {
+      "additionalProperties": false,
+      "description": "How long the team's members' projects keep what is settled, unless a\nproject says otherwise; null for the server's default.",
+      "properties": {
+        "days": {
+          "anyOf": [
+            {
+              "maximum": 3650,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Days"
+        }
+      },
+      "required": [
+        "days"
+      ],
+      "title": "TeamRetentionIn",
+      "type": "object"
+    },
+    "Teams": {
+      "additionalProperties": false,
+      "properties": {
+        "teams": {
+          "items": {
+            "$ref": "#/$defs/Team"
+          },
+          "title": "Teams",
+          "type": "array"
+        }
+      },
+      "required": [
+        "teams"
+      ],
+      "title": "Teams",
+      "type": "object"
+    }
+  }
+}

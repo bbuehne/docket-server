@@ -1,0 +1,753 @@
+"""The server's data, in one SQLite file.
+
+People, their keys, the targets that ask (a CC-Docket session, another tool),
+the mirror of each target's items, the responses people send back, per-project
+retention, and the audit log. One connection, guarded by a lock: every
+operation here is short, and the server runs as one process.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS people (
+  id INTEGER PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  moved_on TEXT NOT NULL DEFAULT 'review' CHECK (moved_on IN ('review', 'correction')),
+  created_at REAL NOT NULL,
+  password_hash TEXT
+);
+CREATE TABLE IF NOT EXISTS keys (
+  id INTEGER PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  label TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('session', 'client')),
+  scopes TEXT NOT NULL,
+  hash TEXT UNIQUE NOT NULL,
+  created_at REAL NOT NULL,
+  revoked_at REAL,
+  last_used_at REAL,
+  expires_at REAL
+);
+CREATE TABLE IF NOT EXISTS signing_keys (
+  key_id INTEGER PRIMARY KEY REFERENCES keys(id),
+  public_key TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS teams (
+  id INTEGER PRIMARY KEY,
+  name TEXT UNIQUE NOT NULL,
+  retention_days INTEGER,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  added_at REAL NOT NULL,
+  PRIMARY KEY (team_id, person_id)
+);
+CREATE TABLE IF NOT EXISTS server_settings (
+  name TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint TEXT PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  key_id INTEGER NOT NULL REFERENCES keys(id),
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  show_text INTEGER NOT NULL DEFAULT 0,
+  origin TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS device_codes (
+  hash TEXT PRIMARY KEY,
+  user_code TEXT UNIQUE NOT NULL,
+  label TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  expires_at REAL NOT NULL,
+  person_id INTEGER REFERENCES people(id),
+  decided_at REAL,
+  approved INTEGER,
+  key_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS targets (
+  id TEXT PRIMARY KEY,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  tool TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  cwd TEXT NOT NULL,
+  root TEXT NOT NULL,
+  repo_root TEXT,
+  machine TEXT NOT NULL,
+  key_id INTEGER NOT NULL,
+  connected_at REAL NOT NULL,
+  last_seen REAL NOT NULL,
+  ended_at REAL,
+  UNIQUE (person_id, tool, session_id)
+);
+CREATE TABLE IF NOT EXISTS items (
+  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  status TEXT NOT NULL,
+  body TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY (target_id, id)
+);
+CREATE TABLE IF NOT EXISTS responses (
+  id TEXT PRIMARY KEY,
+  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  item_revision INTEGER NOT NULL,
+  person_id INTEGER NOT NULL,
+  key_id INTEGER NOT NULL,
+  client TEXT NOT NULL,
+  action TEXT NOT NULL,
+  body TEXT NOT NULL,
+  as_correction INTEGER NOT NULL DEFAULT 0,
+  sent_at REAL,
+  received_at REAL NOT NULL,
+  delivered_at REAL,
+  state TEXT NOT NULL,
+  conflict TEXT,
+  reason TEXT,
+  outcome TEXT,
+  settled_at REAL
+);
+CREATE INDEX IF NOT EXISTS responses_by_target ON responses (target_id, state);
+CREATE TABLE IF NOT EXISTS projects (
+  person_id INTEGER NOT NULL,
+  root TEXT NOT NULL,
+  retention_days INTEGER NOT NULL,
+  PRIMARY KEY (person_id, root)
+);
+CREATE TABLE IF NOT EXISTS audit (
+  id INTEGER PRIMARY KEY,
+  at REAL NOT NULL,
+  person_id INTEGER,
+  key_id INTEGER,
+  action TEXT NOT NULL,
+  target_id TEXT,
+  item_id TEXT,
+  response_id TEXT,
+  detail TEXT
+);
+"""
+
+DEFAULT_RETENTION_DAYS = 30
+
+#: Columns added after a table was first made, with their definitions: an
+#: older database gets them when it is opened.
+ADDED_COLUMNS = {
+    'people': {'password_hash': 'TEXT', 'email': 'TEXT'},
+    'keys': {'expires_at': 'REAL'},
+    'targets': {'project': 'TEXT'},
+    'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT'},
+}
+
+#: scrypt's cost: 2**14 rounds of 8-block mixing, about 16 MiB and tens of
+#: milliseconds a try. Kept in each hash, so it can rise without a migration.
+SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
+#: A device code's letters: no vowels, so no words, and none easily misread.
+USER_CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'
+
+#: States a response can be in. `pending`: waiting for its target. `delivered`:
+#: handed to the target, its outcome not yet reported. `accepted`: the target
+#: applied it. `review`: held for the person (a conflict, or the target
+#: rejected it). `dismissed`, `superseded`: settled without being applied.
+OPEN_STATES = ('pending', 'delivered')
+
+
+@dataclass(frozen=True)
+class Key:
+    id: int
+    person_id: int
+    label: str
+    kind: str
+    scopes: frozenset[str]
+    expires_at: float | None = None
+
+
+def hash_key(secret: str) -> str:
+    """Keys are long random strings, so a plain SHA-256 is enough to store them."""
+    return hashlib.sha256(secret.encode('utf-8')).hexdigest()
+
+
+def hash_password(password: str, salt: bytes | None = None, n: int = SCRYPT_N, r: int = SCRYPT_R,
+                  p: int = SCRYPT_P) -> str:
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode('utf-8'), salt=salt, n=n, r=r, p=p, maxmem=64 * 1024 * 1024, dklen=32)
+    return f'scrypt${n}${r}${p}${salt.hex()}${digest.hex()}'
+
+
+def password_matches(password: str, stored: str | None) -> bool:
+    if not stored or not stored.startswith('scrypt$'):
+        # Spend the same time as a real check, so a missing account or
+        # password doesn't answer faster than a wrong one.
+        hash_password(password)
+        return False
+    _, n, r, p, salt, _digest = stored.split('$')
+    again = hash_password(password, bytes.fromhex(salt), int(n), int(r), int(p))
+    return hmac.compare_digest(again, stored)
+
+
+def new_user_code() -> str:
+    letters = ''.join(secrets.choice(USER_CODE_LETTERS) for _ in range(8))
+    return f'{letters[:4]}-{letters[4:]}'
+
+
+def same_project(one: str, other: str) -> bool:
+    """Whether two project roots are the same project. A Windows path (a
+    drive letter, or a share) compares without regard to letter case, as its
+    file system does; any other compares exactly. A macOS path, whose usual
+    file system ignores case too, can't be told apart from a Linux one here."""
+    if one == other:
+        return True
+    windows = re.compile(r'^([A-Za-z]:[\\/]|\\\\)')
+    return bool(windows.match(one) and windows.match(other)) and one.casefold() == other.casefold()
+
+
+def project_of(target: sqlite3.Row) -> str:
+    """The project a target belongs to: what it sent as its project, or for
+    a sender that sends none, its repository's folder, else its own."""
+    keys = target.keys()
+    return (('project' in keys and target['project']) or target['repo_root'] or target['root'])
+
+
+def target_id_of(person_id: int, tool: str, session_id: str) -> str:
+    raw = f'{person_id}\x1f{tool}\x1f{session_id}'.encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def fingerprint_of(item: dict[str, Any]) -> str:
+    """What an answer depends on: its kind, title and content, not its state."""
+    material = {'kind': item.get('kind'), 'title': item.get('title'), 'content': item.get('content')}
+    return hashlib.sha256(json.dumps(material, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+
+
+class Store:
+    def __init__(self, path: str | Path, now: Callable[[], float] = time.time) -> None:
+        self._now = now
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute('PRAGMA foreign_keys = ON')
+        if str(path) != ':memory:':
+            self._db.execute('PRAGMA journal_mode = WAL')
+        self._db.executescript(SCHEMA)
+        for table, columns in ADDED_COLUMNS.items():
+            have = {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}
+            for column, definition in columns.items():
+                if column not in have:
+                    self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+        # Made after the columns, which an older database only now has.
+        self._db.execute('CREATE UNIQUE INDEX IF NOT EXISTS people_by_email ON people (email COLLATE NOCASE)')
+
+    def now(self) -> float:
+        return self._now()
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # -- low level -------------------------------------------------------------
+
+    def _all(self, sql: str, args: Iterable[Any] = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._db.execute(sql, tuple(args)).fetchall()
+
+    def _one(self, sql: str, args: Iterable[Any] = ()) -> sqlite3.Row | None:
+        with self._lock:
+            return self._db.execute(sql, tuple(args)).fetchone()
+
+    def _run(self, sql: str, args: Iterable[Any] = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._db.execute(sql, tuple(args))
+
+    def audit(
+        self,
+        action: str,
+        *,
+        person_id: int | None = None,
+        key_id: int | None = None,
+        target_id: str | None = None,
+        item_id: str | None = None,
+        response_id: str | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        self._run(
+            'INSERT INTO audit (at, person_id, key_id, action, target_id, item_id, response_id, detail)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (self.now(), person_id, key_id, action, target_id, item_id, response_id,
+             None if detail is None else json.dumps(detail, ensure_ascii=False)),
+        )
+
+    # -- people and keys --------------------------------------------------------
+
+    def add_person(self, name: str) -> int:
+        cursor = self._run('INSERT INTO people (name, created_at) VALUES (?, ?)', (name, self.now()))
+        person_id = int(cursor.lastrowid or 0)
+        self.audit('person.add', person_id=person_id, detail={'name': name})
+        return person_id
+
+    def person_by_name(self, name: str) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM people WHERE name = ?', (name,))
+
+    def person(self, person_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM people WHERE id = ?', (person_id,))
+
+    def set_moved_on(self, person_id: int, choice: str) -> None:
+        self._run('UPDATE people SET moved_on = ? WHERE id = ?', (choice, person_id))
+        self.audit('person.moved_on', person_id=person_id, detail={'moved_on': choice})
+
+    def set_password(self, person_id: int, password: str) -> None:
+        self._run('UPDATE people SET password_hash = ? WHERE id = ?', (hash_password(password), person_id))
+        self.audit('person.password', person_id=person_id)
+
+    def set_email(self, person_id: int, email: str) -> None:
+        """The email a person signs in with through Cloudflare Access."""
+        self._run('UPDATE people SET email = ? WHERE id = ?', (email.strip(), person_id))
+        self.audit('person.email', person_id=person_id, detail={'email': email.strip()})
+
+    def person_by_email(self, email: str) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM people WHERE email = ? COLLATE NOCASE', (email.strip(),))
+
+    def person_for_password(self, name: str, password: str) -> sqlite3.Row | None:
+        """The person, when the name and password are theirs. Every failure
+        looks the same from outside, and takes as long."""
+        person = self.person_by_name(name)
+        ok = password_matches(password, None if person is None else person['password_hash'])
+        return person if ok and person is not None else None
+
+    def add_key(self, person_id: int, label: str, kind: str, scopes: Iterable[str], secret: str,
+                expires_at: float | None = None) -> int:
+        cursor = self._run(
+            'INSERT INTO keys (person_id, label, kind, scopes, hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            (person_id, label, kind, ','.join(sorted(set(scopes))), hash_key(secret), self.now(), expires_at),
+        )
+        key_id = int(cursor.lastrowid or 0)
+        self.audit('key.add', person_id=person_id, key_id=key_id,
+                   detail={'label': label, 'kind': kind, 'expires_at': expires_at})
+        return key_id
+
+    def key_row(self, key_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT id, person_id, label, kind, scopes, created_at, revoked_at, last_used_at, expires_at'
+                         ' FROM keys WHERE id = ?', (key_id,))
+
+    def keys_of(self, person_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT id, label, kind, scopes, created_at, revoked_at, last_used_at, expires_at FROM keys'
+                         ' WHERE person_id = ? ORDER BY id', (person_id,))
+
+    def revoke_key(self, key_id: int) -> bool:
+        row = self._one('SELECT person_id FROM keys WHERE id = ? AND revoked_at IS NULL', (key_id,))
+        if row is None:
+            return False
+        self._run('UPDATE keys SET revoked_at = ? WHERE id = ?', (self.now(), key_id))
+        self.audit('key.revoke', person_id=row['person_id'], key_id=key_id)
+        return True
+
+    def key_for(self, secret: str) -> Key | None:
+        row = self._one('SELECT * FROM keys WHERE hash = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)',
+                        (hash_key(secret), self.now()))
+        if row is None:
+            return None
+        self._run('UPDATE keys SET last_used_at = ? WHERE id = ?', (self.now(), row['id']))
+        scopes = frozenset(scope for scope in row['scopes'].split(',') if scope)
+        return Key(id=row['id'], person_id=row['person_id'], label=row['label'], kind=row['kind'], scopes=scopes,
+                   expires_at=row['expires_at'])
+
+    def revoke_key_secret(self, secret: str) -> bool:
+        """Revokes the key a secret belongs to: how a browser signs out."""
+        row = self._one('SELECT id FROM keys WHERE hash = ? AND revoked_at IS NULL', (hash_key(secret),))
+        return row is not None and self.revoke_key(row['id'])
+
+    # -- signing keys: a device's key for signing its responses --------------------
+
+    def set_signing_key(self, key: Key, public_key: str, fingerprint: str) -> None:
+        self._run('INSERT INTO signing_keys (key_id, public_key, fingerprint, created_at) VALUES (?, ?, ?, ?)'
+                  ' ON CONFLICT (key_id) DO UPDATE SET public_key = excluded.public_key,'
+                  ' fingerprint = excluded.fingerprint, created_at = excluded.created_at',
+                  (key.id, public_key, fingerprint, self.now()))
+        self.audit('signing_key.set', person_id=key.person_id, key_id=key.id, detail={'fingerprint': fingerprint})
+
+    def signing_key(self, key_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM signing_keys WHERE key_id = ?', (key_id,))
+
+    # -- teams ----------------------------------------------------------------------
+
+    def add_team(self, name: str) -> int:
+        cursor = self._run('INSERT INTO teams (name, created_at) VALUES (?, ?)', (name, self.now()))
+        team_id = int(cursor.lastrowid or 0)
+        self.audit('team.add', detail={'team': team_id, 'name': name})
+        return team_id
+
+    def team_by_name(self, name: str) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM teams WHERE name = ?', (name,))
+
+    def team(self, team_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM teams WHERE id = ?', (team_id,))
+
+    def teams_of(self, person_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT t.*, m.is_admin FROM teams t JOIN team_members m ON m.team_id = t.id'
+                         ' WHERE m.person_id = ? ORDER BY t.name', (person_id,))
+
+    def all_teams(self) -> list[sqlite3.Row]:
+        return self._all('SELECT * FROM teams ORDER BY name')
+
+    def members_of(self, team_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT p.id, p.name, m.is_admin, m.added_at FROM team_members m'
+                         ' JOIN people p ON p.id = m.person_id WHERE m.team_id = ? ORDER BY p.name', (team_id,))
+
+    def membership(self, team_id: int, person_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM team_members WHERE team_id = ? AND person_id = ?', (team_id, person_id))
+
+    def set_member(self, team_id: int, person_id: int, is_admin: bool, by: int | None = None) -> None:
+        """Adds a person to a team, or changes whether they are its admin."""
+        self._run('INSERT INTO team_members (team_id, person_id, is_admin, added_at) VALUES (?, ?, ?, ?)'
+                  ' ON CONFLICT (team_id, person_id) DO UPDATE SET is_admin = excluded.is_admin',
+                  (team_id, person_id, int(is_admin), self.now()))
+        self.audit('team.member', person_id=by, detail={'team': team_id, 'member': person_id, 'admin': is_admin})
+
+    def remove_member(self, team_id: int, person_id: int, by: int | None = None) -> None:
+        self._run('DELETE FROM team_members WHERE team_id = ? AND person_id = ?', (team_id, person_id))
+        self.audit('team.remove', person_id=by, detail={'team': team_id, 'member': person_id})
+
+    def admins_of(self, team_id: int) -> int:
+        row = self._one('SELECT COUNT(*) AS n FROM team_members WHERE team_id = ? AND is_admin = 1', (team_id,))
+        return int(row['n']) if row is not None else 0
+
+    def set_team_retention(self, team_id: int, days: int | None, by: int | None = None) -> None:
+        self._run('UPDATE teams SET retention_days = ? WHERE id = ?', (days, team_id))
+        self.audit('team.retention', person_id=by, detail={'team': team_id, 'days': days})
+
+    # -- the server's own settings ------------------------------------------------
+
+    def setting(self, name: str, make: Callable[[], str]) -> str:
+        """A value the server makes once and keeps, such as its push keys."""
+        row = self._one('SELECT value FROM server_settings WHERE name = ?', (name,))
+        if row is not None:
+            return str(row['value'])
+        self._run('INSERT OR IGNORE INTO server_settings (name, value) VALUES (?, ?)', (name, make()))
+        return str(self._one('SELECT value FROM server_settings WHERE name = ?', (name,))['value'])  # type: ignore[index]
+
+    # -- push subscriptions: notifications to a device ----------------------------
+
+    def subscribe(self, key: Key, endpoint: str, p256dh: str, auth: str, show_text: bool, origin: str) -> None:
+        """A device's push subscription, held for the key it signed in with:
+        revoking that key ends its notifications."""
+        self._run(
+            'INSERT INTO push_subscriptions (endpoint, person_id, key_id, p256dh, auth, show_text, origin, created_at)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET person_id = excluded.person_id,'
+            ' key_id = excluded.key_id, p256dh = excluded.p256dh, auth = excluded.auth,'
+            ' show_text = excluded.show_text, origin = excluded.origin',
+            (endpoint, key.person_id, key.id, p256dh, auth, int(show_text), origin, self.now()),
+        )
+        self.audit('push.subscribe', person_id=key.person_id, key_id=key.id, detail={'show_text': show_text})
+
+    def unsubscribe(self, person_id: int, endpoint: str) -> bool:
+        removed = self._run('DELETE FROM push_subscriptions WHERE endpoint = ? AND person_id = ?',
+                            (endpoint, person_id)).rowcount
+        return removed > 0
+
+    def drop_subscription(self, endpoint: str) -> None:
+        """The push service says the subscription is gone."""
+        self._run('DELETE FROM push_subscriptions WHERE endpoint = ?', (endpoint,))
+
+    def subscriptions_of(self, person_id: int) -> list[sqlite3.Row]:
+        """A person's subscriptions whose keys still work."""
+        return self._all(
+            'SELECT s.* FROM push_subscriptions s JOIN keys k ON k.id = s.key_id WHERE s.person_id = ?'
+            ' AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?)', (person_id, self.now()))
+
+    # -- device codes: signing in a machine that can't show a page ----------------
+
+    def start_device(self, label: str, lifetime: float) -> tuple[str, str]:
+        """A new request to sign a machine in: the secret the machine polls
+        with, and the short code its person approves in a browser."""
+        device_code = secrets.token_urlsafe(32)
+        while True:
+            user_code = new_user_code()
+            if self._one('SELECT 1 FROM device_codes WHERE user_code = ?', (user_code,)) is None:
+                break
+        now = self.now()
+        self._run('INSERT INTO device_codes (hash, user_code, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+                  (hash_key(device_code), user_code, label, now, now + lifetime))
+        self.audit('device.start', detail={'label': label, 'user_code': user_code})
+        return device_code, user_code
+
+    def device_by_user_code(self, user_code: str) -> sqlite3.Row | None:
+        """An undecided, unexpired request, by the code a person typed.
+        Case and the dash are forgiven."""
+        letters = ''.join(char for char in user_code.upper() if char.isalnum())
+        if len(letters) != 8:
+            return None
+        return self._one('SELECT * FROM device_codes WHERE user_code = ? AND decided_at IS NULL AND expires_at > ?',
+                         (f'{letters[:4]}-{letters[4:]}', self.now()))
+
+    def decide_device(self, user_code: str, person_id: int, approved: bool) -> sqlite3.Row | None:
+        row = self.device_by_user_code(user_code)
+        if row is None:
+            return None
+        self._run('UPDATE device_codes SET person_id = ?, decided_at = ?, approved = ? WHERE hash = ?',
+                  (person_id, self.now(), int(approved), row['hash']))
+        self.audit('device.approve' if approved else 'device.deny', person_id=person_id,
+                   detail={'label': row['label'], 'user_code': row['user_code']})
+        return row
+
+    def take_device_key(self, device_code: str) -> tuple[str, str | None]:
+        """What a polling machine learns: `pending`, `denied`, `expired`, or
+        `approved` with its new session key. The key is made here, on the
+        first poll after approval, and handed over once: the server never
+        holds it in the clear. Polling again after that answers `expired`."""
+        row = self._one('SELECT * FROM device_codes WHERE hash = ?', (hash_key(device_code),))
+        if row is None or row['key_id'] is not None:
+            return 'expired', None
+        if row['decided_at'] is None:
+            return ('expired', None) if row['expires_at'] <= self.now() else ('pending', None)
+        if not row['approved']:
+            return 'denied', None
+        secret = 'dks_' + secrets.token_urlsafe(32)
+        key_id = self.add_key(row['person_id'], row['label'], 'session', set(), secret)
+        claimed = self._run('UPDATE device_codes SET key_id = ? WHERE hash = ? AND key_id IS NULL',
+                            (key_id, row['hash'])).rowcount
+        if claimed != 1:
+            # Two polls raced: the other one has the key; this one's is void.
+            self.revoke_key(key_id)
+            return 'expired', None
+        return 'approved', secret
+
+    # -- targets and their items ------------------------------------------------
+
+    def connect_target(self, key: Key, tool: str, session_id: str, name: str, cwd: str, root: str,
+                       repo_root: str | None, machine: str, project: str | None = None) -> str:
+        target_id = target_id_of(key.person_id, tool, session_id)
+        now = self.now()
+        self._run(
+            'INSERT INTO targets (id, person_id, tool, session_id, name, cwd, root, repo_root, machine, project,'
+            ' key_id, connected_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd, root = excluded.root,'
+            ' repo_root = excluded.repo_root, machine = excluded.machine, project = excluded.project,'
+            ' key_id = excluded.key_id, connected_at = excluded.connected_at, last_seen = excluded.last_seen,'
+            ' ended_at = NULL',
+            (target_id, key.person_id, tool, session_id, name, cwd, root, repo_root, machine, project, key.id,
+             now, now),
+        )
+        self.audit('target.connect', person_id=key.person_id, key_id=key.id, target_id=target_id,
+                   detail={'tool': tool, 'name': name, 'machine': machine})
+        return target_id
+
+    def target(self, target_id: str) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM targets WHERE id = ?', (target_id,))
+
+    def targets_of(self, person_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT * FROM targets WHERE person_id = ? ORDER BY last_seen DESC', (person_id,))
+
+    def touch_target(self, target_id: str) -> None:
+        self._run('UPDATE targets SET last_seen = ? WHERE id = ?', (self.now(), target_id))
+
+    def end_target(self, target_id: str, key: Key) -> None:
+        self._run('UPDATE targets SET ended_at = ?, last_seen = ? WHERE id = ?', (self.now(), self.now(), target_id))
+        self.audit('target.end', person_id=key.person_id, key_id=key.id, target_id=target_id)
+
+    def replace_items(self, target_id: str, items: list[dict[str, Any]]) -> None:
+        """Takes a target's whole queue. An item's revision counts up when what
+        an answer depends on changes; an item no longer sent is gone."""
+        now = self.now()
+        with self._lock:
+            known = {row['id']: row for row in self._db.execute(
+                'SELECT id, revision, fingerprint FROM items WHERE target_id = ?', (target_id,))}
+            self._db.execute('BEGIN')
+            try:
+                self._db.execute('DELETE FROM items WHERE target_id = ?', (target_id,))
+                for position, item in enumerate(items):
+                    fingerprint = fingerprint_of(item)
+                    before = known.get(item['id'])
+                    revision = 1 if before is None else (
+                        before['revision'] if before['fingerprint'] == fingerprint else before['revision'] + 1)
+                    self._db.execute(
+                        'INSERT INTO items (target_id, id, revision, fingerprint, status, body, position, updated_at)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                        (target_id, item['id'], revision, fingerprint, item['status'],
+                         json.dumps(item, ensure_ascii=False), position, now),
+                    )
+                self._db.execute('UPDATE targets SET last_seen = ? WHERE id = ?', (now, target_id))
+                self._db.execute('COMMIT')
+            except BaseException:
+                self._db.execute('ROLLBACK')
+                raise
+
+    def items_of(self, target_id: str) -> list[dict[str, Any]]:
+        rows = self._all('SELECT revision, body FROM items WHERE target_id = ? ORDER BY position', (target_id,))
+        return [{**json.loads(row['body']), 'revision': row['revision']} for row in rows]
+
+    def item(self, target_id: str, item_id: str) -> dict[str, Any] | None:
+        row = self._one('SELECT revision, body FROM items WHERE target_id = ? AND id = ?', (target_id, item_id))
+        return None if row is None else {**json.loads(row['body']), 'revision': row['revision']}
+
+    # -- responses ----------------------------------------------------------------
+
+    def add_response(self, *, target_id: str, item_id: str, item_revision: int, key: Key, client: str,
+                     action: str, body: dict[str, Any], as_correction: bool, sent_at: float | None,
+                     state: str, conflict: str | None, reason: str | None, signed: str | None = None,
+                     signature: str | None = None, signer: str | None = None, signer_key: str | None = None) -> str:
+        response_id = uuid.uuid4().hex
+        self._run(
+            'INSERT INTO responses (id, target_id, item_id, item_revision, person_id, key_id, client, action, body,'
+            ' as_correction, sent_at, received_at, state, conflict, reason, signed, signature, signer, signer_key)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (response_id, target_id, item_id, item_revision, key.person_id, key.id, client, action,
+             json.dumps(body, ensure_ascii=False), int(as_correction), sent_at, self.now(), state, conflict, reason,
+             signed, signature, signer, signer_key),
+        )
+        self.audit('response.add', person_id=key.person_id, key_id=key.id, target_id=target_id, item_id=item_id,
+                   response_id=response_id, detail={'action': action, 'client': client, 'state': state,
+                                                    'conflict': conflict})
+        return response_id
+
+    def response(self, response_id: str) -> dict[str, Any] | None:
+        row = self._one('SELECT * FROM responses WHERE id = ?', (response_id,))
+        return None if row is None else response_of(row)
+
+    def open_response_for(self, target_id: str, item_id: str) -> dict[str, Any] | None:
+        row = self._one(
+            'SELECT * FROM responses WHERE target_id = ? AND item_id = ? AND state IN (?, ?) ORDER BY received_at',
+            (target_id, item_id, *OPEN_STATES),
+        )
+        return None if row is None else response_of(row)
+
+    def take_for_delivery(self, target_id: str, redeliver_after: float) -> list[dict[str, Any]]:
+        """What waits for a target: every pending response, oldest first, and any
+        delivered so long ago with no outcome that the target likely lost it."""
+        now = self.now()
+        rows = self._all(
+            'SELECT * FROM responses WHERE target_id = ? AND (state = ? OR (state = ? AND delivered_at < ?))'
+            ' ORDER BY received_at',
+            (target_id, 'pending', 'delivered', now - redeliver_after),
+        )
+        if rows:
+            self._run(
+                f'UPDATE responses SET state = ?, delivered_at = ? WHERE id IN ({",".join("?" * len(rows))})',
+                ('delivered', now, *[row['id'] for row in rows]),
+            )
+        return [response_of(row) for row in rows]
+
+    def settle(self, response_id: str, state: str, *, outcome: str | None = None, reason: str | None = None,
+               conflict: str | None = None, key: Key | None = None) -> None:
+        self._run('UPDATE responses SET state = ?, outcome = ?, reason = COALESCE(?, reason),'
+                  ' conflict = COALESCE(?, conflict), settled_at = ? WHERE id = ?',
+                  (state, outcome, reason, conflict, self.now(), response_id))
+        row = self._one('SELECT person_id, target_id, item_id FROM responses WHERE id = ?', (response_id,))
+        if row is not None:
+            self.audit(f'response.{state}', person_id=row['person_id'], key_id=None if key is None else key.id,
+                       target_id=row['target_id'], item_id=row['item_id'], response_id=response_id,
+                       detail={'outcome': outcome, 'reason': reason})
+
+    def reopen(self, response_id: str, *, as_correction: bool, item_revision: int | None, key: Key) -> None:
+        self._run('UPDATE responses SET state = ?, as_correction = ?, item_revision = COALESCE(?, item_revision),'
+                  ' conflict = NULL, reason = NULL, delivered_at = NULL, settled_at = NULL WHERE id = ?',
+                  ('pending', int(as_correction), item_revision, response_id))
+        self.audit('response.resend', person_id=key.person_id, key_id=key.id, response_id=response_id)
+
+    def set_signature(self, response_id: str, signed: str | None, signature: str | None, signer: str | None,
+                      signer_key: str | None) -> None:
+        """A resend's own signature, or none: a response sent on unsigned
+        doesn't keep a signature over what it said before."""
+        self._run('UPDATE responses SET signed = ?, signature = ?, signer = ?, signer_key = ? WHERE id = ?',
+                  (signed, signature, signer, signer_key, response_id))
+
+    def set_action(self, response_id: str, action: str) -> None:
+        self._run('UPDATE responses SET action = ? WHERE id = ?', (action, response_id))
+
+    def to_review(self, person_id: int) -> list[dict[str, Any]]:
+        rows = self._all('SELECT * FROM responses WHERE person_id = ? AND state = ? ORDER BY received_at',
+                         (person_id, 'review'))
+        return [response_of(row) for row in rows]
+
+    # -- retention ------------------------------------------------------------------
+
+    def set_retention(self, person_id: int, root: str, days: int) -> None:
+        self._run('INSERT INTO projects (person_id, root, retention_days) VALUES (?, ?, ?)'
+                  ' ON CONFLICT (person_id, root) DO UPDATE SET retention_days = excluded.retention_days',
+                  (person_id, root, days))
+        self.audit('project.retention', person_id=person_id, detail={'root': root, 'days': days})
+
+    def retention_for(self, person_id: int, root: str) -> int:
+        """How long a project keeps what is settled: its own setting (its root
+        matched as same_project does), else the longest default of the
+        person's teams (keeping too much can be undone; losing can't), else
+        the server's."""
+        for row in self._all('SELECT root, retention_days FROM projects WHERE person_id = ?', (person_id,)):
+            if same_project(row['root'], root):
+                return int(row['retention_days'])
+        row = self._one('SELECT MAX(t.retention_days) AS days FROM teams t JOIN team_members m ON m.team_id = t.id'
+                        ' WHERE m.person_id = ?', (person_id,))
+        return int(row['days']) if row is not None and row['days'] is not None else DEFAULT_RETENTION_DAYS
+
+    def purge(self) -> int:
+        """Deletes what is older than its project keeps: settled responses, and
+        targets that ended, with their items. Returns how many rows went."""
+        now = self.now()
+        removed = 0
+        for target in self._all('SELECT id, person_id, root, repo_root, project, ended_at FROM targets'):
+            days = self.retention_for(target['person_id'], project_of(target))
+            cutoff = now - days * 86400
+            removed += self._run(
+                'DELETE FROM responses WHERE target_id = ? AND settled_at IS NOT NULL AND settled_at < ?',
+                (target['id'], cutoff)).rowcount
+            if target['ended_at'] is not None and target['ended_at'] < cutoff:
+                open_left = self._one('SELECT 1 FROM responses WHERE target_id = ? AND state IN (?, ?, ?)',
+                                      (target['id'], 'pending', 'delivered', 'review'))
+                if open_left is None:
+                    removed += self._run('DELETE FROM targets WHERE id = ?', (target['id'],)).rowcount
+        removed += self._run('DELETE FROM audit WHERE at < ?', (now - self._longest_retention() * 86400,)).rowcount
+        removed += self._run('DELETE FROM device_codes WHERE expires_at < ?', (now - 86400,)).rowcount
+        return removed
+
+    def _longest_retention(self) -> int:
+        row = self._one('SELECT MAX(days) AS days FROM (SELECT MAX(retention_days) AS days FROM projects'
+                        ' UNION ALL SELECT MAX(retention_days) FROM teams)')
+        days = None if row is None else row['days']
+        return max(DEFAULT_RETENTION_DAYS, int(days or 0))
+
+
+def response_of(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        'id': row['id'],
+        'target': row['target_id'],
+        'item': row['item_id'],
+        'itemRevision': row['item_revision'],
+        'client': row['client'],
+        'action': row['action'],
+        'body': json.loads(row['body']),
+        'asCorrection': bool(row['as_correction']),
+        'sentAt': row['sent_at'],
+        'receivedAt': row['received_at'],
+        'state': row['state'],
+        'conflict': row['conflict'],
+        'reason': row['reason'],
+        'outcome': row['outcome'],
+        'settledAt': row['settled_at'],
+        'signed': row['signed'] if 'signed' in row.keys() else None,
+        'signature': ({'key': row['signer'], 'value': row['signature']}
+                      if 'signature' in row.keys() and row['signature'] else None),
+        'signerKey': row['signer_key'] if 'signer_key' in row.keys() else None,
+    }

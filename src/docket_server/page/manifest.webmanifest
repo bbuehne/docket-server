@@ -1,0 +1,11 @@
+{
+  "name": "Docket",
+  "short_name": "Docket",
+  "description": "The questions and tasks your Claude sessions queue for you.",
+  "start_url": "/docket",
+  "scope": "/docket",
+  "display": "standalone",
+  "background_color": "#1d1f23",
+  "theme_color": "#1d1f23",
+  "icons": [{ "src": "/docket/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

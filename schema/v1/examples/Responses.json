@@ -1,0 +1,106 @@
+{
+  "valid": [
+    {
+      "why": "What a target's long poll returns: an answer, and a follow-up to an item that is gone",
+      "message": {
+        "responses": [
+          {
+            "id": "5f0c2b7e9d8a4c3b8e1f6a2d4b9c0e71",
+            "target": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "item": "q1",
+            "itemRevision": 1,
+            "client": "docket page",
+            "action": "answer",
+            "body": {
+              "choices": [
+                "Spaces"
+              ],
+              "text": "",
+              "isDone": null,
+              "isDeferred": null,
+              "group": null
+            },
+            "asCorrection": false,
+            "sentAt": 1797600000.5,
+            "receivedAt": 1797600000.7,
+            "state": "delivered",
+            "conflict": null,
+            "reason": null,
+            "outcome": null,
+            "settledAt": null,
+            "signed": null,
+            "signature": null,
+            "signerKey": null
+          },
+          {
+            "id": "9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b",
+            "target": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "item": "q7",
+            "itemRevision": 3,
+            "client": "desktop app",
+            "action": "followup",
+            "body": {
+              "choices": [],
+              "text": "Use the second option after all.",
+              "isDone": null,
+              "isDeferred": null,
+              "group": null
+            },
+            "asCorrection": true,
+            "sentAt": null,
+            "receivedAt": 1797600100.0,
+            "state": "delivered",
+            "conflict": "gone",
+            "reason": "q7 is no longer in the queue.",
+            "outcome": null,
+            "settledAt": null,
+            "signed": null,
+            "signature": null,
+            "signerKey": null
+          }
+        ]
+      }
+    },
+    {
+      "why": "Nothing waiting",
+      "message": {
+        "responses": []
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "why": "A state the server never sends",
+      "message": {
+        "responses": [
+          {
+            "id": "x",
+            "target": "t",
+            "item": "q1",
+            "itemRevision": 1,
+            "client": "c",
+            "action": "answer",
+            "body": {
+              "choices": [],
+              "text": "",
+              "isDone": null,
+              "isDeferred": null,
+              "group": null
+            },
+            "asCorrection": false,
+            "sentAt": null,
+            "receivedAt": 1,
+            "state": "lost",
+            "conflict": null,
+            "reason": null,
+            "outcome": null,
+            "settledAt": null,
+            "signed": null,
+            "signature": null,
+            "signerKey": null
+          }
+        ]
+      }
+    }
+  ]
+}

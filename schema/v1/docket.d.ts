@@ -1,0 +1,598 @@
+// docket-server messages, api 1.
+// Made from docket.schema.json by `python -m docket_server.schema`: edit the server's models, not this.
+// Lengths and patterns are in the comments; the server checks them, and refuses a message that breaks one.
+
+export declare const API: 1
+/** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
+ *  this copy is behind (or ahead of) the server, and should be copied again. */
+export declare const FORMATS: "de6ec444c676efa2"
+
+export interface ConnectIn {
+  api?: number
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  tool: string
+  /**
+   * @minLength 1
+   * @maxLength 128
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  session: string
+  /**
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  name: string
+  /**
+   * @maxLength 1024
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  cwd: string
+  /**
+   * @maxLength 1024
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  root: string
+  /**
+   * @maxLength 1024
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  repoRoot?: string | null
+  /**
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  machine: string
+  /**
+   * @maxLength 1024
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  project?: string | null
+}
+
+export interface Connected {
+  api: number
+  target: string
+}
+
+/** A signed-in person approving, or refusing, a machine's request. */
+export interface DeviceDecideIn {
+  /**
+   * @minLength 1
+   * @maxLength 20
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  userCode: string
+  approve: boolean
+}
+
+export interface DeviceDecided {
+  approved: boolean
+}
+
+/** A request waiting for its person, as the approval page shows it. */
+export interface DeviceRequest {
+  userCode: string
+  label: string
+  expiresAt: number
+}
+
+/**
+ * A machine asking to be signed in. `label` names it in the person's
+ * list of keys, such as "Sam's desktop, Claude Code".
+ */
+export interface DeviceStartIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  label: string
+}
+
+/**
+ * What a machine shows its person: go to `verificationUri` and type
+ * `userCode`. It keeps `deviceCode` to itself and polls with it every
+ * `interval` seconds, for at most `expiresIn` seconds.
+ */
+export interface DeviceStarted {
+  deviceCode: string
+  userCode: string
+  verificationUri: string
+  expiresIn: number
+  interval: number
+}
+
+/**
+ * `approved` comes once, with the machine's new session key; asked again
+ * after that, the answer is `expired`.
+ */
+export interface DeviceToken {
+  status: "pending" | "approved" | "denied" | "expired"
+  key: string | null
+}
+
+/** The machine asking whether its person has approved it yet. */
+export interface DeviceTokenIn {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   */
+  deviceCode: string
+}
+
+export interface Ended {
+  ended: boolean
+}
+
+/**
+ * `formats` is the fingerprint of the message formats this server
+ * speaks; the exported types carry the same as FORMATS.
+ */
+export interface Health {
+  ok: boolean
+  api: number
+  version: string
+  formats: string
+}
+
+export interface Hello {
+  api: number
+}
+
+/** An item as the server keeps it: what the target sent, and its revision. */
+export interface Item {
+  id: string
+  kind: string
+  title: string
+  status: "open" | "assumed"
+  content: { [key: string]: unknown }
+  meta: { [key: string]: unknown }
+  revision: number
+}
+
+/**
+ * One item a target puts in front of its person. `content` is what an
+ * answer depends on: when it, the title or the kind changes, the item's
+ * revision counts up. `meta` is what doesn't (priority, and the like).
+ */
+export interface ItemIn {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  id: string
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  kind: string
+  /**
+   * @minLength 1
+   * @maxLength 500
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  title: string
+  status: "open" | "assumed"
+  content?: { [key: string]: JsonValue }
+  meta?: { [key: string]: JsonValue }
+}
+
+/**
+ * @maxLength 20000
+ * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+ */
+export type JsonValue = string | number | boolean | Array<JsonValue> | { [key: string]: JsonValue } | null
+
+/**
+ * One of a person's keys, as the settings page lists it. The key itself
+ * is never listed: only the server's hash of it is kept.
+ */
+export interface KeyInfo {
+  id: number
+  label: string
+  kind: "session" | "client"
+  scopes: Array<string>
+  createdAt: number
+  lastUsedAt: number | null
+  expiresAt: number | null
+  revokedAt: number | null
+  isThisKey: boolean
+}
+
+/**
+ * A new key, shown this once: `key` is the secret to put where it is
+ * used, `issued` what the list will show for it.
+ */
+export interface KeyIssued {
+  key: string
+  issued: KeyInfo
+}
+
+/**
+ * A key a person issues from the settings page: for a machine running
+ * Claude Code (`session`), or for a program that reads, and perhaps answers,
+ * their docket (`client`, with `see`, or `see` and `answer`).
+ */
+export interface KeyNewIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  label: string
+  kind: "session" | "client"
+  /** @maxItems 2 */
+  scopes?: Array<"see" | "answer">
+  expiresInDays?: number | null
+}
+
+export interface KeyRevoked {
+  revoked: boolean
+}
+
+export interface Keys {
+  keys: Array<KeyInfo>
+}
+
+/** Who a key acts for, and what it may do. */
+export interface Me {
+  person: string
+  label: string
+  kind: "session" | "client"
+  scopes: Array<string>
+  expiresAt: number | null
+}
+
+/** What a target made of a response it was given. */
+export interface OutcomeIn {
+  accepted: boolean
+  /**
+   * @maxLength 40
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  outcome?: string | null
+  /**
+   * @maxLength 2000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  reason?: string | null
+}
+
+export interface OutcomeTaken {
+  state: "pending" | "delivered" | "accepted" | "review" | "dismissed" | "superseded"
+}
+
+/**
+ * Any refusal. `detail` is words for a person, or, when a message failed
+ * its checks, the list of what failed.
+ */
+export interface Problem {
+  detail: string | Array<unknown>
+}
+
+/** The server's public key, which a browser subscribes with. */
+export interface PushKey {
+  publicKey: string
+}
+
+export interface PushKeys {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[A-Za-z0-9_-]+=*$
+   */
+  p256dh: string
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[A-Za-z0-9_-]+=*$
+   */
+  auth: string
+}
+
+/**
+ * A device's push subscription, as its browser gives it, and whether
+ * its notifications may show the question itself (they don't, unless asked).
+ */
+export interface PushSubscribeIn {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   * @pattern ^https://[^\s]+$
+   */
+  endpoint: string
+  keys: PushKeys
+  showText?: boolean
+}
+
+export interface PushSubscribed {
+  subscribed: boolean
+  showText: boolean
+}
+
+export interface PushUnsubscribeIn {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  endpoint: string
+}
+
+export interface QueueChanged {
+  target: string
+  items: Array<Item>
+}
+
+export interface QueueIn {
+  /** @maxItems 500 */
+  items: Array<ItemIn>
+}
+
+export interface QueueTaken {
+  items: Array<Revision>
+}
+
+/**
+ * A person's decision on a response held for review. Sending it on may
+ * be signed, like a response: the signature then covers the response as it
+ * will go out (its action, perhaps `followup`; the item's current revision;
+ * asCorrection true), with this nonce and time.
+ */
+export interface ResolveIn {
+  decision: "send" | "dismiss"
+  sentAt?: number | null
+  /** @pattern ^[A-Za-z0-9_-]{16,64}$ */
+  nonce?: string | null
+  signature?: Signature | null
+}
+
+/**
+ * A person's response to one item. `itemRevision` is the revision they
+ * saw; `asCorrection` says they know Claude moved on and send it anyway.
+ */
+export interface RespondIn {
+  action: "answer" | "finish" | "defer" | "discuss" | "send"
+  itemRevision: number
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  client: string
+  /**
+   * @maxItems 12
+   * @each.maxLength 300
+   * @each.pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  choices?: Array<string>
+  /**
+   * @maxLength 20000
+   * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  text?: string
+  isDone?: boolean | null
+  isDeferred?: boolean | null
+  /**
+   * @maxLength 500
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  group?: string | null
+  asCorrection?: boolean
+  sentAt?: number | null
+  /** @pattern ^[A-Za-z0-9_-]{16,64}$ */
+  nonce?: string | null
+  signature?: Signature | null
+}
+
+/**
+ * One response, as both a target and a client see it. `action` is
+ * `followup` when a person sent a held response on and nothing is left for
+ * it to answer: the target passes it on as a message.
+ */
+export interface Response {
+  id: string
+  target: string
+  item: string
+  itemRevision: number
+  client: string
+  action: "answer" | "finish" | "defer" | "discuss" | "send" | "followup"
+  body: ResponseBody
+  asCorrection: boolean
+  sentAt: number | null
+  receivedAt: number
+  state: "pending" | "delivered" | "accepted" | "review" | "dismissed" | "superseded"
+  conflict: "gone" | "pending" | "changed" | "moved_on" | "rejected" | null
+  reason: string | null
+  outcome: string | null
+  settledAt: number | null
+  signed: string | null
+  signature: Signature | null
+  signerKey: string | null
+}
+
+/**
+ * What a person said. `isDone` and `isDeferred` are null unless one of them
+ * was pressed; `group` is null unless the response sends a group.
+ */
+export interface ResponseBody {
+  choices: Array<string>
+  text: string
+  isDone: boolean | null
+  isDeferred: boolean | null
+  group: string | null
+}
+
+export interface Responses {
+  responses: Array<Response>
+}
+
+export interface Revision {
+  id: string
+  revision: number
+}
+
+export interface Settings {
+  movedOn: "review" | "correction"
+}
+
+export interface SettingsIn {
+  movedOn: "review" | "correction"
+}
+
+/** A person signing in from a browser with a local password. */
+export interface SignInIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  name: string
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   */
+  password: string
+}
+
+/**
+ * How this server lets a browser sign in. `oidc` names the provider
+ * when there is one: the page offers "Sign in with <oidc>".
+ */
+export interface SignInMethods {
+  password: boolean
+  access: boolean
+  oidc: string | null
+}
+
+/**
+ * A device's signature over a response: `key` is its signing key's
+ * fingerprint, `value` the signature (r and s, 64 bytes, base64url).
+ */
+export interface Signature {
+  /** @pattern ^[0-9A-F]{4}(-[0-9A-F]{4}){4}$ */
+  key: string
+  /**
+   * @minLength 80
+   * @maxLength 90
+   * @pattern ^[A-Za-z0-9_-]+$
+   */
+  value: string
+}
+
+/** Signed in: the key is in an HttpOnly cookie, never in the reply. */
+export interface SignedIn {
+  person: string
+  expiresAt: number
+}
+
+/** This device's signing key, by its fingerprint; null before it has one. */
+export interface SigningKey {
+  fingerprint: string | null
+}
+
+/**
+ * A device's public signing key: a raw, uncompressed P-256 point
+ * (65 bytes), base64url, as WebCrypto's exportKey('raw') gives it.
+ */
+export interface SigningKeyIn {
+  /**
+   * @minLength 86
+   * @maxLength 88
+   * @pattern ^[A-Za-z0-9_-]+=*$
+   */
+  publicKey: string
+}
+
+export interface Target {
+  id: string
+  tool: string
+  name: string
+  cwd: string
+  root: string
+  repoRoot: string | null
+  machine: string
+  project: string | null
+  connectedAt: number
+  lastSeen: number
+  endedAt: number | null
+}
+
+export interface TargetWithItems {
+  id: string
+  tool: string
+  name: string
+  cwd: string
+  root: string
+  repoRoot: string | null
+  machine: string
+  project: string | null
+  connectedAt: number
+  lastSeen: number
+  endedAt: number | null
+  items: Array<Item>
+}
+
+export interface Targets {
+  targets: Array<TargetWithItems>
+}
+
+/**
+ * A team a person belongs to. Its members are listed by name only:
+ * never their sessions, which stay their own.
+ */
+export interface Team {
+  id: number
+  name: string
+  retentionDays: number | null
+  admin: boolean
+  members: Array<TeamMember>
+}
+
+export interface TeamMember {
+  name: string
+  admin: boolean
+}
+
+/**
+ * A team admin adding a person to the team, or changing whether they
+ * are an admin too.
+ */
+export interface TeamMemberIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  person: string
+  admin?: boolean
+}
+
+export interface TeamRemoveIn {
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  person: string
+}
+
+/**
+ * How long the team's members' projects keep what is settled, unless a
+ * project says otherwise; null for the server's default.
+ */
+export interface TeamRetentionIn {
+  days: number | null
+}
+
+export interface Teams {
+  teams: Array<Team>
+}
+
+/** Each event on the client stream, by name, and what its data holds. */
+export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response }

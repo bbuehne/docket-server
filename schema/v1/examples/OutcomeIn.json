@@ -1,0 +1,22 @@
+{
+  "valid": [
+    {
+      "why": "Applied",
+      "message": { "accepted": true, "outcome": "answered" }
+    },
+    {
+      "why": "Not applied, and why",
+      "message": { "accepted": false, "reason": "q1 is no longer queued.\nClaude was told what it said." }
+    }
+  ],
+  "invalid": [
+    {
+      "why": "accepted is required",
+      "message": { "outcome": "answered" }
+    },
+    {
+      "why": "An outcome is one line",
+      "message": { "accepted": true, "outcome": "answered\nlater" }
+    }
+  ]
+}

@@ -1,0 +1,795 @@
+"""The HTTP API.
+
+Two kinds of caller, told apart by their key. A **target** (a CC-Docket
+session, another tool) connects, sends its queue, holds a request open for
+responses, and reports what it made of each. A **client** (a phone page, a
+desktop app, a dashboard) lists its person's targets, streams their changes, responds,
+and settles what was held for review. A key acts for one person and never
+reaches another person's targets.
+"""
+
+# No `from __future__ import annotations` here: FastAPI reads these hooks'
+# parameter types at run time, and several name functions local to create_app.
+import asyncio
+import contextlib
+import functools
+import ipaddress
+import secrets
+import time
+from collections import defaultdict
+from collections.abc import AsyncIterator, Callable
+from importlib import resources
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import urlsplit
+
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+
+from .access import HEADER as ACCESS_HEADER
+from .access import AccessGate, AccessUnavailable
+from .hub import Hub
+from .oidc import OidcProvider, OidcUnavailable
+from .push import Pusher, is_push_service
+from .signing import fingerprint_of, public_key_of, signed_text, verifies
+from .models import Response as ResponseOut
+from .models import (API, Connected, ConnectIn, DeviceDecided, DeviceDecideIn, DeviceRequest, DeviceStarted,
+                     DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
+                     Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
+                     QueueIn, QueueTaken, RespondIn, ResolveIn, Responses, Settings, SettingsIn, SignedIn, SignInIn,
+                     SignInMethods, Team, TeamMemberIn, TeamRemoveIn, TeamRetentionIn, Teams,
+                     Targets)
+from .store import Key, Store
+
+VERSION = '0.1.0'
+
+#: The longest a target's request is held. Cloudflare ends a request after
+#: about 100 seconds, so a target asks again well before that.
+MAX_WAIT = 90.0
+#: A response delivered this long ago with no outcome is offered again: the
+#: target most likely lost it. Targets skip a response id they have seen.
+REDELIVER_AFTER = 120.0
+MAX_BODY = 1024 * 1024
+RATE_PER_MINUTE = 240
+HEARTBEAT = 25.0
+PURGE_EVERY = 3600.0
+
+#: The cookie a signed-in browser holds its key in.
+COOKIE = 'docket_key'
+#: How long a browser stays signed in.
+BROWSER_DAYS = 30
+#: Failed sign-ins allowed per name, and per address, in SIGN_IN_WINDOW seconds.
+SIGN_IN_FAILURES = 10
+SIGN_IN_WINDOW = 15 * 60
+#: Calls allowed per address per minute to what needs no key: signing in,
+#: and a machine starting or polling a device code.
+OPEN_PER_MINUTE = 30
+#: How long a device code waits for its person, and how often to poll.
+DEVICE_LIFETIME = 600
+DEVICE_INTERVAL = 5
+
+
+def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access: AccessGate | None = None,
+               behind_proxy: bool = False, pusher: Pusher | None = None, oidc: OidcProvider | None = None) -> FastAPI:
+    """`behind_proxy`: every request comes through a proxy or tunnel that
+    names the real caller in a header, so that header is trusted for the
+    caller's address (the limits on attempts are per caller)."""
+    store = Store(db_path, now=now)
+    push = pusher or Pusher(store)
+    push.store = store
+    hub = Hub()
+    spent: dict[int, list[float]] = defaultdict(list)
+    failures: dict[str, list[float]] = defaultdict(list)
+    knocks: dict[str, list[float]] = defaultdict(list)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async def purge_now_and_then() -> None:
+            while True:
+                store.purge()
+                await asyncio.sleep(PURGE_EVERY)
+
+        task = asyncio.create_task(purge_now_and_then())
+        try:
+            yield
+        finally:
+            task.cancel()
+            store.close()
+
+    app = FastAPI(title='docket-server', version=VERSION, lifespan=lifespan)
+    app.state.store = store
+    app.state.hub = hub
+
+    @app.middleware('http')
+    async def cap_body(request: Request, call_next: Any) -> Any:
+        length = request.headers.get('content-length')
+        if length is not None and length.isdigit() and int(length) > MAX_BODY:
+            return JSONResponse({'detail': 'request too large'}, status_code=413)
+        return await call_next(request)
+
+    # -- who is calling -------------------------------------------------------
+
+    def caller(request: Request, authorization: Annotated[str | None, Header()] = None,
+               docket_key: Annotated[str | None, Cookie()] = None) -> Key:
+        if authorization is not None and authorization.startswith('Bearer '):
+            secret = authorization.removeprefix('Bearer ').strip()
+        elif docket_key:
+            # A cookie goes with every request the browser makes to this
+            # server, including ones another site starts. So a change made
+            # with one must come from this server's own page.
+            if request.method not in ('GET', 'HEAD') and not same_origin(request):
+                raise HTTPException(403, 'a change made with a sign-in cookie must come from this server\'s own page')
+            secret = docket_key
+        else:
+            raise HTTPException(401, 'a key is needed: Authorization: Bearer <key>, or sign in')
+        key = store.key_for(secret)
+        if key is None:
+            raise HTTPException(401, 'unknown, revoked or expired key')
+        stamps = [at for at in spent[key.id] if at > time.monotonic() - 60]
+        if len(stamps) >= RATE_PER_MINUTE:
+            raise HTTPException(429, 'too many requests: slow down')
+        stamps.append(time.monotonic())
+        spent[key.id] = stamps
+        return key
+
+    def as_target(key: Annotated[Key, Depends(caller)]) -> Key:
+        if key.kind != 'session':
+            raise HTTPException(403, 'this needs a session key')
+        return key
+
+    def seeing(key: Annotated[Key, Depends(caller)]) -> Key:
+        if key.kind != 'client' or 'see' not in key.scopes:
+            raise HTTPException(403, 'this needs a client key that can see')
+        return key
+
+    def answering(key: Annotated[Key, Depends(caller)]) -> Key:
+        if key.kind != 'client' or 'answer' not in key.scopes:
+            raise HTTPException(403, 'this key cannot answer')
+        return key
+
+    def knock(request: Request) -> None:
+        """A limit on calls that need no key, per address."""
+        who = address_of(request, behind_proxy)
+        recent = [at for at in knocks[who] if at > time.monotonic() - 60]
+        if len(recent) >= OPEN_PER_MINUTE:
+            raise HTTPException(429, 'too many requests: slow down')
+        recent.append(time.monotonic())
+        knocks[who] = recent
+
+    def managing(key: Annotated[Key, Depends(caller)]) -> Key:
+        """Keys are managed only with a key that may see and answer: a
+        signed-in browser, or a desktop app. One that only sees, such as a
+        dashboard's, can't make or take away keys."""
+        if key.kind != 'client' or not {'see', 'answer'} <= key.scopes:
+            raise HTTPException(403, 'managing keys needs a key that can see and answer, such as a signed-in browser')
+        return key
+
+    def key_view(row: Any, current: Key) -> dict[str, Any]:
+        return {
+            'id': row['id'], 'label': row['label'], 'kind': row['kind'],
+            'scopes': [scope for scope in row['scopes'].split(',') if scope],
+            'createdAt': row['created_at'], 'lastUsedAt': row['last_used_at'], 'expiresAt': row['expires_at'],
+            'revokedAt': row['revoked_at'], 'isThisKey': row['id'] == current.id,
+        }
+
+    def owned_target(target_id: str, key: Key) -> Any:
+        target = store.target(target_id)
+        # Someone else's target answers as missing, not as forbidden: a key
+        # learns nothing about what other people have.
+        if target is None or target['person_id'] != key.person_id:
+            raise HTTPException(404, 'no such target')
+        return target
+
+    def target_view(target: Any) -> dict[str, Any]:
+        return {
+            'id': target['id'],
+            'tool': target['tool'],
+            'name': target['name'],
+            'cwd': target['cwd'],
+            'root': target['root'],
+            'repoRoot': target['repo_root'],
+            'project': target['project'],
+            'machine': target['machine'],
+            'connectedAt': target['connected_at'],
+            'lastSeen': target['last_seen'],
+            'endedAt': target['ended_at'],
+        }
+
+    def announce_response(person_id: int, response_id: str) -> None:
+        response = store.response(response_id)
+        if response is not None:
+            hub.publish(person_id, 'response', response)
+
+    # -- open to all ----------------------------------------------------------
+
+    @app.get('/v1/health', response_model=Health)
+    def health() -> dict[str, Any]:
+        from .schema import formats
+
+        return {'ok': True, 'api': API, 'version': VERSION, 'formats': formats()}
+
+    # -- targets --------------------------------------------------------------
+
+    @app.post('/v1/targets', response_model=Connected)
+    def connect(body: ConnectIn, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        if body.api != API:
+            raise HTTPException(400, f'this server speaks api {API}, not {body.api}')
+        target_id = store.connect_target(key, body.tool, body.session, body.name, body.cwd, body.root,
+                                         body.repoRoot, body.machine, body.project)
+        target = store.target(target_id)
+        hub.publish(key.person_id, 'target', target_view(target))
+        return {'api': API, 'target': target_id}
+
+    @app.put('/v1/targets/{target_id}/items', response_model=QueueTaken)
+    def send_queue(target_id: str, body: QueueIn, key: Annotated[Key, Depends(as_target)],
+                   background: BackgroundTasks) -> dict[str, Any]:
+        target = owned_target(target_id, key)
+        before = {item['id'] for item in store.items_of(target_id)}
+        store.replace_items(target_id, [item.model_dump() for item in body.items])
+        items = store.items_of(target_id)
+        # A notification for what is new and open, sent after the reply, so a
+        # slow push service never holds the session up.
+        arrived = [item for item in items if item['id'] not in before and item['status'] == 'open']
+        if arrived:
+            background.add_task(push.notify, key.person_id, arrived, target['name'])
+        hub.publish(key.person_id, 'queue', {'target': target_id, 'items': items})
+        return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
+
+    @app.get('/v1/targets/{target_id}/responses', response_model=Responses)
+    async def wait_for_responses(
+        target_id: str,
+        key: Annotated[Key, Depends(as_target)],
+        wait: Annotated[float, Query(ge=0, le=MAX_WAIT)] = 60.0,
+    ) -> dict[str, Any]:
+        owned_target(target_id, key)
+        store.touch_target(target_id)
+        waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
+        if not waiting and wait > 0:
+            await hub.wait_for_target(target_id, wait)
+            waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
+        for response in waiting:
+            announce_response(key.person_id, response['id'])
+        return {'responses': waiting}
+
+    @app.post('/v1/targets/{target_id}/responses/{response_id}/outcome', response_model=OutcomeTaken)
+    def report_outcome(target_id: str, response_id: str, body: OutcomeIn,
+                       key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        owned_target(target_id, key)
+        response = store.response(response_id)
+        if response is None or response['target'] != target_id:
+            raise HTTPException(404, 'no such response')
+        if response['state'] not in ('pending', 'delivered'):
+            # Reported twice, as after a redelivery: the first report stands.
+            return {'state': response['state']}
+        if body.accepted:
+            store.settle(response_id, 'accepted', outcome=body.outcome, key=key)
+        else:
+            store.settle(response_id, 'review', conflict='rejected',
+                         reason=body.reason or 'The session did not apply it.', key=key)
+        announce_response(key.person_id, response_id)
+        return {'state': store.response(response_id)['state']}  # type: ignore[index]
+
+    @app.post('/v1/targets/{target_id}/end', response_model=Ended)
+    def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        target = owned_target(target_id, key)
+        store.end_target(target_id, key)
+        hub.publish(key.person_id, 'target', target_view(store.target(target_id) or target))
+        return {'ended': True}
+
+    # -- clients --------------------------------------------------------------
+
+    @app.get('/v1/targets', response_model=Targets)
+    def list_targets(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        return {'targets': [{**target_view(target), 'items': store.items_of(target['id'])}
+                            for target in store.targets_of(key.person_id)]}
+
+    @app.get('/v1/events')
+    async def events(
+        request: Request,
+        key: Annotated[Key, Depends(seeing)],
+        maxSeconds: Annotated[float | None, Query(gt=0)] = None,
+    ) -> StreamingResponse:
+        queue = hub.subscribe(key.person_id)
+
+        async def stream() -> AsyncIterator[str]:
+            began = time.monotonic()
+            try:
+                yield f'event: hello\ndata: {Hello(api=API).model_dump_json()}\n\n'
+                while True:
+                    left = None if maxSeconds is None else maxSeconds - (time.monotonic() - began)
+                    if left is not None and left <= 0:
+                        return
+                    try:
+                        yield await asyncio.wait_for(queue.get(), timeout=min(HEARTBEAT, left or HEARTBEAT))
+                    except TimeoutError:
+                        if await request.is_disconnected():
+                            return
+                        yield ': still here\n\n'
+            finally:
+                hub.unsubscribe(key.person_id, queue)
+
+        return StreamingResponse(stream(), media_type='text/event-stream',
+                                 headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    @app.post('/v1/targets/{target_id}/items/{item_id}/responses', response_model=ResponseOut)
+    def respond(target_id: str, item_id: str, body: RespondIn,
+                key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        owned_target(target_id, key)
+        if body.action == 'answer' and not body.choices and body.text.strip() == '':
+            raise HTTPException(400, 'an answer needs a choice or some words')
+        person = store.person(key.person_id)
+        signed = signature = signer = signer_key = None
+        if body.signature is not None:
+            # Checked here so a client's mistake shows at once; the session
+            # checks again against the keys its person approved.
+            registered = store.signing_key(key.id)
+            if registered is None or registered['fingerprint'] != body.signature.key:
+                raise HTTPException(400, 'this device has no signing key with that fingerprint: register it first')
+            if body.nonce is None:
+                raise HTTPException(400, 'a signed response needs a nonce')
+            signed = signed_text(target_id, item_id, body.model_dump())
+            if not verifies(registered['public_key'], signed, body.signature.value):
+                raise HTTPException(400, 'the signature does not match the response')
+            signature, signer, signer_key = body.signature.value, body.signature.key, registered['public_key']
+        state, conflict, reason = check(store, target_id, item_id, body, person['moved_on'] if person else 'review')
+        response_id = store.add_response(
+            target_id=target_id, item_id=item_id, item_revision=body.itemRevision, key=key, client=body.client,
+            action=body.action,
+            body=body.model_dump(exclude={'action', 'itemRevision', 'client', 'asCorrection', 'sentAt', 'nonce',
+                                          'signature'}),
+            signed=signed, signature=signature, signer=signer, signer_key=signer_key,
+            as_correction=body.asCorrection, sent_at=body.sentAt, state=state, conflict=conflict, reason=reason,
+        )
+        if state == 'pending':
+            hub.wake_target(target_id)
+        announce_response(key.person_id, response_id)
+        return store.response(response_id) or {}
+
+    @app.get('/v1/review', response_model=Responses)
+    def review(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        return {'responses': store.to_review(key.person_id)}
+
+    @app.post('/v1/responses/{response_id}/resolve', response_model=ResponseOut)
+    def resolve(response_id: str, body: ResolveIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        response = store.response(response_id)
+        target = None if response is None else store.target(response['target'])
+        if response is None or target is None or target['person_id'] != key.person_id:
+            raise HTTPException(404, 'no such response')
+        if response['state'] != 'review':
+            raise HTTPException(409, f'this response is {response["state"]}, not held for review')
+        if body.decision == 'dismiss':
+            store.settle(response_id, 'dismissed', key=key)
+        else:
+            resend(response, key, body)
+            hub.wake_target(response['target'])
+        announce_response(key.person_id, response_id)
+        return store.response(response_id) or {}
+
+    def resend(response: dict[str, Any], key: Key, body: ResolveIn) -> None:
+        """The person has looked and says send it. Each conflict was a reason to
+        look, not a reason to refuse, except one: an answer already with the
+        session can't be taken back."""
+        target_id, item_id = response['target'], response['item']
+        item = store.item(target_id, item_id)
+        # What will go out: a follow-up when nothing is left to answer, against
+        # the item as it is now, as a correction. A signature must cover that.
+        action = 'followup' if item is None or response['conflict'] == 'rejected' else response['action']
+        revision = response['itemRevision'] if item is None else item['revision']
+        signed = signature = signer = signer_key = None
+        if body.signature is not None:
+            registered = store.signing_key(key.id)
+            if registered is None or registered['fingerprint'] != body.signature.key:
+                raise HTTPException(400, 'this device has no signing key with that fingerprint: register it first')
+            if body.nonce is None:
+                raise HTTPException(400, 'a signed resend needs a nonce')
+            signed = signed_text(target_id, item_id, {
+                **response['body'], 'action': action, 'itemRevision': revision, 'client': response['client'],
+                'asCorrection': True, 'sentAt': body.sentAt, 'nonce': body.nonce})
+            if not verifies(registered['public_key'], signed, body.signature.value):
+                raise HTTPException(409, 'the signature does not match what would be sent (the item may have '
+                                         'changed): look again')
+            signature, signer, signer_key = body.signature.value, body.signature.key, registered['public_key']
+        other = store.open_response_for(target_id, item_id)
+        if other is not None and other['id'] != response['id']:
+            if other['state'] == 'delivered':
+                raise HTTPException(409, 'another answer to this item is already with the session')
+            store.settle(other['id'], 'superseded', reason='The person chose another answer.', key=key)
+            announce_response(key.person_id, other['id'])
+        if action == 'followup':
+            # Nothing left to answer: it goes as a message, for Claude to weigh.
+            store.set_action(response['id'], 'followup')
+        store.set_signature(response['id'], signed, signature, signer, signer_key)
+        store.reopen(response['id'], as_correction=True,
+                     item_revision=None if item is None else item['revision'], key=key)
+
+    @app.put('/v1/settings', response_model=Settings)
+    def settings(body: SettingsIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        store.set_moved_on(key.person_id, body.movedOn)
+        return {'movedOn': body.movedOn}
+
+    # -- signing in -------------------------------------------------------------
+
+    @app.post('/v1/signin', response_model=SignedIn)
+    def sign_in(body: SignInIn, request: Request, response: Response) -> dict[str, Any]:
+        knock(request)
+        if not same_origin(request):
+            raise HTTPException(403, 'sign in from this server\'s own page')
+        name, address = f'name:{body.name.casefold()}', f'address:{address_of(request, behind_proxy)}'
+        cutoff = time.monotonic() - SIGN_IN_WINDOW
+        for who in (name, address):
+            failures[who] = [at for at in failures[who] if at > cutoff]
+            if len(failures[who]) >= SIGN_IN_FAILURES:
+                raise HTTPException(429, 'too many failed sign-ins: wait a while and try again')
+        person = store.person_for_password(body.name, body.password)
+        if person is None:
+            for who in (name, address):
+                failures[who].append(time.monotonic())
+            raise HTTPException(401, 'that name and password do not match')
+        failures.pop(name, None)
+        return open_browser(person, request, response, 'browser')
+
+    @app.get('/v1/signin/methods', response_model=SignInMethods)
+    def sign_in_methods() -> dict[str, Any]:
+        return {'password': True, 'access': access is not None, 'oidc': None if oidc is None else oidc.name}
+
+    @app.get('/v1/signin/oidc', include_in_schema=False)
+    def sign_in_with_oidc(request: Request) -> RedirectResponse:
+        """Sends the browser to the provider to sign in."""
+        knock(request)
+        if oidc is None:
+            raise HTTPException(404, 'this server does not sign in through an identity provider')
+        try:
+            where = oidc.start(f'{public_base(request)}/v1/signin/oidc/callback')
+        except OidcUnavailable:
+            return RedirectResponse('/docket?signin=provider-unavailable', status_code=303)
+        return RedirectResponse(where, status_code=302)
+
+    @app.get('/v1/signin/oidc/callback', include_in_schema=False)
+    def oidc_callback(request: Request, state: str = '', code: str = '') -> RedirectResponse:
+        """Where the provider sends the browser back. Whatever happens, it
+        lands on the docket page, with a word on what went wrong, if anything:
+        never anywhere the request names."""
+        knock(request)
+        if oidc is None:
+            raise HTTPException(404, 'this server does not sign in through an identity provider')
+        try:
+            email = oidc.finish(state, code)
+        except OidcUnavailable:
+            return RedirectResponse('/docket?signin=provider-unavailable', status_code=303)
+        if email is None:
+            return RedirectResponse('/docket?signin=failed', status_code=303)
+        person = store.person_by_email(email)
+        if person is None:
+            return RedirectResponse('/docket?signin=unknown-email', status_code=303)
+        landing = RedirectResponse('/docket', status_code=303)
+        open_browser(person, request, landing, f'browser ({oidc.name})')
+        return landing
+
+    @app.post('/v1/signin/access', response_model=SignedIn)
+    def sign_in_with_access(request: Request, response: Response) -> dict[str, Any]:
+        """Signs the browser in as whoever Cloudflare Access already signed
+        in, once their token is checked."""
+        knock(request)
+        if access is None:
+            raise HTTPException(404, 'this server does not use Cloudflare Access')
+        if not same_origin(request):
+            raise HTTPException(403, 'sign in from this server\'s own page')
+        token = request.headers.get(ACCESS_HEADER)
+        if not token:
+            raise HTTPException(401, 'no Cloudflare Access token came with this request')
+        try:
+            email = access.email_of(token)
+        except AccessUnavailable:
+            raise HTTPException(503, 'Cloudflare Access\'s keys could not be read just now: try again shortly') from None
+        if email is None:
+            raise HTTPException(401, 'the Cloudflare Access token did not check out')
+        person = store.person_by_email(email)
+        if person is None:
+            raise HTTPException(403, f'Cloudflare Access signed you in as {email}, but nobody here has that email. '
+                                     f'The server\'s admin can add it: docket-server person email NAME {email}')
+        return open_browser(person, request, response, 'browser (Cloudflare Access)')
+
+    def open_browser(person: Any, request: Request, response: Response, kind: str) -> dict[str, Any]:
+        """Gives a signed-in browser a key of its own, in a cookie."""
+        secret = 'dkc_' + secrets.token_urlsafe(32)
+        expires_at = store.now() + BROWSER_DAYS * 86400
+        agent = ' '.join((request.headers.get('user-agent') or 'unknown browser').split())[:120]
+        store.add_key(person['id'], f'{kind}: {agent}', 'client', {'see', 'answer'}, secret, expires_at=expires_at)
+        response.set_cookie(COOKIE, secret, max_age=BROWSER_DAYS * 86400, httponly=True, samesite='strict',
+                            secure=not is_local(request), path='/')
+        return {'person': person['name'], 'expiresAt': expires_at}
+
+    @app.post('/v1/signout', response_model=Ended)
+    def sign_out(request: Request, response: Response,
+                 docket_key: Annotated[str | None, Cookie()] = None) -> dict[str, Any]:
+        if docket_key and not same_origin(request):
+            raise HTTPException(403, 'sign out from this server\'s own page')
+        if docket_key:
+            store.revoke_key_secret(docket_key)
+        response.delete_cookie(COOKIE, path='/', httponly=True, samesite='strict', secure=not is_local(request))
+        return {'ended': True}
+
+    @app.get('/v1/me', response_model=Me)
+    def me(key: Annotated[Key, Depends(caller)]) -> dict[str, Any]:
+        person = store.person(key.person_id)
+        return {'person': person['name'] if person else '', 'label': key.label, 'kind': key.kind,
+                'scopes': sorted(key.scopes), 'expiresAt': key.expires_at}
+
+    # -- the person's keys --------------------------------------------------------
+
+    @app.get('/v1/keys', response_model=Keys)
+    def list_keys(key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        return {'keys': [key_view(row, key) for row in store.keys_of(key.person_id)]}
+
+    @app.post('/v1/keys', response_model=KeyIssued)
+    def issue_key(body: KeyNewIn, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        scopes = set(body.scopes)
+        if body.kind == 'session' and scopes:
+            raise HTTPException(400, 'a session key has no scopes: it publishes its own sessions and takes their answers')
+        if body.kind == 'client' and 'see' not in scopes:
+            raise HTTPException(400, 'a client key needs see, or see and answer')
+        secret = ('dks_' if body.kind == 'session' else 'dkc_') + secrets.token_urlsafe(32)
+        expires_at = None if body.expiresInDays is None else store.now() + body.expiresInDays * 86400
+        key_id = store.add_key(key.person_id, body.label, body.kind, scopes, secret, expires_at=expires_at)
+        store.audit('key.issue', person_id=key.person_id, key_id=key.id, detail={'issued': key_id})
+        return {'key': secret, 'issued': key_view(store.key_row(key_id), key)}
+
+    @app.post('/v1/keys/{key_id}/revoke', response_model=KeyRevoked)
+    def revoke(key_id: int, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        row = store.key_row(key_id)
+        # Someone else's key answers as missing: a key learns nothing of others'.
+        if row is None or row['person_id'] != key.person_id:
+            raise HTTPException(404, 'no such key')
+        if row['revoked_at'] is not None:
+            return {'revoked': True}
+        store.revoke_key(key_id)
+        return {'revoked': True}
+
+    # -- teams -------------------------------------------------------------------------
+    #
+    # A team admin manages the team's members and default retention. Nothing
+    # here shows anyone's sessions: those stay their owner's, until shared.
+
+    def team_view(team: Any, person_id: int) -> dict[str, Any]:
+        mine = store.membership(team['id'], person_id)
+        return {'id': team['id'], 'name': team['name'], 'retentionDays': team['retention_days'],
+                'admin': bool(mine and mine['is_admin']),
+                'members': [{'name': row['name'], 'admin': bool(row['is_admin'])} for row in store.members_of(team['id'])]}
+
+    def my_team(team_id: int, key: Key, admin: bool) -> Any:
+        team = store.team(team_id)
+        mine = None if team is None else store.membership(team_id, key.person_id)
+        # A team one isn't in answers as missing, as others' targets do.
+        if team is None or mine is None:
+            raise HTTPException(404, 'no such team')
+        if admin and not mine['is_admin']:
+            raise HTTPException(403, 'only a team admin can do this')
+        return team
+
+    @app.get('/v1/teams', response_model=Teams)
+    def list_teams(key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        return {'teams': [team_view(team, key.person_id) for team in store.teams_of(key.person_id)]}
+
+    @app.put('/v1/teams/{team_id}/members', response_model=Team)
+    def set_team_member(team_id: int, body: TeamMemberIn, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        team = my_team(team_id, key, admin=True)
+        person = store.person_by_name(body.person)
+        if person is None:
+            raise HTTPException(404, f'no person named {body.person} on this server')
+        current = store.membership(team_id, person['id'])
+        if current is not None and current['is_admin'] and not body.admin and store.admins_of(team_id) == 1:
+            raise HTTPException(409, 'a team keeps at least one admin: make another admin first')
+        store.set_member(team_id, person['id'], body.admin, by=key.person_id)
+        return team_view(team, key.person_id)
+
+    @app.post('/v1/teams/{team_id}/members/remove', response_model=Team)
+    def remove_team_member(team_id: int, body: TeamRemoveIn, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        person = store.person_by_name(body.person)
+        leaving = person is not None and person['id'] == key.person_id
+        # Anyone may leave a team; only an admin removes someone else.
+        team = my_team(team_id, key, admin=not leaving)
+        current = None if person is None else store.membership(team_id, person['id'])
+        if person is None or current is None:
+            raise HTTPException(404, f'{body.person} is not in this team')
+        if current['is_admin'] and store.admins_of(team_id) == 1:
+            raise HTTPException(409, 'a team keeps at least one admin: make another admin first')
+        store.remove_member(team_id, person['id'], by=key.person_id)
+        return team_view(team, key.person_id) if not leaving else {
+            'id': team['id'], 'name': team['name'], 'retentionDays': team['retention_days'], 'admin': False,
+            'members': []}
+
+    @app.put('/v1/teams/{team_id}/retention', response_model=Team)
+    def set_team_retention(team_id: int, body: TeamRetentionIn, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        my_team(team_id, key, admin=True)
+        store.set_team_retention(team_id, body.days, by=key.person_id)
+        return team_view(store.team(team_id), key.person_id)
+
+    # -- a device's signing key -----------------------------------------------------
+
+    @app.get('/v1/signing-key', response_model=SigningKey)
+    def get_signing_key(key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        registered = store.signing_key(key.id)
+        return {'fingerprint': None if registered is None else registered['fingerprint']}
+
+    @app.put('/v1/signing-key', response_model=SigningKey)
+    def put_signing_key(body: SigningKeyIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        try:
+            public_key_of(body.publicKey)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        fingerprint = fingerprint_of(body.publicKey)
+        store.set_signing_key(key, body.publicKey, fingerprint)
+        return {'fingerprint': fingerprint}
+
+    # -- notifications to a device -------------------------------------------------
+
+    @app.get('/v1/push/key', response_model=PushKey)
+    def push_key(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        return {'publicKey': push.public_key()}
+
+    @app.put('/v1/push/subscription', response_model=PushSubscribed)
+    def push_subscribe(body: PushSubscribeIn, request: Request,
+                       key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        if not is_push_service(body.endpoint):
+            raise HTTPException(400, 'that is not the address of a browser push service')
+        store.subscribe(key, body.endpoint, body.keys.p256dh, body.keys.auth, body.showText, public_base(request))
+        return {'subscribed': True, 'showText': body.showText}
+
+    @app.post('/v1/push/unsubscribe', response_model=PushSubscribed)
+    def push_unsubscribe(body: PushUnsubscribeIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        store.unsubscribe(key.person_id, body.endpoint)
+        return {'subscribed': False, 'showText': False}
+
+    # -- signing in a machine by device code --------------------------------------
+
+    @app.post('/v1/device', response_model=DeviceStarted)
+    def device_start(body: DeviceStartIn, request: Request) -> dict[str, Any]:
+        knock(request)
+        device_code, user_code = store.start_device(body.label, DEVICE_LIFETIME)
+        return {'deviceCode': device_code, 'userCode': user_code,
+                'verificationUri': f'{public_base(request)}/docket/connect',
+                'expiresIn': DEVICE_LIFETIME, 'interval': DEVICE_INTERVAL}
+
+    @app.post('/v1/device/token', response_model=DeviceToken)
+    def device_token(body: DeviceTokenIn, request: Request) -> dict[str, Any]:
+        knock(request)
+        status, secret = store.take_device_key(body.deviceCode)
+        return {'status': status, 'key': secret}
+
+    @app.get('/v1/device/{user_code}', response_model=DeviceRequest)
+    def device_request(user_code: str, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        row = store.device_by_user_code(user_code)
+        if row is None:
+            raise HTTPException(404, 'no such code waiting: it may have expired, or been used')
+        return {'userCode': row['user_code'], 'label': row['label'], 'expiresAt': row['expires_at']}
+
+    @app.post('/v1/device/decide', response_model=DeviceDecided)
+    def device_decide(body: DeviceDecideIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
+        if store.decide_device(body.userCode, key.person_id, body.approve) is None:
+            raise HTTPException(404, 'no such code waiting: it may have expired, or been used')
+        return {'approved': body.approve}
+
+    # -- the docket page --------------------------------------------------------
+
+    @app.get('/', include_in_schema=False)
+    def home() -> RedirectResponse:
+        return RedirectResponse('/docket', status_code=307)
+
+    @app.get('/docket', include_in_schema=False)
+    def docket_page() -> Response:
+        return page_file('index.html')
+
+    @app.get('/docket/connect', include_in_schema=False)
+    def connect_page() -> Response:
+        return page_file('index.html')
+
+    @app.get('/docket/keys', include_in_schema=False)
+    def keys_page() -> Response:
+        return page_file('index.html')
+
+    @app.get('/docket/{name}', include_in_schema=False)
+    def docket_asset(name: str) -> Response:
+        if name not in PAGE_FILES or name == 'index.html':
+            raise HTTPException(404, 'no such file')
+        return page_file(name)
+
+    return app
+
+
+def address_of(request: Request, behind_proxy: bool = False) -> str:
+    """Who is calling, by address. Behind a tunnel or proxy every connection
+    comes from it, so its header names the caller: Cloudflare's own, which a
+    caller can't set through Cloudflare, else the first address a proxy
+    such as Caddy put in X-Forwarded-For. Those headers are believed only
+    from this machine, or when the server is told it is behind a proxy;
+    otherwise anyone could name themselves anyone."""
+    direct = request.client.host if request.client is not None else 'unknown'
+    if behind_proxy or is_loopback_address(direct):
+        forwarded = request.headers.get('cf-connecting-ip')
+        if not forwarded and behind_proxy:
+            forwarded = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
+        if forwarded:
+            return forwarded
+    return direct
+
+
+def is_loopback_address(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == 'localhost'
+
+
+def is_local(request: Request) -> bool:
+    """Whether the browser reached this server on its own machine, where a
+    cookie can't be marked secure over plain HTTP."""
+    host = (request.headers.get('host') or '').rsplit(':', 1)[0].strip('[]')
+    return is_loopback_address(host) and request.headers.get('x-forwarded-proto', 'http') != 'https'
+
+
+def public_base(request: Request) -> str:
+    """This server's address as the browser sees it: behind a tunnel or
+    proxy, the scheme is the one it forwards."""
+    scheme = request.headers.get('x-forwarded-proto') or request.url.scheme
+    return f'{scheme}://{request.headers.get("host") or request.url.netloc}'
+
+
+def same_origin(request: Request) -> bool:
+    """Whether a browser request comes from a page this server served. A
+    browser always says where a cross-site request comes from, so a request
+    that names no origin at all came from a program, not another site."""
+    origin = request.headers.get('origin')
+    if origin is None:
+        return request.headers.get('sec-fetch-site') in (None, 'same-origin', 'none')
+    return urlsplit(origin).netloc == request.headers.get('host')
+
+
+#: The docket page's files, read once, and what each is served as.
+PAGE_FILES = {
+    'index.html': 'text/html; charset=utf-8',
+    'app.js': 'text/javascript; charset=utf-8',
+    'style.css': 'text/css; charset=utf-8',
+    'manifest.webmanifest': 'application/manifest+json; charset=utf-8',
+    'icon.svg': 'image/svg+xml',
+    'sw.js': 'text/javascript; charset=utf-8',
+}
+
+#: The page runs only its own script and talks only to this server. No inline
+#: script or style, no frames, no forms posted elsewhere: item text that got
+#: through as markup still could not run or leave.
+PAGE_HEADERS = {
+    'Content-Security-Policy': (
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+        "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Cache-Control': 'no-cache',
+}
+
+
+@functools.cache
+def page_bytes(name: str) -> bytes:
+    return resources.files(__package__).joinpath('page', name).read_bytes()
+
+
+def page_file(name: str) -> Response:
+    return Response(page_bytes(name), media_type=PAGE_FILES[name], headers=PAGE_HEADERS)
+
+
+def check(store: Store, target_id: str, item_id: str, body: RespondIn, moved_on: str) -> tuple[str, str | None, str | None]:
+    """Whether a new response can wait for its target, or must be held for the
+    person to review first, and why."""
+    item = store.item(target_id, item_id)
+    if item is None:
+        return 'review', 'gone', f'{item_id} is no longer in the queue.'
+    other = store.open_response_for(target_id, item_id)
+    if other is not None:
+        return 'review', 'pending', f'Another response to {item_id}, from {other["client"]}, is already waiting.'
+    if body.itemRevision != item['revision']:
+        return 'review', 'changed', f'{item_id} changed after it was read.'
+    if item['status'] == 'assumed' and not body.asCorrection and moved_on == 'review':
+        went = item.get('meta', {}).get('assumption')
+        return 'review', 'moved_on', (
+            f'Claude already moved on from {item_id}' + (f', going with: {went}' if went else '') + '.')
+    return 'pending', None, None

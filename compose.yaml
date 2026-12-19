@@ -1,0 +1,25 @@
+# docket-server with Docker Compose. The port is published to 127.0.0.1 only:
+# put a tunnel or a proxy that encrypts in front of it (docs/self-hosting.md).
+#
+#   docker compose up -d
+#   docker compose exec docket docket-server person add sam
+#   docker compose exec docket docket-server password sam
+#
+# For Cloudflare Access sign-in, set DOCKET_ACCESS_TEAM and DOCKET_ACCESS_AUD
+# below (or in a .env file beside this one).
+
+services:
+  docket:
+    build: .
+    image: docket-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7390:7390"
+    volumes:
+      - docket-data:/data
+    environment:
+      DOCKET_ACCESS_TEAM: ${DOCKET_ACCESS_TEAM:-}
+      DOCKET_ACCESS_AUD: ${DOCKET_ACCESS_AUD:-}
+
+volumes:
+  docket-data:

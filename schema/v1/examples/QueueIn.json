@@ -1,0 +1,106 @@
+{
+  "valid": [
+    {
+      "why": "A question and a task, shaped as CC-Docket sends them",
+      "message": {
+        "items": [
+          {
+            "id": "q1",
+            "kind": "question",
+            "title": "Tabs or spaces?",
+            "status": "open",
+            "content": {
+              "context": "The repository mixes both.\nPick one for the formatter.",
+              "options": ["Tabs", "Spaces"],
+              "isMulti": false
+            },
+            "meta": {
+              "priority": "high",
+              "ifUnanswered": "assume",
+              "askedAt": 1797600000000,
+              "recommend": "Spaces",
+              "because": "The rest of the code uses spaces."
+            }
+          },
+          {
+            "id": "t1",
+            "kind": "task",
+            "title": "Merge pull request 42",
+            "status": "open",
+            "content": {
+              "steps": ["Open the pull request.", "Press Merge."],
+              "check": "I will look for the merge commit on main."
+            },
+            "meta": { "priority": "medium" }
+          }
+        ]
+      }
+    },
+    {
+      "why": "A question Claude moved on from, with what it went with",
+      "message": {
+        "items": [
+          {
+            "id": "q2",
+            "kind": "question",
+            "title": "Which port?",
+            "status": "assumed",
+            "content": { "options": ["8765", "8780"] },
+            "meta": { "assumption": "8780, since 8765 is taken" }
+          }
+        ]
+      }
+    },
+    {
+      "why": "An empty queue",
+      "message": { "items": [] }
+    },
+    {
+      "why": "content nested seven levels down, the deepest allowed",
+      "message": {
+        "items": [
+          { "id": "q3", "kind": "question", "title": "Deep", "status": "open",
+            "content": { "deep": [[[[[[["end"]]]]]]] } }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "why": "A title may not hold a character that reorders text",
+      "message": { "items": [ { "id": "q1", "kind": "question", "title": "Tabs\u202eor spaces", "status": "open" } ] }
+    },
+    {
+      "why": "A string deep inside content keeps the text rules",
+      "message": { "items": [ { "id": "q1", "kind": "question", "title": "T", "status": "open",
+                                "content": { "steps": [ { "note": "bell\u0007" } ] } } ] }
+    },
+    {
+      "why": "A key in content keeps the single-line rules",
+      "message": { "items": [ { "id": "q1", "kind": "question", "title": "T", "status": "open",
+                                "content": { "bad\nkey": "x" } } ] }
+    },
+    {
+      "why": "An item id may not hold a space",
+      "message": { "items": [ { "id": "q 1", "kind": "question", "title": "T", "status": "open" } ] }
+    },
+    {
+      "why": "status is open or assumed",
+      "message": { "items": [ { "id": "q1", "kind": "question", "title": "T", "status": "answered" } ] }
+    },
+    {
+      "why": "A title may not be empty",
+      "message": { "items": [ { "id": "q1", "kind": "question", "title": "", "status": "open" } ] }
+    },
+    {
+      "why": "content nested eight levels down is too deep",
+      "serverOnly": "JSON Schema cannot limit depth: only the server refuses this",
+      "message": {
+        "items": [
+          { "id": "q3", "kind": "question", "title": "Deep", "status": "open",
+            "content": { "deep": [[[[[[[["end"]]]]]]]] } }
+        ]
+      }
+    }
+  ]
+}

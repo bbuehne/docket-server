@@ -1,0 +1,40 @@
+{
+  "valid": [
+    {
+      "why": "An answer from the docket page",
+      "message": { "action": "answer", "itemRevision": 1, "client": "docket page", "choices": ["Spaces"],
+                   "text": "And set the width to 4.", "sentAt": 1797600000.5 }
+    },
+    {
+      "why": "An answer to a question Claude moved on from, sent as a correction",
+      "message": { "action": "answer", "itemRevision": 2, "client": "desktop app", "choices": ["8765"], "asCorrection": true }
+    },
+    {
+      "why": "A task done",
+      "message": { "action": "finish", "itemRevision": 1, "client": "phone", "isDone": true }
+    },
+    {
+      "why": "A group sent",
+      "message": { "action": "send", "itemRevision": 1, "client": "phone", "group": "Release plan" }
+    }
+  ],
+  "invalid": [
+    {
+      "why": "An action the server doesn't know",
+      "message": { "action": "approve", "itemRevision": 1, "client": "phone" }
+    },
+    {
+      "why": "itemRevision is required",
+      "message": { "action": "answer", "client": "phone", "choices": ["Spaces"] }
+    },
+    {
+      "why": "Text may hold newlines and tabs, not other control characters",
+      "message": { "action": "answer", "itemRevision": 1, "client": "phone", "text": "fine\u0007" }
+    },
+    {
+      "why": "At most 12 choices",
+      "message": { "action": "answer", "itemRevision": 1, "client": "phone",
+                   "choices": ["1","2","3","4","5","6","7","8","9","10","11","12","13"] }
+    }
+  ]
+}

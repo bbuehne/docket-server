@@ -1,0 +1,151 @@
+"""The docket page in a real browser (Playwright's Chromium), against a real
+server on a free port: what the hand checks did, run every time.
+
+Skipped where Playwright isn't installed:
+    uv add --dev pytest-playwright && uv run playwright install chromium
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import httpx2
+import pytest
+
+pytest.importorskip('playwright')
+
+import uvicorn  # noqa: E402
+
+from docket_server.app import create_app  # noqa: E402
+from docket_server.signing import verifies  # noqa: E402
+from docket_server.store import Store  # noqa: E402
+
+PASSWORD = 'correct horse battery'
+
+
+@dataclass
+class Live:
+    url: str
+    store: Store
+    session_key: str
+
+    def as_session(self) -> dict[str, str]:
+        return {'Authorization': f'Bearer {self.session_key}'}
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+def live(tmp_path: Path) -> Iterator[Live]:
+    app = create_app(tmp_path / 'docket.sqlite3')
+    store: Store = app.state.store
+    barry = store.add_person('barry')
+    store.set_password(barry, PASSWORD)
+    session_key = 'dks_' + secrets.token_urlsafe(16)
+    store.add_key(barry, 'test session', 'session', set(), session_key)
+    port = free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    yield Live(f'http://127.0.0.1:{port}', store, session_key)
+    server.should_exit = True
+    thread.join(timeout=5)
+
+
+def queue(live: Live, *items: dict) -> str:
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        target = http.post('/v1/targets', json={'tool': 'cc-docket', 'session': 's1', 'name': 'bookshelf',
+                                                'cwd': 'c', 'root': 'r', 'machine': 'm'}).json()['target']
+        http.put(f'/v1/targets/{target}/items', json={'items': list(items)}).raise_for_status()
+    return target
+
+
+def take(live: Live, target: str) -> list[dict]:
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        return http.get(f'/v1/targets/{target}/responses', params={'wait': 0}).json()['responses']
+
+
+def question(item_id: str = 'q1', title: str = 'Tabs or spaces?') -> dict:
+    return {'id': item_id, 'kind': 'question', 'title': title, 'status': 'open',
+            'content': {'options': ['Tabs', 'Spaces']}, 'meta': {}}
+
+
+def sign_in(page, live: Live, where: str = '/docket') -> None:
+    page.goto(live.url + where)
+    page.get_by_label('Name', exact=True).fill('barry')
+    page.get_by_label('Password', exact=True).fill(PASSWORD)
+    page.get_by_role('button', name='Sign in').click()
+
+
+def test_a_person_signs_in_answers_and_the_session_gets_a_signed_answer(page, live: Live) -> None:
+    target = queue(live, question())
+    page.goto(live.url + '/docket')
+    page.get_by_label('Password', exact=True).fill('not the password')
+    page.get_by_label('Name', exact=True).fill('barry')
+    page.get_by_role('button', name='Sign in').click()
+    page.get_by_text('that name and password do not match').wait_for()
+
+    sign_in(page, live)
+    page.get_by_text('Tabs or spaces?').wait_for()
+    page.get_by_role('button', name='Spaces').click()
+    page.get_by_text('You: Spaces').wait_for()
+
+    answer = take(live, target)[0]
+    assert answer['body']['choices'] == ['Spaces']
+    assert answer['signature'] is not None, 'the page signs what it sends'
+    assert verifies(answer['signerKey'], answer['signed'], answer['signature']['value'])
+    assert json.loads(answer['signed'])['choices'] == ['Spaces']
+
+
+def test_signing_out_ends_this_browsers_key(page, live: Live) -> None:
+    sign_in(page, live)
+    page.get_by_role('button', name='Sign out').click()
+    page.get_by_text('Signed out.').wait_for()
+    page.reload()
+    page.get_by_role('heading', name='Sign in', exact=True).wait_for()
+    assert all(row['revoked_at'] for row in live.store.keys_of(1) if row['label'].startswith('browser'))
+
+
+def test_the_keys_page_issues_once_and_revokes(page, live: Live) -> None:
+    sign_in(page, live, '/docket/keys')
+    page.get_by_text('Its fingerprint:').wait_for()
+    page.get_by_label('Name it for where it goes').fill('Dashboard (browser test)')
+    page.get_by_label('What it is for').select_option('see')
+    page.get_by_role('button', name='Issue').click()
+    page.get_by_text('Copy this key now').wait_for()
+    secret = page.get_by_label('The new key').input_value()
+    assert secret.startswith('dkc_')
+    page.get_by_role('button', name='Done').click()
+    assert page.get_by_label('The new key').input_value() == ''
+
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.locator('.key-row', has_text='Dashboard (browser test)').get_by_role('button', name='Revoke').click()
+    page.get_by_text('1 revoked').wait_for()
+    assert any(row['label'] == 'Dashboard (browser test)' and row['revoked_at'] for row in live.store.keys_of(1))
+
+
+def test_a_machine_is_let_in_from_the_connect_page(page, live: Live) -> None:
+    with httpx2.Client(base_url=live.url) as http:
+        device = http.post('/v1/device', json={'label': 'Laptop, Claude Code (browser test)'}).json()
+    sign_in(page, live, f"/docket/connect?code={device['userCode']}")
+    page.get_by_text('Laptop, Claude Code (browser test)').wait_for()
+    page.get_by_role('button', name='Approve').click()
+    page.get_by_text('Approved.').wait_for()
+    with httpx2.Client(base_url=live.url) as http:
+        got = http.post('/v1/device/token', json={'deviceCode': device['deviceCode']}).json()
+    assert got['status'] == 'approved' and got['key'].startswith('dks_')
