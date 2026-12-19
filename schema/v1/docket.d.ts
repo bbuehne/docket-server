@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "8493d0de2bfe77ce"
+export declare const FORMATS: "359f89a427bf4265"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -439,13 +439,14 @@ export interface Response {
   sentAt: number | null
   receivedAt: number
   state: "pending" | "delivered" | "accepted" | "review" | "dismissed" | "superseded"
-  conflict: "gone" | "pending" | "changed" | "moved_on" | "rejected" | null
+  conflict: "gone" | "pending" | "changed" | "moved_on" | "rejected" | "shared" | null
   reason: string | null
   outcome: string | null
   settledAt: number | null
   signed: string | null
   signature: Signature | null
   signerKey: string | null
+  person?: string | null
 }
 
 /**
@@ -475,6 +476,57 @@ export interface Settings {
 
 export interface SettingsIn {
   movedOn: "review" | "correction"
+}
+
+export interface Share {
+  id: number
+  owner: string
+  project: string
+  root: string | null
+  machine: string | null
+  person: string | null
+  team: string | null
+  canAnswer: boolean
+  straightThrough: boolean
+  createdAt: number
+}
+
+/**
+ * Share one of your projects (as its sessions report it: the machine and
+ * the project's root) with a person, by name, or a team you're in. Seeing
+ * is always granted; answering only with `canAnswer`, and those answers
+ * wait for your OK unless `straightThrough`.
+ */
+export interface ShareIn {
+  /**
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  machine: string
+  /**
+   * @minLength 1
+   * @maxLength 1024
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  root: string
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  person?: string | null
+  team?: number | null
+  canAnswer?: boolean
+  straightThrough?: boolean
+}
+
+/**
+ * Shares you gave (with your project's root and machine) and shares
+ * that reach you (with only the project's name).
+ */
+export interface Shares {
+  given: Array<Share>
+  received: Array<Share>
 }
 
 /** A person signing in from a browser with a local password. */
@@ -553,6 +605,8 @@ export interface Target {
   connectedAt: number
   lastSeen: number
   endedAt: number | null
+  owner?: string | null
+  access?: "owner" | "see" | "answer"
 }
 
 export interface TargetWithItems {
@@ -567,6 +621,8 @@ export interface TargetWithItems {
   connectedAt: number
   lastSeen: number
   endedAt: number | null
+  owner?: string | null
+  access?: "owner" | "see" | "answer"
   items: Array<Item>
 }
 

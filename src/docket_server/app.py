@@ -33,12 +33,13 @@ from .hub import Hub
 from .oidc import OidcProvider, OidcUnavailable
 from .push import Pusher, is_push_service
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
+from .store import project_of, same_project
 from .models import Response as ResponseOut
 from .models import (API, Connected, ConnectIn, DeviceDecided, DeviceDecideIn, DeviceRequest, DeviceStarted,
                      DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
                      ApnsDeviceIn, ApnsDeviceRemoveIn, Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
                      QueueIn, QueueTaken, RespondIn, ResolveIn, Responses, Settings, SettingsIn, SignedIn, SignInIn,
-                     SignInMethods, Team, TeamMemberIn, TeamRemoveIn, TeamRetentionIn, Teams,
+                     SignInMethods, Share, ShareIn, Shares, Team, TeamMemberIn, TeamRemoveIn, TeamRetentionIn, Teams,
                      Targets)
 from .store import Key, Store
 
@@ -185,6 +186,41 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(404, 'no such target')
         return target
 
+    def visible_target(target_id: str, key: Key) -> tuple[Any, dict[str, Any]]:
+        """A target this key's person may see, as owner or through a share,
+        and what they may do with it. Anything else answers as missing."""
+        target = store.target(target_id)
+        access = None if target is None else store.access_to(target, key.person_id)
+        if target is None or access is None:
+            raise HTTPException(404, 'no such target')
+        return target, access
+
+    def view_for(target: Any, access: dict[str, Any]) -> dict[str, Any]:
+        """A target as a person sees it. Someone it is shared with sees the
+        project's name and its owner, never the owner's machine or folders."""
+        view = target_view(target)
+        if access['role'] == 'owner':
+            return view
+        name = (store_project_name(target) or target['name'])
+        return {**view, 'cwd': name, 'root': name, 'repoRoot': None, 'project': name, 'machine': access['owner'],
+                'owner': access['owner'], 'access': 'answer' if access['answer'] else 'see'}
+
+    def store_project_name(target: Any) -> str:
+        root = project_of(target)
+        return [part for part in root.replace('\\', '/').split('/') if part][-1] if root else ''
+
+    def broadcast(target: Any, event: str, data: Any) -> None:
+        """An event about a target, to everyone who may see it, each with the
+        target as they may see it."""
+        for person_id in store.audience_of(target):
+            access = store.access_to(target, person_id)
+            if access is None:
+                continue
+            if event == 'target':
+                hub.publish(person_id, 'target', view_for(target, access))
+            else:
+                hub.publish(person_id, event, data)
+
     def target_view(target: Any) -> dict[str, Any]:
         return {
             'id': target['id'],
@@ -202,8 +238,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 
     def announce_response(person_id: int, response_id: str) -> None:
         response = store.response(response_id)
-        if response is not None:
-            hub.publish(person_id, 'response', response)
+        target = None if response is None else store.target(response['target'])
+        if response is not None and target is not None:
+            broadcast(target, 'response', response)
 
     # -- open to all ----------------------------------------------------------
 
@@ -222,7 +259,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         target_id = store.connect_target(key, body.tool, body.session, body.name, body.cwd, body.root,
                                          body.repoRoot, body.machine, body.project)
         target = store.target(target_id)
-        hub.publish(key.person_id, 'target', target_view(target))
+        broadcast(target, 'target', None)
         return {'api': API, 'target': target_id}
 
     @app.put('/v1/targets/{target_id}/items', response_model=QueueTaken)
@@ -237,7 +274,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         arrived = [item for item in items if item['id'] not in before and item['status'] == 'open']
         if arrived:
             background.add_task(push.notify, key.person_id, arrived, target['name'])
-        hub.publish(key.person_id, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
+        broadcast(target, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
     @app.get('/v1/targets/{target_id}/responses', response_model=Responses)
@@ -278,15 +315,15 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
         target = owned_target(target_id, key)
         store.end_target(target_id, key)
-        hub.publish(key.person_id, 'target', target_view(store.target(target_id) or target))
+        broadcast(store.target(target_id) or target, 'target', None)
         return {'ended': True}
 
     # -- clients --------------------------------------------------------------
 
     @app.get('/v1/targets', response_model=Targets)
     def list_targets(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
-        return {'targets': [{**target_view(target), 'items': items_with_answers(target['id'])}
-                            for target in store.targets_of(key.person_id)]}
+        return {'targets': [{**view_for(target, access), 'items': items_with_answers(target['id'])}
+                            for target, access in store.visible_targets(key.person_id)]}
 
     @app.get('/v1/events')
     async def events(
@@ -319,14 +356,17 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     @app.post('/v1/targets/{target_id}/items/{item_id}/responses', response_model=ResponseOut)
     def respond(target_id: str, item_id: str, body: RespondIn,
                 key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
-        owned_target(target_id, key)
+        target, access = visible_target(target_id, key)
+        if not access['answer']:
+            raise HTTPException(403, 'this project was shared with you to see, not to answer')
         if body.action == 'keep':
             item = store.item(target_id, item_id)
             if item is not None and item['status'] != 'assumed':
                 raise HTTPException(400, 'only an item Claude moved on from can be cleared: answer this one instead')
         if body.action == 'answer' and not body.choices and body.text.strip() == '':
             raise HTTPException(400, 'an answer needs a choice or some words')
-        person = store.person(key.person_id)
+        # The owner's own setting decides how a moved-on item is handled.
+        person = store.person(target['person_id'])
         signed = signature = signer = signer_key = None
         if body.signature is not None:
             # Checked here so a client's mistake shows at once; the session
@@ -341,6 +381,12 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 raise HTTPException(400, 'the signature does not match the response')
             signature, signer, signer_key = body.signature.value, body.signature.key, registered['public_key']
         state, conflict, reason = check(store, target_id, item_id, body, person['moved_on'] if person else 'review')
+        if state == 'pending' and access['role'] == 'shared' and not access['through']:
+            # Someone else's answer is a prompt to the owner's Claude: it waits
+            # for the owner's OK unless the share lets it through.
+            answerer = store.person(key.person_id)
+            state, conflict = 'review', 'shared'
+            reason = f"{answerer['name'] if answerer else 'Someone'} answered: waiting for {access['owner']}'s OK."
         response_id = store.add_response(
             target_id=target_id, item_id=item_id, item_revision=body.itemRevision, key=key, client=body.client,
             action=body.action,
@@ -362,10 +408,20 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def resolve(response_id: str, body: ResolveIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
         response = store.response(response_id)
         target = None if response is None else store.target(response['target'])
-        if response is None or target is None or target['person_id'] != key.person_id:
+        access = None if target is None else store.access_to(target, key.person_id)
+        mine = response is not None and store.response_sender(response_id) == key.person_id
+        if response is None or target is None or (access is None and not mine):
             raise HTTPException(404, 'no such response')
         if response['state'] != 'review':
             raise HTTPException(409, f'this response is {response["state"]}, not held for review')
+        # The owner settles anything held for their sessions. Whoever sent a
+        # response may dismiss it; sending it on needs a share that lets their
+        # answers through, and never skips the owner's OK on one held for it.
+        if access is None or access['role'] != 'owner':
+            if body.decision == 'send' and (response['conflict'] == 'shared' or not (access and access['through'])):
+                raise HTTPException(403, 'only the owner can send this on')
+            if body.decision == 'dismiss' and not mine:
+                raise HTTPException(403, 'only the owner, or whoever sent it, can dismiss this')
         if body.decision == 'dismiss':
             store.settle(response_id, 'dismissed', key=key)
         else:
@@ -612,6 +668,70 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         my_team(team_id, key, admin=True)
         store.set_team_retention(team_id, body.days, by=key.person_id)
         return team_view(store.team(team_id), key.person_id)
+
+    # -- sharing ---------------------------------------------------------------------
+
+    def share_view(row: Any, given: bool) -> dict[str, Any]:
+        name = [part for part in row['root'].replace('\\', '/').split('/') if part][-1]
+        owner = store.person(row['owner_id'])
+        return {'id': row['id'], 'owner': owner['name'] if owner else '', 'project': name,
+                'root': row['root'] if given else None, 'machine': row['machine'] if given else None,
+                'person': row['person_name'] if given else None, 'team': row['team_name'] if given else None,
+                'canAnswer': bool(row['can_answer']), 'straightThrough': bool(row['straight_through']),
+                'createdAt': row['created_at']}
+
+    def received_view(row: Any, person_id: int) -> dict[str, Any]:
+        view = share_view(row, given=False)
+        if row['person_id'] == person_id:
+            view['person'] = store.person(person_id)['name']  # type: ignore[index]
+        elif row['team_id'] is not None:
+            team = store.team(row['team_id'])
+            view['team'] = team['name'] if team else None
+        return view
+
+    @app.get('/v1/shares', response_model=Shares)
+    def list_shares(key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        return {'given': [share_view(row, True) for row in store.shares_given(key.person_id)],
+                'received': [received_view(row, key.person_id) for row in store.shares_reaching(key.person_id)
+                             if row['owner_id'] != key.person_id]}
+
+    @app.post('/v1/shares', response_model=Share)
+    def add_share(body: ShareIn, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        if (body.person is None) == (body.team is None):
+            raise HTTPException(400, 'share with one person or one team')
+        if body.straightThrough and not body.canAnswer:
+            raise HTTPException(400, 'answers can go straight through only when answering is shared')
+        mine = [t for t in store.targets_of(key.person_id)
+                if t['machine'] == body.machine and same_project(project_of(t), body.root)]
+        if not mine:
+            raise HTTPException(404, 'no project of yours with that root on that machine')
+        person_id = team_id = None
+        if body.person is not None:
+            person = store.person_by_name(body.person)
+            if person is None:
+                raise HTTPException(404, f'no person named {body.person} on this server')
+            if person['id'] == key.person_id:
+                raise HTTPException(400, 'it is already yours')
+            person_id = person['id']
+        else:
+            if store.team(body.team) is None or store.membership(body.team, key.person_id) is None:  # type: ignore[arg-type]
+                raise HTTPException(404, 'no such team of yours')
+            team_id = body.team
+        share_id = store.add_share(key.person_id, body.machine, project_of(mine[0]), person_id=person_id,
+                                   team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough)
+        for target in mine:
+            broadcast(target, 'target', None)
+        row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
+        return share_view(row, True)
+
+    @app.post('/v1/shares/{share_id}/remove', response_model=KeyRevoked)
+    def remove_share(share_id: int, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        row = store.share(share_id)
+        # The owner removes any share of theirs; a person may leave one made to them.
+        if row is None or (row['owner_id'] != key.person_id and row['person_id'] != key.person_id):
+            raise HTTPException(404, 'no such share')
+        store.remove_share(share_id, by=key.person_id)
+        return {'revoked': True}
 
     # -- a device's signing key -----------------------------------------------------
 

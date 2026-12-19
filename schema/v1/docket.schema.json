@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "8493d0de2bfe77ce",
+  "x-formats": "359f89a427bf4265",
   "x-endpoints": [
     {
       "method": "POST",
@@ -113,6 +113,24 @@
       "path": "/v1/settings",
       "request": "#/$defs/SettingsIn",
       "response": "#/$defs/Settings"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/shares",
+      "request": null,
+      "response": "#/$defs/Shares"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/shares",
+      "request": "#/$defs/ShareIn",
+      "response": "#/$defs/Share"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/shares/{share_id}/remove",
+      "request": null,
+      "response": "#/$defs/KeyRevoked"
     },
     {
       "method": "POST",
@@ -1565,7 +1583,8 @@
                 "pending",
                 "changed",
                 "moved_on",
-                "rejected"
+                "rejected",
+                "shared"
               ],
               "type": "string"
             },
@@ -1639,6 +1658,18 @@
             }
           ],
           "title": "Signerkey"
+        },
+        "person": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Person"
         }
       },
       "required": [
@@ -1793,6 +1824,182 @@
         "movedOn"
       ],
       "title": "SettingsIn",
+      "type": "object"
+    },
+    "Share": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "project": {
+          "title": "Project",
+          "type": "string"
+        },
+        "root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Root"
+        },
+        "machine": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Machine"
+        },
+        "person": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Person"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Team"
+        },
+        "canAnswer": {
+          "title": "Cananswer",
+          "type": "boolean"
+        },
+        "straightThrough": {
+          "title": "Straightthrough",
+          "type": "boolean"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "owner",
+        "project",
+        "root",
+        "machine",
+        "person",
+        "team",
+        "canAnswer",
+        "straightThrough",
+        "createdAt"
+      ],
+      "title": "Share",
+      "type": "object"
+    },
+    "ShareIn": {
+      "additionalProperties": false,
+      "description": "Share one of your projects (as its sessions report it: the machine and\nthe project's root) with a person, by name, or a team you're in. Seeing\nis always granted; answering only with `canAnswer`, and those answers\nwait for your OK unless `straightThrough`.",
+      "properties": {
+        "machine": {
+          "maxLength": 200,
+          "minLength": 0,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Machine",
+          "type": "string"
+        },
+        "root": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Root",
+          "type": "string"
+        },
+        "person": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Person"
+        },
+        "team": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Team"
+        },
+        "canAnswer": {
+          "default": false,
+          "title": "Cananswer",
+          "type": "boolean"
+        },
+        "straightThrough": {
+          "default": false,
+          "title": "Straightthrough",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "machine",
+        "root"
+      ],
+      "title": "ShareIn",
+      "type": "object"
+    },
+    "Shares": {
+      "additionalProperties": false,
+      "description": "Shares you gave (with your project's root and machine) and shares\nthat reach you (with only the project's name).",
+      "properties": {
+        "given": {
+          "items": {
+            "$ref": "#/$defs/Share"
+          },
+          "title": "Given",
+          "type": "array"
+        },
+        "received": {
+          "items": {
+            "$ref": "#/$defs/Share"
+          },
+          "title": "Received",
+          "type": "array"
+        }
+      },
+      "required": [
+        "given",
+        "received"
+      ],
+      "title": "Shares",
       "type": "object"
     },
     "SignInIn": {
@@ -2003,6 +2210,28 @@
             }
           ],
           "title": "Endedat"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "access": {
+          "default": "owner",
+          "enum": [
+            "owner",
+            "see",
+            "answer"
+          ],
+          "title": "Access",
+          "type": "string"
         }
       },
       "required": [
@@ -2088,6 +2317,28 @@
             }
           ],
           "title": "Endedat"
+        },
+        "owner": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner"
+        },
+        "access": {
+          "default": "owner",
+          "enum": [
+            "owner",
+            "see",
+            "answer"
+          ],
+          "title": "Access",
+          "type": "string"
         },
         "items": {
           "items": {

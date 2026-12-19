@@ -225,6 +225,20 @@ class TeamRetentionIn(Strict):
     days: Annotated[int, Field(ge=1, le=3650)] | None
 
 
+class ShareIn(Strict):
+    """Share one of your projects (as its sessions report it: the machine and
+    the project's root) with a person, by name, or a team you're in. Seeing
+    is always granted; answering only with `canAnswer`, and those answers
+    wait for your OK unless `straightThrough`."""
+
+    machine: Annotated[str, _line(200)]
+    root: Annotated[str, _line(1024, min_length=1)]
+    person: Annotated[str, _line(200, min_length=1)] | None = None
+    team: int | None = None
+    canAnswer: bool = False
+    straightThrough: bool = False
+
+
 class SigningKeyIn(Strict):
     """A device's public signing key: a raw, uncompressed P-256 point
     (65 bytes), base64url, as WebCrypto's exportKey('raw') gives it."""
@@ -307,6 +321,11 @@ class Target(Strict):
     connectedAt: float
     lastSeen: float
     endedAt: float | None
+    #: For a target shared with this person: whose it is, and whether they may
+    #: answer. Its folders then show only the project's name, and `machine`
+    #: its owner's name, never the owner's machine or paths.
+    owner: str | None = None
+    access: Literal['owner', 'see', 'answer'] = 'owner'
 
 
 class Item(Strict):
@@ -353,7 +372,7 @@ class ResponseBody(Strict):
 
 
 ResponseState = Literal['pending', 'delivered', 'accepted', 'review', 'dismissed', 'superseded']
-Conflict = Literal['gone', 'pending', 'changed', 'moved_on', 'rejected']
+Conflict = Literal['gone', 'pending', 'changed', 'moved_on', 'rejected', 'shared']
 
 
 class Response(Strict):
@@ -383,6 +402,9 @@ class Response(Strict):
     #: The signing device's public key (raw P-256, base64url), as it was
     #: registered when it signed: for a session to pin on approving it.
     signerKey: str | None
+    #: Who answered: the person's name. With sharing, it may be someone other
+    #: than the session's owner; a session says so to Claude.
+    person: str | None = None
 
 
 class Responses(Strict):
@@ -475,6 +497,27 @@ class Team(Strict):
 
 class Teams(Strict):
     teams: list[Team]
+
+
+class Share(Strict):
+    id: int
+    owner: str
+    project: str
+    root: str | None
+    machine: str | None
+    person: str | None
+    team: str | None
+    canAnswer: bool
+    straightThrough: bool
+    createdAt: float
+
+
+class Shares(Strict):
+    """Shares you gave (with your project's root and machine) and shares
+    that reach you (with only the project's name)."""
+
+    given: list[Share]
+    received: list[Share]
 
 
 class SigningKey(Strict):

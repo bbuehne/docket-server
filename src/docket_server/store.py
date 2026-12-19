@@ -69,6 +69,18 @@ CREATE TABLE IF NOT EXISTS apns_devices (
   show_text INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shares (
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES people(id),
+  machine TEXT NOT NULL,
+  root TEXT NOT NULL,
+  person_id INTEGER REFERENCES people(id),
+  team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+  can_answer INTEGER NOT NULL DEFAULT 0,
+  straight_through INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL,
+  CHECK ((person_id IS NULL) != (team_id IS NULL))
+);
 CREATE TABLE IF NOT EXISTS server_settings (
   name TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -169,7 +181,7 @@ ADDED_COLUMNS = {
     'people': {'password_hash': 'TEXT', 'email': 'TEXT'},
     'keys': {'expires_at': 'REAL'},
     'targets': {'project': 'TEXT'},
-    'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT'},
+    'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT'},
     'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
 }
 
@@ -321,6 +333,10 @@ class Store:
     def person_by_name(self, name: str) -> sqlite3.Row | None:
         return self._one('SELECT * FROM people WHERE name = ?', (name,))
 
+    def _name_of(self, person_id: int) -> str | None:
+        row = self._one('SELECT name FROM people WHERE id = ?', (person_id,))
+        return None if row is None else str(row['name'])
+
     def person(self, person_id: int) -> sqlite3.Row | None:
         return self._one('SELECT * FROM people WHERE id = ?', (person_id,))
 
@@ -447,6 +463,88 @@ class Store:
     def set_team_retention(self, team_id: int, days: int | None, by: int | None = None) -> None:
         self._run('UPDATE teams SET retention_days = ? WHERE id = ?', (days, team_id))
         self.audit('team.retention', person_id=by, detail={'team': team_id, 'days': days})
+
+    # -- sharing: a person's project, seen (and perhaps answered) by others -------
+    #
+    # A share names one of its owner's projects, on its machine, and a person
+    # or a team. It lets them see the project's sessions and, with can_answer,
+    # answer them; with straight_through those answers reach the session
+    # without waiting for the owner's OK. A session's own calls (its queue, its
+    # answers, its end) stay its owner's.
+
+    def add_share(self, owner_id: int, machine: str, root: str, *, person_id: int | None = None,
+                  team_id: int | None = None, can_answer: bool = False, straight_through: bool = False) -> int:
+        cursor = self._run(
+            'INSERT INTO shares (owner_id, machine, root, person_id, team_id, can_answer, straight_through, created_at)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (owner_id, machine, root, person_id, team_id, int(can_answer), int(can_answer and straight_through),
+             self.now()))
+        share_id = int(cursor.lastrowid or 0)
+        self.audit('share.add', person_id=owner_id, detail={'share': share_id, 'machine': machine, 'root': root,
+                                                            'person': person_id, 'team': team_id,
+                                                            'answer': can_answer, 'through': straight_through})
+        return share_id
+
+    def share(self, share_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM shares WHERE id = ?', (share_id,))
+
+    def remove_share(self, share_id: int, by: int) -> None:
+        self._run('DELETE FROM shares WHERE id = ?', (share_id,))
+        self.audit('share.remove', person_id=by, detail={'share': share_id})
+
+    def shares_given(self, owner_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT s.*, p.name AS person_name, t.name AS team_name FROM shares s'
+                         ' LEFT JOIN people p ON p.id = s.person_id LEFT JOIN teams t ON t.id = s.team_id'
+                         ' WHERE s.owner_id = ? ORDER BY s.root, s.id', (owner_id,))
+
+    def shares_reaching(self, person_id: int) -> list[sqlite3.Row]:
+        """Every share that reaches a person: to them, or to a team they're in."""
+        return self._all('SELECT s.*, o.name AS owner_name FROM shares s JOIN people o ON o.id = s.owner_id'
+                         ' WHERE s.person_id = ? OR s.team_id IN (SELECT team_id FROM team_members WHERE person_id = ?)',
+                         (person_id, person_id))
+
+    def access_to(self, target: sqlite3.Row, person_id: int) -> dict[str, Any] | None:
+        """What a person may do with a target: own it, or see it (and perhaps
+        answer) through a share. None when it isn't theirs to see. Several
+        shares reaching one person combine: the most generous wins."""
+        if target['person_id'] == person_id:
+            return {'role': 'owner', 'answer': True, 'through': True}
+        root = project_of(target)
+        found = None
+        for share in self.shares_reaching(person_id):
+            if share['owner_id'] != target['person_id'] or share['machine'] != target['machine']:
+                continue
+            if not same_project(share['root'], root):
+                continue
+            found = found or {'role': 'shared', 'answer': False, 'through': False, 'owner': share['owner_name']}
+            found['answer'] = found['answer'] or bool(share['can_answer'])
+            found['through'] = found['through'] or bool(share['straight_through'])
+        return found
+
+    def visible_targets(self, person_id: int) -> list[tuple[sqlite3.Row, dict[str, Any]]]:
+        """A person's own targets, then those shared with them."""
+        seen = [(target, {'role': 'owner', 'answer': True, 'through': True}) for target in self.targets_of(person_id)]
+        owners = {share['owner_id'] for share in self.shares_reaching(person_id)} - {person_id}
+        for owner in owners:
+            for target in self.targets_of(owner):
+                access = self.access_to(target, person_id)
+                if access is not None:
+                    seen.append((target, access))
+        return seen
+
+    def audience_of(self, target: sqlite3.Row) -> list[int]:
+        """Everyone who may see a target: its owner, and whoever a share reaches."""
+        people = {target['person_id']}
+        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ?',
+                               (target['person_id'], target['machine'])):
+            if not same_project(share['root'], project_of(target)):
+                continue
+            if share['person_id'] is not None:
+                people.add(share['person_id'])
+            else:
+                people.update(row['person_id'] for row in self._all(
+                    'SELECT person_id FROM team_members WHERE team_id = ?', (share['team_id'],)))
+        return sorted(people)
 
     # -- the server's own settings ------------------------------------------------
 
@@ -657,11 +755,11 @@ class Store:
         response_id = uuid.uuid4().hex
         self._run(
             'INSERT INTO responses (id, target_id, item_id, item_revision, person_id, key_id, client, action, body,'
-            ' as_correction, sent_at, received_at, state, conflict, reason, signed, signature, signer, signer_key)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ' as_correction, sent_at, received_at, state, conflict, reason, signed, signature, signer, signer_key,'
+            ' answered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (response_id, target_id, item_id, item_revision, key.person_id, key.id, client, action,
              json.dumps(body, ensure_ascii=False), int(as_correction), sent_at, self.now(), state, conflict, reason,
-             signed, signature, signer, signer_key),
+             signed, signature, signer, signer_key, self._name_of(key.person_id)),
         )
         self.audit('response.add', person_id=key.person_id, key_id=key.id, target_id=target_id, item_id=item_id,
                    response_id=response_id, detail={'action': action, 'client': client, 'state': state,
@@ -722,9 +820,16 @@ class Store:
     def set_action(self, response_id: str, action: str) -> None:
         self._run('UPDATE responses SET action = ? WHERE id = ?', (action, response_id))
 
+    def response_sender(self, response_id: str) -> int | None:
+        row = self._one('SELECT person_id FROM responses WHERE id = ?', (response_id,))
+        return None if row is None else int(row['person_id'])
+
     def to_review(self, person_id: int) -> list[dict[str, Any]]:
-        rows = self._all('SELECT * FROM responses WHERE person_id = ? AND state = ? ORDER BY received_at',
-                         (person_id, 'review'))
+        """Responses held for review that are this person's to settle or to
+        see: those to their own targets, from anyone, and those they sent."""
+        rows = self._all('SELECT r.* FROM responses r JOIN targets t ON t.id = r.target_id WHERE r.state = ?'
+                         ' AND (t.person_id = ? OR r.person_id = ?) ORDER BY r.received_at',
+                         ('review', person_id, person_id))
         return [response_of(row) for row in rows]
 
     # -- retention ------------------------------------------------------------------
@@ -795,4 +900,5 @@ def response_of(row: sqlite3.Row) -> dict[str, Any]:
         'signature': ({'key': row['signer'], 'value': row['signature']}
                       if 'signature' in row.keys() and row['signature'] else None),
         'signerKey': row['signer_key'] if 'signer_key' in row.keys() else None,
+        'person': row['answered_by'] if 'answered_by' in row.keys() else None,
     }
