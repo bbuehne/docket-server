@@ -110,6 +110,8 @@ def test_a_registered_app_is_told_of_new_items_without_their_words(setup) -> Non
     assert len(apple.sent) == 1
     assert apple.sent[0]['url'].endswith(f'/3/device/{TOKEN}') and 'sandbox' in apple.sent[0]['url']
     assert apple.sent[0]['body']['aps']['alert']['body'] == 'A question waits for you.'
+    assert apple.sent[0]['body']['items'] == ['q1'] and apple.sent[0]['body']['target'], \
+        'the ids beside aps, so a tapped notification opens its item'
 
 
 def test_a_gone_device_is_dropped_and_a_revoked_key_stops_it(setup) -> None:

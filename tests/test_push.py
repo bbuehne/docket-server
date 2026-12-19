@@ -112,7 +112,9 @@ def test_a_new_question_reaches_a_subscribed_device_without_its_words(setup) -> 
     assert post['headers']['Authorization'].startswith('vapid t=') and key in post['headers']['Authorization']
     assert b'Tabs' not in post['data'], 'encrypted on the way'
     message = device.read(post['data'])
-    assert message == {'title': 'Docket', 'body': 'A question waits for you.', 'url': '/docket', 'tag': 'docket'}
+    assert message == {'title': 'Docket', 'body': 'A question waits for you.', 'url': '/docket', 'tag': 'docket',
+                       'target': message['target'], 'items': ['q1']}
+    assert message['target'], 'names the session, so a tap can open the item'
 
 
 def test_with_text_turned_on_the_device_is_told_the_question(setup) -> None:

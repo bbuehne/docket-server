@@ -62,15 +62,22 @@ def _new_vapid_key() -> str:
                                   serialization.NoEncryption()))
 
 
-def what_waits(items: list[dict[str, Any]], where: str, show_text: bool) -> dict[str, str]:
-    """What a notification says. Without the person's say-so, no item's words."""
+def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target: str | None = None) -> dict[str, Any]:
+    """What a notification says. Without the person's say-so, no item's words.
+
+    `target` and `items` name the session and the waiting items by their ids,
+    so a tapped notification can open what it is about. The ids are opaque and
+    say nothing of the question, so they go whatever show_text says."""
     count = len(items)
     if not show_text:
         body = 'A question waits for you.' if count == 1 else f'{count} things wait for you.'
     else:
         first = str(items[0].get('title', ''))
         body = f'{where}: {first}' + ('' if count == 1 else f' (and {count - 1} more)')
-    return {'title': 'Docket', 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
+    message: dict[str, Any] = {'title': 'Docket', 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
+    if target is not None:
+        message |= {'target': target, 'items': [str(item['id']) for item in items]}
+    return message
 
 
 class Pusher:
@@ -92,14 +99,16 @@ class Pusher:
             send = webpush
         self.send = send
 
-    def notify_apps(self, person_id: int, waiting: list[dict[str, Any]], where: str) -> int:
+    def notify_apps(self, person_id: int, waiting: list[dict[str, Any]], where: str,
+                    target: str | None = None) -> int:
         """The same notification to the person's native apps, through Apple."""
         if self.apns is None:
             return 0
         sent = 0
         for row in self.store.apns_devices_of(person_id):
-            message = what_waits(waiting, where, bool(row['show_text']))
-            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'])
+            message = what_waits(waiting, where, bool(row['show_text']), target)
+            opens = {name: message[name] for name in ('target', 'items') if name in message}
+            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
             sent += result == 'sent'
@@ -116,7 +125,7 @@ class Pusher:
         return _b64(key.public_key().public_bytes(serialization.Encoding.X962,
                                                   serialization.PublicFormat.UncompressedPoint))
 
-    def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str) -> int:
+    def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str, target: str | None = None) -> int:
         """Tells each of the person's subscribed devices that items wait.
         A subscription the push service says is gone is dropped. Returns how
         many were sent."""
@@ -128,7 +137,7 @@ class Pusher:
         waiting = list(items)
         if not waiting:
             return 0
-        sent = self.notify_apps(person_id, waiting, where)
+        sent = self.notify_apps(person_id, waiting, where, target)
         if not self.store.subscriptions_of(person_id):
             return sent
         vapid = Vapid02.from_der(self.private_key().encode('ascii'))
@@ -136,7 +145,7 @@ class Pusher:
             if not is_push_service(row['endpoint']):
                 self.store.drop_subscription(row['endpoint'])
                 continue
-            message = what_waits(waiting, where, bool(row['show_text']))
+            message = what_waits(waiting, where, bool(row['show_text']), target)
             contact = self.contact or (row['origin'] if row['origin'].startswith('https://') else
                                        'mailto:docket-server@localhost')
             try:

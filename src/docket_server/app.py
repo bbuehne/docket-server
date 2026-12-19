@@ -274,7 +274,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         # slow push service never holds the session up.
         arrived = [item for item in items if item['id'] not in before and item['status'] == 'open']
         if arrived:
-            background.add_task(push.notify, key.person_id, arrived, target['name'])
+            background.add_task(push.notify, key.person_id, arrived, target['name'], target_id)
         broadcast(target, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
