@@ -162,6 +162,7 @@ ADDED_COLUMNS = {
     'keys': {'expires_at': 'REAL'},
     'targets': {'project': 'TEXT'},
     'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT'},
+    'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
 }
 
 #: scrypt's cost: 2**14 rounds of 8-block mixing, about 16 MiB and tens of
@@ -480,18 +481,22 @@ class Store:
 
     # -- device codes: signing in a machine that can't show a page ----------------
 
-    def start_device(self, label: str, lifetime: float) -> tuple[str, str]:
-        """A new request to sign a machine in: the secret the machine polls
-        with, and the short code its person approves in a browser."""
+    def start_device(self, label: str, lifetime: float, kind: str = 'session',
+                     scopes: Iterable[str] = ()) -> tuple[str, str]:
+        """A new request to sign a device in: the secret it polls with, and
+        the short code its person approves in a browser. A machine running
+        Claude Code asks for a session key; an app, such as a phone's, for a
+        client key with the scopes it needs."""
         device_code = secrets.token_urlsafe(32)
         while True:
             user_code = new_user_code()
             if self._one('SELECT 1 FROM device_codes WHERE user_code = ?', (user_code,)) is None:
                 break
         now = self.now()
-        self._run('INSERT INTO device_codes (hash, user_code, label, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
-                  (hash_key(device_code), user_code, label, now, now + lifetime))
-        self.audit('device.start', detail={'label': label, 'user_code': user_code})
+        self._run('INSERT INTO device_codes (hash, user_code, label, created_at, expires_at, kind, scopes)'
+                  ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+                  (hash_key(device_code), user_code, label, now, now + lifetime, kind, ','.join(sorted(set(scopes)))))
+        self.audit('device.start', detail={'label': label, 'user_code': user_code, 'kind': kind})
         return device_code, user_code
 
     def device_by_user_code(self, user_code: str) -> sqlite3.Row | None:
@@ -525,8 +530,10 @@ class Store:
             return ('expired', None) if row['expires_at'] <= self.now() else ('pending', None)
         if not row['approved']:
             return 'denied', None
-        secret = 'dks_' + secrets.token_urlsafe(32)
-        key_id = self.add_key(row['person_id'], row['label'], 'session', set(), secret)
+        kind = row['kind'] or 'session'
+        scopes = {scope for scope in (row['scopes'] or '').split(',') if scope}
+        secret = ('dks_' if kind == 'session' else 'dkc_') + secrets.token_urlsafe(32)
+        key_id = self.add_key(row['person_id'], row['label'], kind, scopes, secret)
         claimed = self._run('UPDATE device_codes SET key_id = ? WHERE hash = ? AND key_id IS NULL',
                             (key_id, row['hash'])).rowcount
         if claimed != 1:

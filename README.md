@@ -161,7 +161,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Browser | `GET /v1/signin/oidc` | Off to the provider to sign in; it comes back to `/v1/signin/oidc/callback`, then the docket. |
 | Browser | `POST /v1/signin/access` | Behind Cloudflare Access: checks its token, then the same as signing in. |
 | Any | `GET /v1/me` | Who the key acts for, its kind, scopes and expiry. |
-| Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. |
+| Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. A machine running Claude Code gets a session key; an app asks for `kind: client` with `see`, or `see` and `answer`. |
 | Machine | `POST /v1/device/token` | Poll: `pending`, `denied`, `expired`, or `approved` with the session key, once. |
 | Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only), unsubscribe. Needs `see`. |
 | Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |

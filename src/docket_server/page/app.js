@@ -1170,6 +1170,11 @@ async function lookUpCode() {
   try {
     const request = await call('GET', `/v1/device/${encodeURIComponent(code)}`);
     $('connect-label').textContent = asText(request.label);
+    $('connect-may').textContent = request.kind === 'session'
+      ? 'It may publish a Claude Code session\'s questions and take your answers to them.'
+      : request.scopes.includes('answer')
+        ? 'It may see your docket and answer it, as you.'
+        : 'It may see your docket, not answer it.';
     $('connect-request').hidden = false;
   } catch (error) {
     $('connect-error').textContent = error instanceof Refused && error.status === 403

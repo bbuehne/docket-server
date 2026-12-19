@@ -645,7 +645,12 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     @app.post('/v1/device', response_model=DeviceStarted)
     def device_start(body: DeviceStartIn, request: Request) -> dict[str, Any]:
         knock(request)
-        device_code, user_code = store.start_device(body.label, DEVICE_LIFETIME)
+        scopes = set(body.scopes)
+        if body.kind == 'session' and scopes:
+            raise HTTPException(400, 'a session key has no scopes: it publishes its own sessions and takes their answers')
+        if body.kind == 'client' and 'see' not in scopes:
+            raise HTTPException(400, 'a client key needs see, or see and answer')
+        device_code, user_code = store.start_device(body.label, DEVICE_LIFETIME, body.kind, scopes)
         return {'deviceCode': device_code, 'userCode': user_code,
                 'verificationUri': f'{public_base(request)}/docket/connect',
                 'expiresIn': DEVICE_LIFETIME, 'interval': DEVICE_INTERVAL}
@@ -661,7 +666,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         row = store.device_by_user_code(user_code)
         if row is None:
             raise HTTPException(404, 'no such code waiting: it may have expired, or been used')
-        return {'userCode': row['user_code'], 'label': row['label'], 'expiresAt': row['expires_at']}
+        return {'userCode': row['user_code'], 'label': row['label'], 'kind': row['kind'] or 'session',
+                'scopes': sorted(scope for scope in (row['scopes'] or '').split(',') if scope),
+                'expiresAt': row['expires_at']}
 
     @app.post('/v1/device/decide', response_model=DeviceDecided)
     def device_decide(body: DeviceDecideIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:

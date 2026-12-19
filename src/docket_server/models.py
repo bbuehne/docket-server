@@ -180,10 +180,15 @@ class SignInIn(Strict):
 
 
 class DeviceStartIn(Strict):
-    """A machine asking to be signed in. `label` names it in the person's
-    list of keys, such as "Sam's desktop, Claude Code"."""
+    """A device asking to be signed in. `label` names it in the person's
+    list of keys, such as "Sam's desktop, Claude Code". A machine running
+    Claude Code asks for a `session` key (the default); an app that shows and
+    answers the docket, such as a phone's, for a `client` key with `see`, or
+    `see` and `answer`."""
 
     label: Annotated[str, _line(200, min_length=1)]
+    kind: Literal['session', 'client'] = 'session'
+    scopes: Annotated[list[Literal['see', 'answer']], Field(max_length=2)] = Field(default_factory=list)
 
 
 class DeviceTokenIn(Strict):
@@ -493,10 +498,13 @@ class DeviceToken(Strict):
 
 
 class DeviceRequest(Strict):
-    """A request waiting for its person, as the approval page shows it."""
+    """A request waiting for its person, as the approval page shows it:
+    which device asks, and what its key would let it do."""
 
     userCode: str
     label: str
+    kind: Literal['session', 'client']
+    scopes: list[str]
     expiresAt: float
 
 

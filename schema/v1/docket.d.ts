@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "de6ec444c676efa2"
+export declare const FORMATS: "48dd79a0c0e53b6f"
 
 export interface ConnectIn {
   api?: number
@@ -73,16 +73,24 @@ export interface DeviceDecided {
   approved: boolean
 }
 
-/** A request waiting for its person, as the approval page shows it. */
+/**
+ * A request waiting for its person, as the approval page shows it:
+ * which device asks, and what its key would let it do.
+ */
 export interface DeviceRequest {
   userCode: string
   label: string
+  kind: "session" | "client"
+  scopes: Array<string>
   expiresAt: number
 }
 
 /**
- * A machine asking to be signed in. `label` names it in the person's
- * list of keys, such as "Sam's desktop, Claude Code".
+ * A device asking to be signed in. `label` names it in the person's
+ * list of keys, such as "Sam's desktop, Claude Code". A machine running
+ * Claude Code asks for a `session` key (the default); an app that shows and
+ * answers the docket, such as a phone's, for a `client` key with `see`, or
+ * `see` and `answer`.
  */
 export interface DeviceStartIn {
   /**
@@ -91,6 +99,9 @@ export interface DeviceStartIn {
    * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
   label: string
+  kind?: "session" | "client"
+  /** @maxItems 2 */
+  scopes?: Array<"see" | "answer">
 }
 
 /**

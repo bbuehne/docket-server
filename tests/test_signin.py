@@ -186,3 +186,31 @@ def test_an_older_database_gains_the_new_columns(tmp_path) -> None:
         store.add_key(1, 'browser', 'client', {'see'}, 'dkc_x', expires_at=10.0)
     finally:
         store.close()
+
+
+def test_an_app_signs_in_by_code_for_a_client_key_that_answers(world: World) -> None:  # noqa: F811
+    device = world.http.post('/v1/device', json={'label': "Sam's iPhone, docket app", 'kind': 'client',
+                                                 'scopes': ['see', 'answer']}).json()
+    shown = world.http.get(f"/v1/device/{device['userCode']}", headers=world.as_('phone')).json()
+    assert shown['kind'] == 'client' and shown['scopes'] == ['answer', 'see']
+    world.http.post('/v1/device/decide', json={'userCode': device['userCode'], 'approve': True}, headers=world.as_('phone'))
+    got = world.http.post('/v1/device/token', json={'deviceCode': device['deviceCode']}).json()
+    assert got['status'] == 'approved' and got['key'].startswith('dkc_')
+
+    world.keys['iphone'] = got['key']
+    me = world.http.get('/v1/me', headers=world.as_('iphone')).json()
+    assert me['kind'] == 'client' and me['scopes'] == ['answer', 'see'] and me['expiresAt'] is None
+    assert world.http.get('/v1/targets', headers=world.as_('iphone')).status_code == 200
+    # It can't act as a machine publishing sessions.
+    assert world.http.post('/v1/targets', headers=world.as_('iphone'), json={}).status_code in (403, 422)
+
+    # A machine that asks for nothing still gets a session key, as before.
+    machine = world.http.post('/v1/device', json={'label': 'desktop'}).json()
+    assert world.http.get(f"/v1/device/{machine['userCode']}", headers=world.as_('phone')).json()['kind'] == 'session'
+
+
+def test_a_device_must_ask_for_a_key_that_makes_sense(world: World) -> None:  # noqa: F811
+    for body in ({'label': 'x', 'kind': 'session', 'scopes': ['see']}, {'label': 'x', 'kind': 'client', 'scopes': []},
+                 {'label': 'x', 'kind': 'client', 'scopes': ['answer']}):
+        assert world.http.post('/v1/device', json=body).status_code == 400, body
+    assert world.http.post('/v1/device', json={'label': 'x', 'kind': 'admin'}).status_code == 422

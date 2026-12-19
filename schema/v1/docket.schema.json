@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "de6ec444c676efa2",
+  "x-formats": "48dd79a0c0e53b6f",
   "x-endpoints": [
     {
       "method": "POST",
@@ -362,7 +362,7 @@
     },
     "DeviceRequest": {
       "additionalProperties": false,
-      "description": "A request waiting for its person, as the approval page shows it.",
+      "description": "A request waiting for its person, as the approval page shows it:\nwhich device asks, and what its key would let it do.",
       "properties": {
         "userCode": {
           "title": "Usercode",
@@ -372,6 +372,21 @@
           "title": "Label",
           "type": "string"
         },
+        "kind": {
+          "enum": [
+            "session",
+            "client"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Scopes",
+          "type": "array"
+        },
         "expiresAt": {
           "title": "Expiresat",
           "type": "number"
@@ -380,6 +395,8 @@
       "required": [
         "userCode",
         "label",
+        "kind",
+        "scopes",
         "expiresAt"
       ],
       "title": "DeviceRequest",
@@ -387,7 +404,7 @@
     },
     "DeviceStartIn": {
       "additionalProperties": false,
-      "description": "A machine asking to be signed in. `label` names it in the person's\nlist of keys, such as \"Sam's desktop, Claude Code\".",
+      "description": "A device asking to be signed in. `label` names it in the person's\nlist of keys, such as \"Sam's desktop, Claude Code\". A machine running\nClaude Code asks for a `session` key (the default); an app that shows and\nanswers the docket, such as a phone's, for a `client` key with `see`, or\n`see` and `answer`.",
       "properties": {
         "label": {
           "maxLength": 200,
@@ -395,6 +412,27 @@
           "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
           "title": "Label",
           "type": "string"
+        },
+        "kind": {
+          "default": "session",
+          "enum": [
+            "session",
+            "client"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "enum": [
+              "see",
+              "answer"
+            ],
+            "type": "string"
+          },
+          "maxItems": 2,
+          "title": "Scopes",
+          "type": "array"
         }
       },
       "required": [
