@@ -193,3 +193,12 @@ def test_each_item_shows_its_id_and_search_finds_it(page, live: Live) -> None:
     page.get_by_label('Search questions and tasks').fill('q79')
     page.locator('.item-row', has_text='Commit and push?').wait_for(state='detached')
     assert page.locator('.item-row .item-id').all_inner_texts() == ['q79']
+
+
+def test_collapse_folds_the_card_and_sends_nothing(page, live: Live) -> None:
+    target = queue(live, question('q1', 'Tabs or spaces?'))
+    sign_in(page, live)
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
+    page.get_by_role('button', name='Collapse to one line (nothing is sent)').click()
+    page.locator('.item-row', has_text='Tabs or spaces?').wait_for()
+    assert take(live, target) == []

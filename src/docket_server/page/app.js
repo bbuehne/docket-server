@@ -396,8 +396,12 @@ function drawItem(target, item) {
   if (meta.askedAt) chips.push(el('span', { class: 'chip', text: ago(meta.askedAt) }));
 
   const parts = [
+    // Folds the card back to its one-line row. Only the view changes: it
+    // sends nothing and the item stays exactly as it is.
     state.view.openAll ? null : el('button', {
-      type: 'button', class: 'quiet close-item', 'aria-label': 'Close', text: 'Close',
+      type: 'button', class: 'quiet collapse-item', 'aria-expanded': 'true',
+      'aria-label': 'Collapse to one line (nothing is sent)', title: 'Show as one line again. Nothing is sent.',
+      text: '▴ Collapse',
       onclick: () => { state.opened.delete(key); render(); },
     }),
     el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
@@ -556,10 +560,11 @@ function compactRow(target, item) {
     type: 'button',
     class: 'item-row',
     'aria-expanded': 'false',
+    title: 'Open to answer',
     onclick: () => { state.opened.add(key); render(); },
   }, [
     el('span', { class: 'row-title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
-    el('span', { class: 'row-marks' }, marks),
+    el('span', { class: 'row-marks' }, [...marks, el('span', { class: 'row-open', 'aria-hidden': 'true', text: '▾' })]),
   ]);
 }
 

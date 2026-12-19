@@ -260,7 +260,8 @@ button.project-banner { cursor: pointer; }
 .row-title { flex: 1 1 18rem; font-weight: 600; overflow-wrap: anywhere; }
 .row-marks { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .row-marks .project-pill { margin-bottom: 0; }
-.close-item { float: right; font-size: 0.8rem; padding: 0.15rem 0.6rem; }
+.collapse-item { float: right; font-size: 0.8rem; padding: 0.15rem 0.6rem; margin-left: 0.5rem; }
+.row-open { color: var(--muted); font-size: 0.85rem; }
 
 /* An item's own id, as Claude and other items refer to it ("q78"). */
 .item-id {
