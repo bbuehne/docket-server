@@ -148,6 +148,15 @@
     <h2>Notifications on this device</h2>
     <p class="hint">Be told when a new question or task waits, even with this page closed. On an iPhone or iPad, add this page to the home screen first.</p>
     <label class="check"><input id="notify-text" type="checkbox"> Show the question itself (it can then be read on a locked screen)</label>
+    <label class="check">Notify me of
+      <select id="notify-at">
+        <option value="low">everything</option>
+        <option value="medium" selected>medium priority and up</option>
+        <option value="high">high priority and up</option>
+        <option value="blocked">only what blocks Claude</option>
+      </select>
+    </label>
+    <p class="hint">Whatever you pick, items that block Claude always notify, and every item still shows here.</p>
     <button id="notify-toggle" type="button">Turn on</button>
     <p id="notify-state" class="hint" role="status"></p>
   </section>

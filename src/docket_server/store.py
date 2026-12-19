@@ -95,6 +95,12 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   origin TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS push_notified (
+  device TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  PRIMARY KEY (device, target_id, item_id)
+);
 CREATE TABLE IF NOT EXISTS device_codes (
   hash TEXT PRIMARY KEY,
   user_code TEXT UNIQUE NOT NULL,
@@ -183,6 +189,8 @@ ADDED_COLUMNS = {
     'targets': {'project': 'TEXT'},
     'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
                   'waiting': 'TEXT'},
+    'apns_devices': {'notify_at': 'TEXT'},
+    'push_subscriptions': {'notify_at': 'TEXT'},
     'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
 }
 
@@ -191,6 +199,9 @@ ADDED_COLUMNS = {
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
 #: A device code's letters: no vowels, so no words, and none easily misread.
 USER_CODE_LETTERS = 'BCDFGHJKLMNPQRSTVWXZ'
+
+#: Which items notify a device when it doesn't say.
+DEFAULT_NOTIFY_AT = 'medium'
 
 #: States a response can be in. `pending`: waiting for its target. `delivered`:
 #: handed to the target, its outcome not yet reported. `accepted`: the target
@@ -611,17 +622,23 @@ class Store:
 
     # -- push subscriptions: notifications to a device ----------------------------
 
-    def subscribe(self, key: Key, endpoint: str, p256dh: str, auth: str, show_text: bool, origin: str) -> None:
+    def subscribe(self, key: Key, endpoint: str, p256dh: str, auth: str, show_text: bool, origin: str,
+                  notify_at: str | None = None) -> str:
         """A device's push subscription, held for the key it signed in with:
-        revoking that key ends its notifications."""
+        revoking that key ends its notifications. `notify_at` None keeps what
+        the device had (medium for a new one). Returns its notify_at."""
         self._run(
-            'INSERT INTO push_subscriptions (endpoint, person_id, key_id, p256dh, auth, show_text, origin, created_at)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET person_id = excluded.person_id,'
-            ' key_id = excluded.key_id, p256dh = excluded.p256dh, auth = excluded.auth,'
-            ' show_text = excluded.show_text, origin = excluded.origin',
-            (endpoint, key.person_id, key.id, p256dh, auth, int(show_text), origin, self.now()),
+            'INSERT INTO push_subscriptions (endpoint, person_id, key_id, p256dh, auth, show_text, origin, created_at,'
+            ' notify_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (endpoint) DO UPDATE SET'
+            ' person_id = excluded.person_id, key_id = excluded.key_id, p256dh = excluded.p256dh, auth = excluded.auth,'
+            ' show_text = excluded.show_text, origin = excluded.origin,'
+            ' notify_at = COALESCE(excluded.notify_at, notify_at)',
+            (endpoint, key.person_id, key.id, p256dh, auth, int(show_text), origin, self.now(), notify_at),
         )
-        self.audit('push.subscribe', person_id=key.person_id, key_id=key.id, detail={'show_text': show_text})
+        self.audit('push.subscribe', person_id=key.person_id, key_id=key.id,
+                   detail={'show_text': show_text, 'notify_at': notify_at})
+        row = self._one('SELECT notify_at FROM push_subscriptions WHERE endpoint = ?', (endpoint,))
+        return (row['notify_at'] if row else None) or DEFAULT_NOTIFY_AT
 
     def unsubscribe(self, person_id: int, endpoint: str) -> bool:
         removed = self._run('DELETE FROM push_subscriptions WHERE endpoint = ? AND person_id = ?',
@@ -632,14 +649,32 @@ class Store:
         """The push service says the subscription is gone."""
         self._run('DELETE FROM push_subscriptions WHERE endpoint = ?', (endpoint,))
 
-    def add_apns_device(self, key: Key, token: str, environment: str, show_text: bool) -> None:
+    def add_apns_device(self, key: Key, token: str, environment: str, show_text: bool,
+                        notify_at: str | None = None) -> str:
         """A native app's device token, held for the key it signed in with:
-        revoking that key ends its notifications."""
-        self._run('INSERT INTO apns_devices (token, person_id, key_id, environment, show_text, created_at)'
-                  ' VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET person_id = excluded.person_id,'
-                  ' key_id = excluded.key_id, environment = excluded.environment, show_text = excluded.show_text',
-                  (token.lower(), key.person_id, key.id, environment, int(show_text), self.now()))
-        self.audit('push.apns', person_id=key.person_id, key_id=key.id, detail={'environment': environment})
+        revoking that key ends its notifications. `notify_at` None keeps what
+        the device had (medium for a new one). Returns its notify_at."""
+        self._run('INSERT INTO apns_devices (token, person_id, key_id, environment, show_text, created_at, notify_at)'
+                  ' VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (token) DO UPDATE SET person_id = excluded.person_id,'
+                  ' key_id = excluded.key_id, environment = excluded.environment, show_text = excluded.show_text,'
+                  ' notify_at = COALESCE(excluded.notify_at, notify_at)',
+                  (token.lower(), key.person_id, key.id, environment, int(show_text), self.now(), notify_at))
+        self.audit('push.apns', person_id=key.person_id, key_id=key.id,
+                   detail={'environment': environment, 'notify_at': notify_at})
+        row = self._one('SELECT notify_at FROM apns_devices WHERE token = ?', (token.lower(),))
+        return (row['notify_at'] if row else None) or DEFAULT_NOTIFY_AT
+
+    def first_notice(self, device: str, target_id: str, item_id: str) -> bool:
+        """Records that a device was told of an item. True only the first
+        time: each item notifies a device at most once."""
+        return self._run('INSERT OR IGNORE INTO push_notified (device, target_id, item_id) VALUES (?, ?, ?)',
+                         (device, target_id, item_id)).rowcount > 0
+
+    def forget_notices(self, target_id: str, keep: Iterable[str]) -> None:
+        """Items no longer queued need no record of who was told of them."""
+        kept = list(keep)
+        self._run(f'DELETE FROM push_notified WHERE target_id = ? AND item_id NOT IN ({",".join("?" * len(kept))})'
+                  if kept else 'DELETE FROM push_notified WHERE target_id = ?', (target_id, *kept))
 
     def remove_apns_device(self, person_id: int, token: str) -> None:
         self._run('DELETE FROM apns_devices WHERE token = ? AND person_id = ?', (token.lower(), person_id))

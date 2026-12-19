@@ -103,7 +103,7 @@ def test_a_new_question_reaches_a_subscribed_device_without_its_words(setup) -> 
     device = Device()
     key = world.http.get('/v1/push/key', headers=world.as_('phone')).json()['publicKey']
     assert len(base64.urlsafe_b64decode(key + '==')) == 65, 'an uncompressed P-256 point'
-    assert subscribe(world, device).json() == {'subscribed': True, 'showText': False}
+    assert subscribe(world, device).json() == {'subscribed': True, 'showText': False, 'notifyAt': 'medium'}
 
     connect_and_queue(world, question('q1', 'Tabs or spaces?'))
     assert len(service.posts) == 1
@@ -191,3 +191,14 @@ def test_a_push_service_failing_never_reaches_the_session(setup) -> None:
     assert listed[0]['id'] == target and len(listed[0]['items']) == 1
     with pytest.raises(WebPushException):
         raise WebPushException('for coverage of the import', None)
+
+
+def test_a_browser_is_told_only_of_items_at_its_threshold(setup) -> None:
+    world, service, _ = setup
+    device = Device()
+    answer = world.http.put('/v1/push/subscription', headers=world.as_('phone'),
+                            json={'endpoint': ENDPOINT, 'keys': device.keys, 'notifyAt': 'high'})
+    assert answer.json()['notifyAt'] == 'high'
+    connect_and_queue(world, question('q1'), question('q2', priority='high'))
+    [post] = service.posts
+    assert device.read(post['data'])['items'] == ['q2']

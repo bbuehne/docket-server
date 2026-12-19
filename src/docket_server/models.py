@@ -266,6 +266,13 @@ class PushKeys(Strict):
     auth: Annotated[str, Field(min_length=1, max_length=100, pattern=r'^[A-Za-z0-9_-]+=*$')]
 
 
+#: Which items notify a device. Every item still shows in the queue everywhere.
+#: An item that blocks (meta.ifUnanswered `blocked`) always notifies; otherwise
+#: an item notifies when its meta.priority is at or above this (a missing or
+#: unknown priority counts as medium). At `blocked`, only blocking items do.
+NotifyAt = Literal['low', 'medium', 'high', 'blocked']
+
+
 class PushSubscribeIn(Strict):
     """A device's push subscription, as its browser gives it, and whether
     its notifications may show the question itself (they don't, unless asked)."""
@@ -273,6 +280,9 @@ class PushSubscribeIn(Strict):
     endpoint: Annotated[str, Field(min_length=1, max_length=2048, pattern=r'^https://[^\s]+$')]
     keys: PushKeys
     showText: bool = False
+    #: Which items notify this device (see NotifyAt); left out, it keeps what
+    #: it had, and a new device gets medium.
+    notifyAt: NotifyAt | None = None
 
 
 class ApnsDeviceIn(Strict):
@@ -282,6 +292,9 @@ class ApnsDeviceIn(Strict):
     deviceToken: Annotated[str, Field(pattern=r'^[0-9a-fA-F]{64,200}$')]
     environment: Literal['production', 'sandbox'] = 'production'
     showText: bool = False
+    #: Which items notify this device (see NotifyAt); left out, it keeps what
+    #: it had, and a new device gets medium.
+    notifyAt: NotifyAt | None = None
 
 
 class ApnsDeviceRemoveIn(Strict):
@@ -571,6 +584,8 @@ class PushKey(Strict):
 class PushSubscribed(Strict):
     subscribed: bool
     showText: bool
+    #: Which items notify the device, as now stored; null once unsubscribed.
+    notifyAt: NotifyAt | None = None
 
 
 class DeviceStarted(Strict):

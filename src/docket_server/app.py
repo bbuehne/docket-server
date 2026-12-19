@@ -31,7 +31,7 @@ from .access import HEADER as ACCESS_HEADER
 from .access import AccessGate, AccessUnavailable
 from .hub import Hub
 from .oidc import OidcProvider, OidcUnavailable
-from .push import Pusher, is_push_service
+from .push import Pusher, is_push_service, level_of
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .store import project_of, same_project
 from .models import Response as ResponseOut
@@ -271,12 +271,18 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def send_queue(target_id: str, body: QueueIn, key: Annotated[Key, Depends(as_target)],
                    background: BackgroundTasks) -> dict[str, Any]:
         target = owned_target(target_id, key)
-        before = {item['id'] for item in store.items_of(target_id)}
+        before = {item['id']: item for item in store.items_of(target_id)}
         store.replace_items(target_id, [item.model_dump() for item in body.items])
         items = store.items_of(target_id)
-        # A notification for what is new and open, sent after the reply, so a
-        # slow push service never holds the session up.
-        arrived = [item for item in items if item['id'] not in before and item['status'] == 'open']
+        store.forget_notices(target_id, [str(item['id']) for item in items])
+        # A notification for what is new and open, or open and raised (to a
+        # higher priority, or to blocking), sent after the reply, so a slow
+        # push service never holds the session up. Each device then keeps
+        # what reaches its threshold and it hasn't been told of.
+        def raised(item: dict[str, Any]) -> bool:
+            old = before.get(item['id'])
+            return old is None or old['status'] != 'open' or level_of(item) > level_of(old)
+        arrived = [item for item in items if item['status'] == 'open' and raised(item)]
         if arrived:
             background.add_task(push.notify, key.person_id, arrived, target['name'], target_id)
         broadcast(target, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
@@ -797,16 +803,17 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                        key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
         if not is_push_service(body.endpoint):
             raise HTTPException(400, 'that is not the address of a browser push service')
-        store.subscribe(key, body.endpoint, body.keys.p256dh, body.keys.auth, body.showText, public_base(request))
-        return {'subscribed': True, 'showText': body.showText}
+        notify_at = store.subscribe(key, body.endpoint, body.keys.p256dh, body.keys.auth, body.showText,
+                                    public_base(request), body.notifyAt)
+        return {'subscribed': True, 'showText': body.showText, 'notifyAt': notify_at}
 
     @app.put('/v1/push/apns', response_model=PushSubscribed)
     def apns_register(body: ApnsDeviceIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
         """A native app registering its device token with Apple's push service."""
         if push.apns is None:
             raise HTTPException(404, 'this server sends no native notifications: it has no Apple push key')
-        store.add_apns_device(key, body.deviceToken, body.environment, body.showText)
-        return {'subscribed': True, 'showText': body.showText}
+        notify_at = store.add_apns_device(key, body.deviceToken, body.environment, body.showText, body.notifyAt)
+        return {'subscribed': True, 'showText': body.showText, 'notifyAt': notify_at}
 
     @app.post('/v1/push/apns/remove', response_model=PushSubscribed)
     def apns_remove(body: ApnsDeviceRemoveIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:

@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "2477e7f60c4b8aa3",
+  "x-formats": "8bd85985dc6d4096",
   "x-endpoints": [
     {
       "method": "POST",
@@ -270,6 +270,24 @@
           "default": false,
           "title": "Showtext",
           "type": "boolean"
+        },
+        "notifyAt": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notifyat"
         }
       },
       "required": [
@@ -1303,6 +1321,24 @@
           "default": false,
           "title": "Showtext",
           "type": "boolean"
+        },
+        "notifyAt": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notifyat"
         }
       },
       "required": [
@@ -1322,6 +1358,24 @@
         "showText": {
           "title": "Showtext",
           "type": "boolean"
+        },
+        "notifyAt": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "blocked"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notifyat"
         }
       },
       "required": [

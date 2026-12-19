@@ -80,6 +80,27 @@ def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target:
     return message
 
 
+#: The scale a device's threshold and an item's priority share.
+LEVELS = ('low', 'medium', 'high', 'blocked')
+
+
+def level_of(item: dict[str, Any]) -> int:
+    """Where an item stands on the scale: blocking is the top; else its
+    priority, and a missing or unknown one counts as medium."""
+    meta = item.get('meta') or {}
+    if meta.get('ifUnanswered') == 'blocked':
+        return LEVELS.index('blocked')
+    priority = meta.get('priority')
+    return LEVELS.index(priority) if priority in LEVELS[:3] else LEVELS.index('medium')
+
+
+def notifies(item: dict[str, Any], notify_at: str | None) -> bool:
+    """Whether an item reaches a device's threshold. Every item still shows
+    in the queue; this decides only which ones notify."""
+    threshold = notify_at if notify_at in LEVELS else 'medium'
+    return level_of(item) >= LEVELS.index(threshold)
+
+
 class Pusher:
     """Sends a person's notifications. `send` is pywebpush's webpush, or a
     stand-in for tests."""
@@ -106,13 +127,26 @@ class Pusher:
             return 0
         sent = 0
         for row in self.store.apns_devices_of(person_id):
-            message = what_waits(waiting, where, bool(row['show_text']), target)
+            chosen = self.for_device(f"apns:{row['token']}", row, waiting, target)
+            if not chosen:
+                continue
+            message = what_waits(chosen, where, bool(row['show_text']), target)
             opens = {name: message[name] for name in ('target', 'items') if name in message}
             result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
             sent += result == 'sent'
         return sent
+
+    def for_device(self, device: str, row: Any, items: list[dict[str, Any]], target: str | None) -> list[dict[str, Any]]:
+        """The items a device is to be told of now: those at or above its
+        threshold that it hasn't been told of before. So an item raised past
+        the threshold notifies once, then, and never twice."""
+        notify_at = row['notify_at'] if 'notify_at' in row.keys() else None
+        chosen = [item for item in items if notifies(item, notify_at)]
+        if target is None:
+            return chosen
+        return [item for item in chosen if self.store.first_notice(device, target, str(item['id']))]
 
     def private_key(self) -> str:
         return self.store.setting('vapid_private_key', _new_vapid_key)
@@ -145,7 +179,10 @@ class Pusher:
             if not is_push_service(row['endpoint']):
                 self.store.drop_subscription(row['endpoint'])
                 continue
-            message = what_waits(waiting, where, bool(row['show_text']), target)
+            chosen = self.for_device(f"web:{row['endpoint']}", row, waiting, target)
+            if not chosen:
+                continue
+            message = what_waits(chosen, where, bool(row['show_text']), target)
             contact = self.contact or (row['origin'] if row['origin'].startswith('https://') else
                                        'mailto:docket-server@localhost')
             try:

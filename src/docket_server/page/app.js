@@ -1274,6 +1274,7 @@ async function signedResend(response) {
 // -- notifications on this device -------------------------------------------------
 
 const PUSH_TEXT = 'docket.pushText';
+const PUSH_AT = 'docket.pushAt';
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 
 function fromBase64Url(text) {
@@ -1291,6 +1292,8 @@ async function showNotify() {
   $('notify').hidden = false;
   try {
     $('notify-text').checked = localStorage.getItem(PUSH_TEXT) === 'yes';
+    const at = localStorage.getItem(PUSH_AT);
+    if (['low', 'medium', 'high', 'blocked'].includes(at)) $('notify-at').value = at;
   } catch {
     $('notify-text').checked = false;
   }
@@ -1306,11 +1309,13 @@ function drawNotify(on, words) {
 
 async function sendSubscription(subscription) {
   const given = subscription.toJSON();
-  await call('PUT', '/v1/push/subscription', {
+  const stored = await call('PUT', '/v1/push/subscription', {
     endpoint: given.endpoint,
     keys: { p256dh: given.keys.p256dh, auth: given.keys.auth },
     showText: $('notify-text').checked,
+    notifyAt: $('notify-at').value,
   });
+  if (stored && stored.notifyAt) $('notify-at').value = stored.notifyAt;
 }
 
 async function toggleNotify() {
@@ -1349,6 +1354,7 @@ async function toggleNotify() {
 async function changeNotifyText() {
   try {
     localStorage.setItem(PUSH_TEXT, $('notify-text').checked ? 'yes' : 'no');
+    localStorage.setItem(PUSH_AT, $('notify-at').value);
   } catch {
     // Kept for this visit only.
   }
@@ -1713,6 +1719,7 @@ document.addEventListener('DOMContentLoaded', () => {
     showProject(null);
   });
   $('notify-text').addEventListener('change', () => changeNotifyText());
+  $('notify-at').addEventListener('change', () => changeNotifyText());
   $('key-done').addEventListener('click', () => hideNewKey());
   $('connect-approve').addEventListener('click', () => decideCode(true));
   $('connect-refuse').addEventListener('click', () => decideCode(false));

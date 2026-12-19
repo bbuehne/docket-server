@@ -105,7 +105,7 @@ def test_a_registered_app_is_told_of_new_items_without_their_words(setup) -> Non
     world, apple, _ = setup
     registered = world.http.put('/v1/push/apns', headers=world.as_('iphone'),
                                 json={'deviceToken': TOKEN.upper(), 'environment': 'sandbox'})
-    assert registered.json() == {'subscribed': True, 'showText': False}
+    assert registered.json() == {'subscribed': True, 'showText': False, 'notifyAt': 'medium'}
     queue_new(world, question('q1', 'Tabs or spaces?'))
     assert len(apple.sent) == 1
     assert apple.sent[0]['url'].endswith(f'/3/device/{TOKEN}') and 'sandbox' in apple.sent[0]['url']
@@ -149,3 +149,52 @@ def test_serve_wants_all_four_apple_settings(tmp_path, capsys, monkeypatch) -> N
     assert main(['--db', db, 'serve', '--port', '0', '--apns-key', str(key_file), '--apns-key-id', 'nope',
                  '--apns-team-id', 'DEF123GHIJ', '--apns-topic', 'com.example.docket']) == 1
     assert 'key id' in capsys.readouterr().err
+
+
+def register_at(world: World, notify_at: str | None = None):  # noqa: F811
+    body = {'deviceToken': TOKEN, 'environment': 'sandbox'} | ({} if notify_at is None else {'notifyAt': notify_at})
+    return world.http.put('/v1/push/apns', headers=world.as_('iphone'), json=body)
+
+
+def told(apple: FakeApple) -> list[list[str]]:
+    return [one['body']['items'] for one in apple.sent]
+
+
+def test_a_device_is_told_only_of_items_at_its_threshold(setup) -> None:
+    world, apple, _ = setup
+    assert register_at(world).json()['notifyAt'] == 'medium', 'medium when not said'
+    queue_new(world, question('q1', priority='low'), question('q2'), question('q3', priority='high'),
+              question('q4', priority='low', ifUnanswered='blocked'), question('q5', priority='urgent?'))
+    assert told(apple) == [['q2', 'q3', 'q4', 'q5']], 'no priority, or an unknown one, counts as medium'
+
+
+def test_at_blocked_only_blocking_items_notify(setup) -> None:
+    world, apple, _ = setup
+    register_at(world, 'blocked')
+    queue_new(world, question('q1', priority='high'), question('t1', ifUnanswered='blocked'))
+    assert told(apple) == [['t1']]
+
+
+def test_a_device_keeps_its_threshold_when_it_registers_again_without_one(setup) -> None:
+    world, apple, store = setup
+    assert register_at(world, 'high').json()['notifyAt'] == 'high'
+    assert register_at(world).json()['notifyAt'] == 'high', 'a launch does not undo the choice'
+    assert register_at(world, 'low').json()['notifyAt'] == 'low'
+    assert store.apns_devices_of(1)[0]['notify_at'] == 'low'
+    assert register_at(world, 'loud').status_code == 422
+
+
+def test_an_item_raised_past_the_threshold_notifies_once_then(setup) -> None:
+    world, apple, _ = setup
+    register_at(world, 'high')
+    queue_new(world, question('q1', priority='low'))
+    assert told(apple) == []
+    queue_new(world, question('q1', priority='high'))
+    assert told(apple) == [['q1']], 'raised past it: told now'
+    queue_new(world, question('q1', priority='high'), question('q2', priority='low'))
+    queue_new(world, question('q1', priority='low', ifUnanswered='blocked'), question('q2', priority='low'))
+    assert told(apple) == [['q1']], 'never twice for one item'
+    # Gone from the queue and back: a new item, told again.
+    queue_new(world, question('q2', priority='low'))
+    queue_new(world, question('q1', priority='high'), question('q2', priority='low'))
+    assert told(apple) == [['q1'], ['q1']]
