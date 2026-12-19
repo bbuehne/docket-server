@@ -141,3 +141,37 @@ def test_waiting_and_accepted_dont_mix(world: World) -> None:  # noqa: F811
     respond(world, target)
     [given] = poll(world, target)
     assert outcome(world, target, given['id'], True, waiting='trust').status_code == 422
+
+
+def test_a_session_checks_before_applying_and_settling_first_wins(world: World) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question())
+    sent = respond(world, target).json()
+    poll(world, target)
+    assert outcome(world, target, sent['id'], False, waiting='trust').json() == {'state': 'delivered'}
+    # Asking again is how a session checks it's still wanted: it still is.
+    assert outcome(world, target, sent['id'], False, waiting='trust').json() == {'state': 'delivered'}
+    # The session settles it first: then it is too late to withdraw.
+    assert outcome(world, target, sent['id'], True).json() == {'state': 'accepted'}
+    late = world.http.post(f"/v1/responses/{sent['id']}/resolve", headers=world.as_('phone'),
+                           json={'decision': 'dismiss'})
+    assert late.status_code == 409 and 'accepted' in late.json()['detail']
+
+    # Withdrawn first: asking again says so, and nothing later changes it.
+    send_queue(world, target, question('q2'))
+    other = respond(world, target, 'q2').json()
+    poll(world, target)
+    outcome(world, target, other['id'], False, waiting='trust')
+    world.http.post(f"/v1/responses/{other['id']}/resolve", headers=world.as_('phone'), json={'decision': 'dismiss'})
+    assert outcome(world, target, other['id'], False, waiting='trust').json() == {'state': 'dismissed'}
+
+
+def test_of_two_settlements_only_the_first_wins(world: World) -> None:  # noqa: F811
+    store = world.http.app.state.store  # type: ignore[attr-defined]
+    target = connect(world)
+    send_queue(world, target, question())
+    sent = respond(world, target).json()
+    poll(world, target)
+    assert store.settle(sent['id'], 'accepted', only_from=('pending', 'delivered')) is True
+    assert store.settle(sent['id'], 'dismissed', only_from=('delivered',)) is False
+    assert store.response(sent['id'])['state'] == 'accepted'

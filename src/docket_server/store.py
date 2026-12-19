@@ -847,22 +847,32 @@ class Store:
         """The target has the response but holds it until its person does
         something there, such as trusting the device that signed it. It stays
         open, and the person sees why."""
-        self._run('UPDATE responses SET waiting = ?, reason = ? WHERE id = ?', (waiting, reason, response_id))
+        self._run('UPDATE responses SET waiting = ?, reason = ? WHERE id = ? AND state IN (?, ?)',
+                  (waiting, reason, response_id, *OPEN_STATES))
         row = self._one('SELECT person_id, target_id, item_id FROM responses WHERE id = ?', (response_id,))
         if row is not None:
             self.audit('response.held', person_id=row['person_id'], key_id=key.id, target_id=row['target_id'],
                        item_id=row['item_id'], response_id=response_id, detail={'waiting': waiting})
 
     def settle(self, response_id: str, state: str, *, outcome: str | None = None, reason: str | None = None,
-               conflict: str | None = None, key: Key | None = None) -> None:
-        self._run('UPDATE responses SET state = ?, outcome = ?, reason = COALESCE(?, reason),'
-                  ' conflict = COALESCE(?, conflict), waiting = NULL, settled_at = ? WHERE id = ?',
-                  (state, outcome, reason, conflict, self.now(), response_id))
+               conflict: str | None = None, key: Key | None = None,
+               only_from: tuple[str, ...] | None = None) -> bool:
+        """Settles a response. With `only_from`, only if it is still in one of
+        those states, in the same step, so two settlements racing (a session's
+        outcome and the person withdrawing it) can't both win. Returns whether
+        it settled."""
+        guard = '' if only_from is None else f' AND state IN ({",".join("?" * len(only_from))})'
+        changed = self._run('UPDATE responses SET state = ?, outcome = ?, reason = COALESCE(?, reason),'
+                            ' conflict = COALESCE(?, conflict), waiting = NULL, settled_at = ? WHERE id = ?' + guard,
+                            (state, outcome, reason, conflict, self.now(), response_id, *(only_from or ())))
+        if changed.rowcount == 0:
+            return False
         row = self._one('SELECT person_id, target_id, item_id FROM responses WHERE id = ?', (response_id,))
         if row is not None:
             self.audit(f'response.{state}', person_id=row['person_id'], key_id=None if key is None else key.id,
                        target_id=row['target_id'], item_id=row['item_id'], response_id=response_id,
                        detail={'outcome': outcome, 'reason': reason})
+        return True
 
     def reopen(self, response_id: str, *, as_correction: bool, item_revision: int | None, key: Key) -> None:
         self._run('UPDATE responses SET state = ?, as_correction = ?, item_revision = COALESCE(?, item_revision),'

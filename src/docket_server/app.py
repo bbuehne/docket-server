@@ -51,6 +51,8 @@ MAX_WAIT = 90.0
 #: A response delivered this long ago with no outcome is offered again: the
 #: target most likely lost it. Targets skip a response id they have seen.
 REDELIVER_AFTER = 120.0
+#: A response's states while it is still open: not yet settled.
+OPEN = ('pending', 'delivered')
 MAX_BODY = 1024 * 1024
 RATE_PER_MINUTE = 240
 HEARTBEAT = 25.0
@@ -305,15 +307,17 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if response['state'] not in ('pending', 'delivered'):
             # Reported twice, as after a redelivery: the first report stands.
             return {'state': response['state']}
+        # Settled only if still open, in one step: the person may be
+        # withdrawing a held answer at this moment, and only one may win.
         if body.waiting is not None:
             if body.accepted:
                 raise HTTPException(422, 'an answer is either accepted or waiting, not both')
             store.hold(response_id, body.waiting, body.reason, key)
         elif body.accepted:
-            store.settle(response_id, 'accepted', outcome=body.outcome, key=key)
+            store.settle(response_id, 'accepted', outcome=body.outcome, key=key, only_from=OPEN)
         else:
             store.settle(response_id, 'review', conflict='rejected',
-                         reason=body.reason or 'The session did not apply it.', key=key)
+                         reason=body.reason or 'The session did not apply it.', key=key, only_from=OPEN)
         announce_response(key.person_id, response_id)
         return {'state': store.response(response_id)['state']}  # type: ignore[index]
 
@@ -430,7 +434,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             if body.decision == 'dismiss' and not mine:
                 raise HTTPException(403, 'only the owner, or whoever sent it, can dismiss this')
         if body.decision == 'dismiss':
-            store.settle(response_id, 'dismissed', key=key)
+            # Held by the session, it may be applied at this moment: then the
+            # session's word stands, and this says so.
+            if not store.settle(response_id, 'dismissed', key=key, only_from=('delivered',) if held else ('review',)):
+                current = store.response(response_id) or {}
+                raise HTTPException(409, f'this response is {current.get("state")} now: too late to withdraw')
         else:
             resend(response, key, body)
             hub.wake_target(response['target'])
