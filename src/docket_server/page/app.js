@@ -400,7 +400,7 @@ function drawItem(target, item) {
       type: 'button', class: 'quiet close-item', 'aria-label': 'Close', text: 'Close',
       onclick: () => { state.opened.delete(key); render(); },
     }),
-    el('p', { class: 'title', text: item.title }),
+    el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
     chips.length ? el('div', { class: 'chips' }, chips) : null,
   ];
   if (content.context) parts.push(el('p', { class: 'text', text: content.context }));
@@ -557,7 +557,10 @@ function compactRow(target, item) {
     class: 'item-row',
     'aria-expanded': 'false',
     onclick: () => { state.opened.add(key); render(); },
-  }, [el('span', { class: 'row-title', text: item.title }), el('span', { class: 'row-marks' }, marks)]);
+  }, [
+    el('span', { class: 'row-title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
+    el('span', { class: 'row-marks' }, marks),
+  ]);
 }
 
 function card(target, item) {
@@ -655,7 +658,7 @@ function searchable(target, item) {
   const meta = item.meta || {};
   const options = (Array.isArray(content.options) ? content.options : []).map(optionLabel);
   const steps = (Array.isArray(content.steps) ? content.steps : []).map(asText);
-  return [item.title, content.context, content.check, meta.recommend, meta.assumption, meta.blocks, meta.group,
+  return [item.id, item.title, content.context, content.check, meta.recommend, meta.assumption, meta.blocks, meta.group,
     target.name, projectOf(target).name, ...options, ...steps].map(asText).join('\n').toLowerCase();
 }
 
@@ -814,7 +817,8 @@ function drawHeld(response) {
   const refusal = state.errors.get(key);
   return el('article', { class: 'held' }, [
     target ? projectPill(projectOf(target)) : null,
-    el('p', { class: 'title', text: item ? item.title : `${response.item} (no longer queued)` }),
+    el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(response.item) }),
+      item ? asText(item.title) : '(no longer queued)']),
     el('p', { class: 'muted', text: `${target ? target.name : 'A session'} · ${asText(response.client)} · ${ago(response.receivedAt)}` }),
     el('p', { class: 'text', text: `Said: ${said(response)}` }),
     response.reason ? el('p', { class: 'note warn', text: asText(response.reason) }) : null,

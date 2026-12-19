@@ -261,3 +261,10 @@ button.project-banner { cursor: pointer; }
 .row-marks { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
 .row-marks .project-pill { margin-bottom: 0; }
 .close-item { float: right; font-size: 0.8rem; padding: 0.15rem 0.6rem; }
+
+/* An item's own id, as Claude and other items refer to it ("q78"). */
+.item-id {
+  display: inline-block; margin-right: 0.45rem; padding: 0 0.35rem; border-radius: 4px;
+  font: 600 0.8em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--muted); border: 1px solid var(--line); vertical-align: 0.05em;
+}

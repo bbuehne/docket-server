@@ -183,3 +183,13 @@ def test_clearing_what_claude_moved_on_from(page, live: Live) -> None:
     page.get_by_role('button', name='Clear all moved-on').wait_for(state='hidden')
     sent = sorted((one['item'], one['action']) for one in take(live, target))
     assert sent == [('q1', 'keep'), ('q2', 'keep')]
+
+
+def test_each_item_shows_its_id_and_search_finds_it(page, live: Live) -> None:
+    queue(live, question('q78', 'Commit and push?'), question('q79', 'Replaces q78: commit now?'))
+    sign_in(page, live)
+    row = page.locator('.item-row', has_text='Commit and push?')
+    assert row.locator('.item-id').inner_text() == 'q78'
+    page.get_by_label('Search questions and tasks').fill('q79')
+    page.locator('.item-row', has_text='Commit and push?').wait_for(state='detached')
+    assert page.locator('.item-row .item-id').all_inner_texts() == ['q79']
