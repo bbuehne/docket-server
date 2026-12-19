@@ -202,3 +202,23 @@ def test_collapse_folds_the_card_and_sends_nothing(page, live: Live) -> None:
     page.get_by_role('button', name='Collapse to one line (nothing is sent)').click()
     page.locator('.item-row', has_text='Tabs or spaces?').wait_for()
     assert take(live, target) == []
+
+
+def test_the_theme_switch_changes_the_colours_and_is_remembered(page, live: Live) -> None:
+    sign_in(page, live)
+    page.get_by_text('Nothing waits for you.').wait_for()
+    background = lambda: page.evaluate('getComputedStyle(document.body).backgroundColor')  # noqa: E731
+    page.emulate_media(color_scheme='light')
+    assert page.get_by_role('button', name='Theme: auto').is_visible()
+    light = background()
+    page.get_by_role('button', name='Theme: auto').click()
+    assert page.locator('html').get_attribute('data-theme') == 'dark'
+    dark = background()
+    assert dark != light and dark == 'rgb(21, 23, 26)'
+    page.reload()
+    page.get_by_role('button', name='Theme: dark').wait_for()
+    assert background() == dark, 'kept on this device'
+    page.get_by_role('button', name='Theme: dark').click()
+    assert page.locator('html').get_attribute('data-theme') == 'light'
+    page.emulate_media(color_scheme='dark')
+    assert background() == light, 'light wins over a dark device'

@@ -13,8 +13,10 @@
   --held: #fff4df;
 }
 
+/* Dark: when the device is dark and the person hasn't chosen light, or when
+   they chose dark. data-theme on <html> is the page's own switch. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #15171a;
     --card: #1f2226;
     --text: #e7e9ec;
@@ -28,6 +30,21 @@
     --held: #2e2716;
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+    --bg: #15171a;
+    --card: #1f2226;
+    --text: #e7e9ec;
+    --muted: #9aa1ab;
+    --line: #353a41;
+    --accent: #7aa2ff;
+    --accent-text: #0d1020;
+    --warn: #f0a845;
+    --bad: #ff8a80;
+    --good: #6fcf8a;
+    --held: #2e2716;
+}
+:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 
@@ -197,10 +214,31 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 .pc-4 { --pc: #0f766e; } .pc-5 { --pc: #0369a1; } .pc-6 { --pc: #1d4ed8; } .pc-7 { --pc: #6d28d9; }
 .pc-8 { --pc: #a21caf; } .pc-9 { --pc: #be185d; } .pc-10 { --pc: #b91c1c; } .pc-11 { --pc: #57534e; }
 @media (prefers-color-scheme: dark) {
-  .pc-0 { --pc: #fb923c; } .pc-1 { --pc: #fbbf24; } .pc-2 { --pc: #a3e635; } .pc-3 { --pc: #4ade80; }
-  .pc-4 { --pc: #2dd4bf; } .pc-5 { --pc: #38bdf8; } .pc-6 { --pc: #93b4ff; } .pc-7 { --pc: #c4b5fd; }
-  .pc-8 { --pc: #f0abfc; } .pc-9 { --pc: #f9a8d4; } .pc-10 { --pc: #fca5a5; } .pc-11 { --pc: #d6d3d1; }
+  :root:not([data-theme="light"]) .pc-0 { --pc: #fb923c; }
+  :root:not([data-theme="light"]) .pc-1 { --pc: #fbbf24; }
+  :root:not([data-theme="light"]) .pc-2 { --pc: #a3e635; }
+  :root:not([data-theme="light"]) .pc-3 { --pc: #4ade80; }
+  :root:not([data-theme="light"]) .pc-4 { --pc: #2dd4bf; }
+  :root:not([data-theme="light"]) .pc-5 { --pc: #38bdf8; }
+  :root:not([data-theme="light"]) .pc-6 { --pc: #93b4ff; }
+  :root:not([data-theme="light"]) .pc-7 { --pc: #c4b5fd; }
+  :root:not([data-theme="light"]) .pc-8 { --pc: #f0abfc; }
+  :root:not([data-theme="light"]) .pc-9 { --pc: #f9a8d4; }
+  :root:not([data-theme="light"]) .pc-10 { --pc: #fca5a5; }
+  :root:not([data-theme="light"]) .pc-11 { --pc: #d6d3d1; }
 }
+:root[data-theme="dark"] .pc-0 { --pc: #fb923c; }
+:root[data-theme="dark"] .pc-1 { --pc: #fbbf24; }
+:root[data-theme="dark"] .pc-2 { --pc: #a3e635; }
+:root[data-theme="dark"] .pc-3 { --pc: #4ade80; }
+:root[data-theme="dark"] .pc-4 { --pc: #2dd4bf; }
+:root[data-theme="dark"] .pc-5 { --pc: #38bdf8; }
+:root[data-theme="dark"] .pc-6 { --pc: #93b4ff; }
+:root[data-theme="dark"] .pc-7 { --pc: #c4b5fd; }
+:root[data-theme="dark"] .pc-8 { --pc: #f0abfc; }
+:root[data-theme="dark"] .pc-9 { --pc: #f9a8d4; }
+:root[data-theme="dark"] .pc-10 { --pc: #fca5a5; }
+:root[data-theme="dark"] .pc-11 { --pc: #d6d3d1; }
 
 .project-pill {
   display: inline-block; font-size: 0.75rem; font-weight: 600; line-height: 1.6;
@@ -269,3 +307,5 @@ button.project-banner { cursor: pointer; }
   font: 600 0.8em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: var(--muted); border: 1px solid var(--line); vertical-align: 0.05em;
 }
+
+.theme-toggle { font-size: 0.85rem; padding: 0.25rem 0.6rem; margin-right: 0.5rem; }

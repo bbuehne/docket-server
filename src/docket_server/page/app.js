@@ -1498,7 +1498,36 @@ async function decideCode(approve) {
   }
 }
 
+// The page's colours: follow the device (auto), or always dark or light.
+// Kept on each device, as the filters are.
+const THEME_STORE = 'docket.theme';
+const THEMES = ['auto', 'dark', 'light'];
+function applyTheme(theme) {
+  if (theme === 'auto') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  $('theme').textContent = `Theme: ${theme}`;
+}
+function currentTheme() {
+  try {
+    const kept = localStorage.getItem(THEME_STORE);
+    return THEMES.includes(kept) ? kept : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+function nextTheme() {
+  const theme = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
+  try {
+    localStorage.setItem(THEME_STORE, theme);
+  } catch {
+    // This visit only.
+  }
+  applyTheme(theme);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  applyTheme(currentTheme());
+  $('theme').addEventListener('click', () => nextTheme());
   $('signin-form').addEventListener('submit', event => {
     event.preventDefault();
     const key = $('key').value.trim();
