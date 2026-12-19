@@ -25,6 +25,8 @@ const state = {
   live: false,          // whether the stream is connected now
   signing: null,        // { pair, fingerprint } once this device's signing key is registered
   signingReady: null,   // the registration under way, for what must wait for it
+  me: null,             // the signed-in person's name, to tell their answers from others'
+  headFor: null,        // which project's banner is drawn, so a share being typed survives renders
   view: {               // what the person chose to see; project comes from the address
     project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false, openAll: false,
   },
@@ -371,7 +373,9 @@ function responseNote(response) {
   if (!response) return null;
   const words = STATE_WORDS[response.state];
   if (!words) return null;
-  const from = response.client === CLIENT ? 'You' : asText(response.client);
+  const from = !response.person || response.person === state.me
+    ? (response.client === CLIENT ? 'You' : asText(response.client))
+    : `${asText(response.person)} (${asText(response.client)})`;
   const reason = response.state === 'review' && response.reason ? ` ${asText(response.reason)}` : '';
   return el('p', { class: `note ${words[1]}` }, `${from}: ${said(response)}. ${words[0]}${reason}`);
 }
@@ -433,6 +437,10 @@ function drawItem(target, item) {
     if (waiting.state === 'review') {
       parts.push(el('p', { class: 'muted', text: 'Send it or dismiss it under "Needs your review" before answering again.' }));
     }
+    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
+  }
+  if (target.access === 'see') {
+    parts.push(el('p', { class: 'muted', text: `Shared with you by ${asText(target.owner)} to see, not to answer.` }));
     return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
   }
   if (target.endedAt) {
@@ -607,7 +615,9 @@ function drawGroup(target, name, items) {
 function projectOf(target) {
   const root = asText(target.project || target.repoRoot || target.root);
   const name = root.split(/[\\/]+/).filter(Boolean).pop() || asText(target.name) || 'Unnamed';
-  return { key: `${asText(target.machine)}\u0001${root}`, root, name, machine: asText(target.machine) };
+  const owner = target.owner ? asText(target.owner) : null;
+  return { key: `${asText(target.machine)}\u0001${root}`, root, name, machine: asText(target.machine), owner,
+    access: asText(target.access || 'owner') };
 }
 
 function groupByProject(targets) {
@@ -624,7 +634,8 @@ function groupByProject(targets) {
   const names = new Map();
   for (const project of projects) names.set(project.name, (names.get(project.name) || 0) + 1);
   for (const project of projects) {
-    project.label = names.get(project.name) > 1 && project.machine ? `${project.name} (${project.machine})` : project.name;
+    project.label = project.owner ? `${project.name} (${project.owner})`
+      : names.get(project.name) > 1 && project.machine ? `${project.name} (${project.machine})` : project.name;
     project.sessions.sort((a, b) => (a.endedAt ? 1 : 0) - (b.endedAt ? 1 : 0) || (b.lastSeen ?? 0) - (a.lastSeen ?? 0));
   }
   return projects.sort((a, b) => a.label.localeCompare(b.label));
@@ -726,13 +737,104 @@ function drawFilters(projects) {
   );
   const current = projects.find(project => project.key === view.project);
   $('project-head').hidden = !current;
+  const head = current ? `${current.key}|${current.label}|${current.access}` : null;
+  if (head === state.headFor) return;
+  state.headFor = head;
   if (current) {
     $('project-head').replaceChildren(el('div', { class: `project-banner pc-${colorOf(current.key)}` }, [
       el('h2', { text: current.label }),
-      el('p', { class: 'muted', text: [current.root, current.machine].filter(Boolean).join(' · ') }),
+      el('p', { class: 'muted', text: current.owner
+        ? `Shared with you by ${current.owner}${current.access === 'answer' ? ': you can answer' : ': to see, not to answer'}`
+        : [current.root, current.machine].filter(Boolean).join(' · ') }),
       el('button', { type: 'button', class: 'quiet', text: 'All projects', onclick: () => showProject(null) }),
-    ]));
+    ]), drawSharing(current));
   }
+}
+
+// -- sharing a project ------------------------------------------------------------
+//
+// On one of your own projects' page: who it's shared with, and a form to share
+// it with a person or one of your teams. On a project shared with you: who
+// shared it, and Leave.
+
+const sameRoot = (one, other) => asText(one).toLowerCase() === asText(other).toLowerCase();
+
+function drawSharing(project) {
+  const box = el('div', { class: 'sharing' });
+  fillSharing(box, project);
+  return box;
+}
+
+async function fillSharing(box, project) {
+  let shares;
+  let teams;
+  try {
+    [shares, teams] = await Promise.all([call('GET', '/v1/shares', undefined, true), call('GET', '/v1/teams', undefined, true)]);
+  } catch {
+    box.replaceChildren();  // This sign-in can't manage shares: nothing to show.
+    return;
+  }
+  if (project.owner) {
+    const mine = shares.received.filter(one => one.owner === project.owner && one.project === project.name && one.person);
+    box.replaceChildren(...mine.map(one => el('button', {
+      type: 'button', class: 'quiet', text: 'Leave this shared project',
+      onclick: async () => {
+        if (!window.confirm(`Stop seeing ${project.label}?`)) return;
+        await call('POST', `/v1/shares/${encodeURIComponent(one.id)}/remove`).catch(() => undefined);
+        await loadAll();
+        showProject(null);
+      },
+    })));
+    return;
+  }
+  const given = shares.given.filter(one => one.machine === project.machine && sameRoot(one.root, project.root));
+  const list = given.length
+    ? el('ul', { class: 'share-list' }, given.map(one => el('li', {}, [
+      el('span', { text: one.person ? one.person : `team ${asText(one.team)}` }),
+      el('span', { class: 'muted', text: !one.canAnswer ? 'sees' : one.straightThrough ? 'answers, straight through' : 'answers, with your OK' }),
+      el('button', {
+        type: 'button', class: 'quiet', text: 'Remove',
+        onclick: async () => {
+          if (!window.confirm(`Stop sharing ${project.name} with ${one.person || `team ${one.team}`}?`)) return;
+          await call('POST', `/v1/shares/${encodeURIComponent(one.id)}/remove`).catch(() => undefined);
+          fillSharing(box, project);
+        },
+      }),
+    ])))
+    : el('p', { class: 'muted', text: 'Not shared with anyone.' });
+  const error = el('p', { class: 'error', role: 'alert' });
+  const form = el('form', {
+    class: 'share-form',
+    onsubmit: async event => {
+      event.preventDefault();
+      const fields = event.target.elements;
+      const who = fields.who.value;
+      const body = { machine: project.machine, root: project.root, canAnswer: fields.answer.checked,
+        straightThrough: fields.answer.checked && fields.through.checked };
+      if (who.startsWith('team:')) body.team = Number(who.slice(5));
+      else body.person = fields.person.value.trim();
+      if (!body.team && !body.person) return;
+      try {
+        await call('POST', '/v1/shares', body);
+        fillSharing(box, project);
+      } catch (failure) {
+        error.textContent = asText(failure.message);
+      }
+    },
+  }, [
+    el('select', { name: 'who', 'aria-label': 'Share with' }, [
+      el('option', { value: 'person', text: 'A person, by name' }),
+      ...teams.teams.map(team => el('option', { value: `team:${team.id}`, text: `Team: ${team.name}` })),
+    ]),
+    el('input', { name: 'person', type: 'text', placeholder: 'Their name on this server', 'aria-label': 'Person', autocomplete: 'off' }),
+    el('label', { class: 'check' }, [el('input', { name: 'answer', type: 'checkbox' }), ' Can answer']),
+    el('label', { class: 'check' }, [el('input', { name: 'through', type: 'checkbox' }), ' Answers go straight to Claude (no OK from you)']),
+    el('button', { type: 'submit', text: 'Share' }),
+  ]);
+  box.replaceChildren(
+    el('h3', { text: 'Shared with' }), list, form, error,
+    el('p', { class: 'hint', text: 'They see this project\'s questions and tasks, not your machine or folders. An answer from them is a prompt to your Claude: it waits for your OK unless you let it straight through.' }),
+  );
 }
 
 function drawProject(project) {
@@ -824,7 +926,9 @@ function drawHeld(response) {
     target ? projectPill(projectOf(target)) : null,
     el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(response.item) }),
       item ? asText(item.title) : '(no longer queued)']),
-    el('p', { class: 'muted', text: `${target ? target.name : 'A session'} · ${asText(response.client)} · ${ago(response.receivedAt)}` }),
+    el('p', { class: 'muted', text: [target ? target.name : 'A session',
+      response.person && response.person !== state.me ? `answered by ${asText(response.person)}` : null,
+      asText(response.client), ago(response.receivedAt)].filter(Boolean).join(' · ') }),
     el('p', { class: 'text', text: `Said: ${said(response)}` }),
     response.reason ? el('p', { class: 'note warn', text: asText(response.reason) }) : null,
     el('div', { class: 'row' }, [
@@ -971,6 +1075,8 @@ async function withCookie() {
 async function showWho() {
   try {
     const me = await call('GET', '/v1/me', undefined, true);
+    state.me = asText(me.person);
+    render();
     $('who').textContent = `${asText(me.person)} · ${location.host}`;
     document.title = `Docket · ${asText(me.person)} · ${location.host}`;
   } catch {

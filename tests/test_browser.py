@@ -222,3 +222,17 @@ def test_the_theme_switch_changes_the_colours_and_is_remembered(page, live: Live
     assert page.locator('html').get_attribute('data-theme') == 'light'
     page.emulate_media(color_scheme='dark')
     assert background() == light, 'light wins over a dark device'
+
+
+def test_sharing_a_project_from_its_page(page, live: Live) -> None:
+    live.store.set_password(live.store.add_person('dana'), PASSWORD + ' 2')
+    queue(live, question('q1', 'Tabs or spaces?'))
+    sign_in(page, live)
+    page.locator('.project-chip').nth(1).click()  # the one project, after 'All projects'
+    page.get_by_text('Not shared with anyone.').wait_for()
+    page.get_by_label('Person').fill('dana')
+    page.get_by_label('Can answer').check()
+    page.get_by_role('button', name='Share', exact=True).click()
+    page.get_by_text('answers, with your OK').wait_for()
+    [made] = [one for one in live.store.shares_given(1)]
+    assert made['person_name'] == 'dana' and made['can_answer'] == 1 and made['straight_through'] == 0
