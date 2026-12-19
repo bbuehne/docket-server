@@ -885,7 +885,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 #: Opera also say Chrome, Chrome also says Safari, and iPhone browsers all
 #: say Safari.
 BROWSERS = (('Edg', 'Edge'), ('OPR/', 'Opera'), ('FxiOS', 'Firefox'), ('Firefox/', 'Firefox'),
-            ('CriOS', 'Chrome'), ('Chrome/', 'Chrome'), ('Safari/', 'Safari'))
+            ('CriOS', 'Chrome'), ('Chrome/', 'Chrome'), ('Safari/', 'Safari'),
+            # Safari's own version: enough when an old label lost the end.
+            ('Version/', 'Safari'))
 SYSTEMS = (('iPhone', 'iPhone'), ('iPad', 'iPad'), ('Android', 'Android'), ('Windows', 'Windows'),
            ('CrOS', 'ChromeOS'), ('Macintosh', 'Mac'), ('Linux', 'Linux'))
 

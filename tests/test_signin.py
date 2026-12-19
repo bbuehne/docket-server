@@ -233,6 +233,8 @@ def test_a_browser_key_is_named_the_way_a_person_would_say_it() -> None:
         'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0': 'Firefox on Linux',
         'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0 Mobile Safari/537.36':
             'Chrome on Android',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+        'Version/27.2 Mobile/15E1': 'Safari on iPhone',
         'curl/8.0': 'A browser',
         '': 'A browser',
     }
