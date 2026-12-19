@@ -574,7 +574,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         """Gives a signed-in browser a key of its own, in a cookie."""
         secret = 'dkc_' + secrets.token_urlsafe(32)
         expires_at = store.now() + BROWSER_DAYS * 86400
-        label = browser_name(request.headers.get('user-agent') or '')
+        label = browser_name(request.headers.get('user-agent') or '', request.headers.get('sec-ch-ua') or '')
         key_id = store.add_key(person['id'], label, 'client', {'see', 'answer'}, secret, expires_at=expires_at)
         store.audit('signin', person_id=person['id'], key_id=key_id, detail={'how': kind})
         response.set_cookie(COOKIE, secret, max_age=BROWSER_DAYS * 86400, httponly=True, samesite='strict',
@@ -892,10 +892,12 @@ SYSTEMS = (('iPhone', 'iPhone'), ('iPad', 'iPad'), ('Android', 'Android'), ('Win
            ('CrOS', 'ChromeOS'), ('Macintosh', 'Mac'), ('Linux', 'Linux'))
 
 
-def browser_name(agent: str) -> str:
+def browser_name(agent: str, brands: str = '') -> str:
     """A browser's key, named the way a person would say it: "Safari on Mac".
-    Short, so it fits where a device is named, such as a trust prompt."""
-    browser = next((name for mark, name in BROWSERS if mark in agent), None)
+    Short, so it fits where a device is named, such as a trust prompt.
+    `brands` is the Sec-CH-UA header, where a Chromium browser names itself:
+    Brave says Chrome in its user-agent, but Brave there."""
+    browser = 'Brave' if '"Brave"' in brands else next((name for mark, name in BROWSERS if mark in agent), None)
     system = next((name for mark, name in SYSTEMS if mark in agent), None)
     if browser and system:
         return f'{browser} on {system}'

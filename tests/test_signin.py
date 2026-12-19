@@ -255,3 +255,12 @@ def test_old_browser_key_names_are_shortened(tmp_path) -> None:
     store = create_app(tmp_path / 'd.sqlite3').state.store
     assert store.key_row(old)['label'] == 'Safari on Mac'
     assert store.key_row(kept)['label'] == 'browser: the hall dashboard', "a person's own name is kept"
+
+
+def test_brave_is_known_by_the_brands_it_sends() -> None:
+    from docket_server.app import browser_name
+
+    agent = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) '
+             'Chrome/154.0.0.0 Safari/537.36')
+    assert browser_name(agent, '"Brave";v="154", "Chromium";v="154", "Not_A Brand";v="24"') == 'Brave on Mac'
+    assert browser_name(agent, '"Google Chrome";v="154", "Chromium";v="154"') == 'Chrome on Mac'
