@@ -9,7 +9,8 @@ answers would cross it in the clear. It listens on `127.0.0.1` unless it has
 a certificate of its own (`--tls-cert`, `--tls-key`), or you tell it that only
 a proxy or tunnel that encrypts can reach it (`--behind-proxy`).
 
-**Status of each recipe.** None has been run end to end yet; each says what
+**Status of each recipe.** The Cloudflare Tunnel and Access recipe is in
+daily use. The others are written but not yet run end to end; each says what
 has been checked.
 
 ## Running it
@@ -62,25 +63,32 @@ over HTTPS.
 code by email, and so on) before a request reaches the server, and the page
 signs in without a password:
 
-4. Create a self-hosted Access application for `docket.example.com/docket*`
-   and the page's own calls. Copy its **Application Audience (AUD) Tag**.
+4. Create a self-hosted Access application for the page only:
+   `docket.example.com/docket` and `docket.example.com/v1/signin/access`,
+   with a policy that allows your people's emails. Copy its **Application
+   Audience (AUD) Tag**.
 5. Start the server with your team name and that tag:
    `serve --access-team YOUR-TEAM --access-aud TAG` (or
    `DOCKET_ACCESS_TEAM` and `DOCKET_ACCESS_AUD`; in compose, a `.env` file).
 6. Say who each email is: `docket-server person email sam you@example.com`.
 
-**Keep Access away from the machines' calls.** CC-Docket's sessions sign in
-with keys, not a browser, so Access would turn them away. Leave
-`/v1/targets*`, `/v1/device` and `/v1/device/token` outside the Access
-application, or give those paths a Bypass policy. The server checks every
-key itself.
+**Keep Access away from everything else.** CC-Docket's sessions and a phone
+app sign in with keys, not a browser, so Access would turn them away; and
+once signed in, the page's own calls carry its key in a cookie. So make a
+second Access application for the whole hostname, `docket.example.com`,
+with a single **Bypass** policy for everyone. Access picks the application
+with the most specific path, so the page still asks people to sign in while
+every other call goes straight to the server, which checks every key itself.
 
 **Long polling.** Cloudflare ends a request after about 100 seconds. A
-session's request for answers is held at most 90 (it asks for 60), so it
-should fit; this is not yet tested through a tunnel.
+session's request for answers is held at most 90 (it asks for 60), which
+fits: waits of 60 and 90 seconds come back through a tunnel, and an answer
+wakes a waiting session within seconds. The event stream (Server-Sent
+Events) passes through too.
 
-*Checked:* the Access token checks, against tokens signed as Cloudflare signs
-them. *Not yet:* a real tunnel, a real Access application.
+*Checked:* run this way in daily use, with a real tunnel and real Access
+applications (Google and one-time-code sign-in), sessions on Windows and
+macOS, the page in several browsers, and a native iPhone app.
 
 ### Tailscale: a private network of your own devices
 
@@ -169,8 +177,13 @@ notifications need none of this.
    ```
 
 4. `docker compose up -d`. The app registers its device token with
-   `PUT /v1/push/apns`, and gets a notification for each new question or
-   task, without its words unless it asked for them.
+   `PUT /v1/push/apns`, and is notified of new questions and tasks at or
+   above the threshold it chose (`notifyAt`, medium by default), without
+   their words unless it asked for them.
+
+*Checked:* Apple accepts the key, and a notification reached an iPhone
+running a development (sandbox) build of the app. A production build has
+registered; delivery to it hasn't been watched yet.
 
 Installed with uv instead: `serve --apns-key FILE --apns-key-id ID
 --apns-team-id ID --apns-topic BUNDLE`.

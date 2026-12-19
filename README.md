@@ -1,13 +1,15 @@
 # docket-server
 
-A server that relays the questions Claude Code sessions and other tools queue
-for people to wherever those people answer them, and brings the answers back.
-[CC-Docket](https://github.com/bbuehne/cc-docket) is its first user: a session
-sends its queue here, and a phone page, a desktop app or a dashboard show it
-and answer it.
+Eponine: a server that relays the questions Claude Code sessions and other
+tools queue for people to wherever those people answer them, and brings the
+answers back. (Its repository and package are still named docket-server.)
+[CC-Docket](https://github.com/bbuehne/cc-docket) is the Claude Code client
+for it: a session sends its queue here, and the docket page, a phone app or a
+dashboard show it and answer it.
 
-**Status: version 0.1. Tested, not yet run in production; CC-Docket 0.6.0 is
-its first client.**
+**Status: version 0.1, in daily use.** One instance runs behind Cloudflare
+Tunnel and Access, with CC-Docket 0.7 sessions on Windows and macOS, the
+docket page, and a native iPhone app as its clients.
 
 ## What it does
 
@@ -25,8 +27,19 @@ its first client.**
   person chose to send those as corrections), when the item is gone, or when
   the target rejected it. The person then sends it anyway, as a follow-up
   where nothing is left to answer, or dismisses it.
-- **Each person sees only their own targets.** Keys act for one person; a
-  client key can `see`, or `see` and `answer`. Keys are stored as hashes.
+- **Each person sees only their own targets,** and what others share with
+  them. Keys act for one person; a client key can `see`, or `see` and
+  `answer`. Keys are stored as hashes.
+- **Sharing.** A person shares a whole project with another person or a
+  team, to see, or to see and answer. The one shared with sees the full items
+  but not the owner's machine or folders. Their answers wait for the owner's
+  OK, unless the share lets them straight through.
+- **Signed answers.** The page and apps sign each answer with a device key,
+  so a session can tell it came from one of its person's devices and not from
+  the server. A session can trust a new device before any answer comes from
+  it, and holds an answer from an untrusted one until it is trusted.
+- **Notifications** to browsers (Web Push) and to a native iPhone app
+  (Apple's push service), each device choosing which items notify it.
 - **Retention per project,** 30 days by default: settled responses and ended
   sessions are deleted after it, checked hourly.
 - **An audit log** of who did what, with which key.
@@ -75,7 +88,8 @@ the person confirms. It can be added to a phone's home screen.
 
 It signs in with a name and password. The browser then holds a client key of
 its own (`see` and `answer`) in an HttpOnly cookie for 30 days; signing out
-revokes it, and `key list` shows it as `browser: ...`. A change made with
+revokes it, and `key list` shows it named for its browser, such as
+`Chrome on Windows`. A change made with
 that cookie must come from the page itself, and repeated failed sign-ins are
 refused for a while. A client key can still be pasted instead, kept in that
 browser until **Forget key**.
@@ -87,8 +101,8 @@ application's AUD tag, expiry) and signs in the person whose email it names.
 Start it with `serve --access-team TEAM --access-aud TAG` (or
 `DOCKET_ACCESS_TEAM` and `DOCKET_ACCESS_AUD`), and give each person their
 email with `person email NAME EMAIL`. A browser signed in this way gets the
-same 30-day key as one signed in by password, labelled
-`browser (Cloudflare Access): ...`.
+same 30-day key as one signed in by password. A browser's key is named for
+the browser and system, such as `Safari on Mac`.
 
 The page can notify a device when a new question or task waits, even with
 the page closed (on an iPhone or iPad, once added to the home screen). Each
@@ -98,14 +112,27 @@ what, since it shows on a locked screen. A device's notifications end with
 its key. The push services contact address is the server's own https address,
 or `DOCKET_PUSH_CONTACT` (a `mailto:` or `https:` address).
 
+Each device chooses which items notify it (`notifyAt`): everything (`low`),
+`medium` priority and up (the default), `high` and up, or only what blocks
+Claude (`blocked`). An item that blocks always notifies; one with no priority
+counts as medium. An open item raised past a device's setting notifies it
+then, and no item notifies a device twice. Every item still shows in the
+queue; the setting decides only what notifies. A notification names the
+session and the items it is about (`target`, `items`), so a tap can open the
+item. A native iPhone app is notified through Apple directly; see
+[docs/self-hosting.md](docs/self-hosting.md#notifications-to-a-native-iphone-or-ipad-app).
+
 The page signs each answer it sends, so a session can tell it came from one
 of its person's devices and not from the server. The browser keeps an ECDSA
 P-256 key it can't export, registers the public half, and shows its
 fingerprint on `/docket/keys`; the server checks each signature and relays
 the signed text and signature untouched. A session approves each device's
-fingerprint the first time it sees it (in CC-Docket's pane), after which a
-server can relay answers but not forge them. CC-Docket's side of that check
-is not built yet.
+fingerprint (in CC-Docket's pane), after which a server can relay answers but
+not forge them. A session learns of a new device as soon as it registers
+(`GET /v1/devices`, and `devicesAt` on its replies), so it can be trusted
+before any answer is spent on it. An answer from a device not yet trusted is
+held, not refused: the page shows it as waiting for the device to be trusted
+in Claude Code, and it can be withdrawn there.
 
 `/docket/keys` lists the person's keys (what each is for, when it was last
 used, when it expires, and which one this browser holds), issues a new one
@@ -126,8 +153,15 @@ names is signed in, so give each person theirs with `person email`.
 admins add and remove members and set the team's default retention. A
 person's projects keep what is settled for their own setting if they have
 one, else the longest default of their teams, else the server's 30 days.
-Being in a team shows no one anyone else's sessions; that waits for sharing.
-Teams are listed, and managed by their admins, on `/docket/keys`.
+Being in a team shows no one anyone else's sessions until a project is shared
+with the team. Teams are listed, and managed by their admins, on
+`/docket/keys`.
+
+**Sharing.** From a project's page (pick its chip under Filters), its owner
+shares it with a person or a team: to see, or to see and answer, and
+optionally with answers going straight through instead of waiting for the
+owner's OK. A shared project shows the owner's name in place of their machine
+and the project's name in place of its folders.
 
 `/docket/connect` signs a machine in by device code: the machine (such as
 CC-Docket's `/docket server connect`) shows a short code, the person types it
@@ -157,6 +191,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
 | Client | `PUT /v1/settings` | Moved-on answers: `review` (default) or `correction`. |
 | Browser | `POST /v1/signin`, `POST /v1/signout` | Name and password; the key goes in a cookie. Sign-out revokes it. |
+| Client | `GET /v1/shares`, `POST /v1/shares`, `POST /v1/shares/{id}/remove` | Shares made and shares received; share a project (by machine and root) with a person or a team, to see or to answer, optionally straight through; remove one, or leave one made to you. Needs `see` and `answer`. |
 | Client | `GET /v1/teams`, `PUT /v1/teams/{id}/members`, `POST /v1/teams/{id}/members/remove`, `PUT /v1/teams/{id}/retention` | The person's teams; an admin adds, removes and promotes members and sets the default retention; anyone may leave. Needs `see` and `answer`. |
 | Browser | `GET /v1/signin/methods` | Which sign-ins this server offers: password, Cloudflare Access, an OpenID Connect provider by name. |
 | Browser | `GET /v1/signin/oidc` | Off to the provider to sign in; it comes back to `/v1/signin/oidc/callback`, then the docket. |
@@ -164,9 +199,9 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Any | `GET /v1/me` | Who the key acts for, its kind, scopes and expiry. |
 | Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. A machine running Claude Code gets a session key; an app asks for `kind: client` with `see`, or `see` and `answer`. |
 | Machine | `POST /v1/device/token` | Poll: `pending`, `denied`, `expired`, or `approved` with the session key, once. |
-| Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only), unsubscribe. Needs `see`. |
+| Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only; `showText`, `notifyAt`), unsubscribe. Needs `see`. |
 | Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |
-| Client | `PUT /v1/push/apns`, `POST /v1/push/apns/remove` | A native app's device token from Apple (hex; `environment` production or sandbox; `showText`). 404 when the server has no Apple push key. Needs `see`. |
+| Client | `PUT /v1/push/apns`, `POST /v1/push/apns/remove` | A native app's device token from Apple (hex; `environment` production or sandbox; `showText`; `notifyAt`, kept when left out). 404 when the server has no Apple push key. Needs `see`. |
 | Client | `GET /v1/keys`, `POST /v1/keys`, `POST /v1/keys/{id}/revoke` | List the person's keys, issue one (shown once), revoke one. Needs `see` and `answer`. |
 | Client | `GET /v1/device/{code}`, `POST /v1/device/decide` | See which machine asks, and approve or refuse it. Needs `answer`. |
 
@@ -208,17 +243,10 @@ Deprecation warnings fail the tests.
 
 ## Not done yet
 
-- CC-Docket's side: its server link (connecting a session, sending its queue,
-  taking answers) is built on an unreleased branch; `/docket server connect`,
-  which would use the device-code calls here, is not.
 - Sign-in through GitHub, which doesn't offer OpenID Connect for this;
   passwords, Cloudflare Access and OpenID Connect providers so far. OpenID
-  Connect is tested against a stand-in provider, not yet a real one. Access sign-in is tested
-  against tokens signed like Cloudflare's, not yet against a real Access
-  application.
-- Sharing with people and teams; the push relay for phones. Web
-  notifications are built and tested against real encryption, not yet
-  delivered to a real phone;
-  stakeholder questions; checking signed responses in the session (CC-Docket). The Docker image and the hosting
-  recipes are written but not yet run end to end.
-- Long polling through Cloudflare Tunnel, which is untested.
+  Connect is tested against a stand-in provider, not yet a real one.
+- Stakeholder questions: items for people who don't run Claude Code, asked
+  through a channel they already use.
+- The Tailscale, Caddy and local-network recipes are written but not yet run
+  end to end; the Cloudflare Tunnel and Access one is in use.
