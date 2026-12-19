@@ -117,7 +117,9 @@
         <button type="button" data-kind="question" aria-pressed="false">Questions</button>
         <button type="button" data-kind="task" aria-pressed="false">Tasks</button>
       </div>
+      <button id="more-filters" class="quiet" type="button" aria-expanded="false" aria-controls="more">Filters</button>
     </div>
+    <div id="more" class="more" hidden>
     <div class="filter-row">
       <label class="check"><input id="hide-moved" type="checkbox"> Hide what Claude moved on from <span id="moved-count" class="count"></span></label>
       <label class="check"><input id="hide-deferred" type="checkbox"> Hide set aside <span id="deferred-count" class="count"></span></label>
@@ -125,6 +127,7 @@
       <button id="clear-moved" class="quiet" type="button" hidden>Clear all moved-on</button>
     </div>
     <nav id="project-chips" class="project-chips" aria-label="Projects"></nav>
+    </div>
   </section>
 
   <section id="project-head" class="project-head" hidden></section>

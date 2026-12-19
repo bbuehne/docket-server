@@ -195,11 +195,24 @@ def test_clearing_what_claude_moved_on_from(page, live: Live) -> None:
     # Moved-on items are hidden by default; the switch says how many.
     page.get_by_text('Open one').wait_for()
     assert page.locator('.item-row', has_text='Use tabs?').count() == 0
+    # The filters are a slim strip until opened; hiding moved-on is the
+    # default, so the button counts nothing.
+    assert page.get_by_role('button', name='Clear all moved-on (2)').is_hidden()
+    filters = page.get_by_role('button', name='Filters', exact=False)
+    assert filters.inner_text() == 'Filters ▾' and filters.get_attribute('aria-expanded') == 'false'
+    filters.click()
+    assert filters.get_attribute('aria-expanded') == 'true'
     page.once('dialog', lambda dialog: dialog.accept())
     page.get_by_role('button', name='Clear all moved-on (2)').click()
     page.get_by_role('button', name='Clear all moved-on').wait_for(state='hidden')
     sent = sorted((one['item'], one['action']) for one in take(live, target))
     assert sent == [('q1', 'keep'), ('q2', 'keep')]
+    # A filter that differs from the defaults is counted, and Escape closes.
+    page.get_by_label('Hide set aside').check()
+    assert filters.inner_text() == 'Filters (1) ▴'
+    page.keyboard.press('Escape')
+    assert filters.inner_text() == 'Filters (1) ▾'
+    assert page.get_by_label('Hide set aside').is_hidden()
 
 
 def test_each_item_shows_its_id_and_search_finds_it(page, live: Live) -> None:
@@ -245,6 +258,7 @@ def test_sharing_a_project_from_its_page(page, live: Live) -> None:
     live.store.set_password(live.store.add_person('dana'), PASSWORD + ' 2')
     queue(live, question('q1', 'Tabs or spaces?'))
     sign_in(page, live)
+    page.get_by_role('button', name='Filters', exact=False).click()
     page.locator('.project-chip').nth(1).click()  # the one project, after 'All projects'
     page.get_by_text('Not shared with anyone.').wait_for()
     page.get_by_label('Person').fill('dana')

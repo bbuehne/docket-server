@@ -738,6 +738,12 @@ function drawFilters(projects) {
   for (const button of document.querySelectorAll('.segmented button')) {
     button.setAttribute('aria-pressed', String(button.dataset.kind === view.kind));
   }
+  // The slim strip's button says how many filters differ from the defaults,
+  // so a filter tucked away in the closed panel is never a surprise.
+  const active = [view.project, view.hideDeferred, !view.hideMoved, view.openAll].filter(Boolean).length;
+  const open = !$('more').hidden;
+  $('more-filters').textContent = `Filters${active ? ` (${active})` : ''} ${open ? '▴' : '▾'}`;
+  $('more-filters').setAttribute('aria-expanded', String(open));
   const total = projects.reduce((sum, project) => sum + countFor(project), 0);
   const chip = (project, label, count, extra) => el('button', {
     type: 'button',
@@ -1686,6 +1692,17 @@ document.addEventListener('DOMContentLoaded', () => {
   $('hide-moved').addEventListener('change', event => { state.view.hideMoved = event.target.checked; saveView(); render(); });
   $('hide-deferred').addEventListener('change', event => { state.view.hideDeferred = event.target.checked; saveView(); render(); });
   $('clear-moved').addEventListener('click', () => clearMovedOn());
+  $('more-filters').addEventListener('click', () => {
+    $('more').hidden = !$('more').hidden;
+    render();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !$('more').hidden) {
+      $('more').hidden = true;
+      render();
+      $('more-filters').focus();
+    }
+  });
   $('open-all').addEventListener('change', event => { state.view.openAll = event.target.checked; saveView(); render(); });
   $('clear-filters').addEventListener('click', () => {
     state.view = { ...state.view, kind: 'all', search: '', hideMoved: false, hideDeferred: false };

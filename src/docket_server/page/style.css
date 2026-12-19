@@ -248,10 +248,16 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 }
 
 .filters {
-  /* Scrolls away with the page: the dockets get the screen. */
-  padding: 0.5rem 0 0.4rem; margin-bottom: 0.5rem;
+  /* One slim row stays pinned under the header; the rest opens on demand. */
+  position: sticky; top: 3.2rem; z-index: 1;
+  background: var(--bg); padding: 0.4rem 0; margin-bottom: 0.5rem;
   border-bottom: 1px solid var(--line);
 }
+.filters .filter-row:first-child { margin-bottom: 0; flex-wrap: nowrap; }
+.filters .filter-row:first-child input[type="search"] { min-width: 0; }
+.more { margin-top: 0.4rem; max-height: 60vh; overflow-y: auto; }
+#more-filters { flex: 0 0 auto; white-space: nowrap; }
+#more-filters[aria-expanded="true"] { background: var(--accent); color: var(--accent-text); }
 .filter-row { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: center; margin-bottom: 0.35rem; }
 .filters .quiet { padding: 0.2rem 0.6rem; font-size: 0.85rem; }
 .filter-row input[type="search"] { flex: 1 1 14rem; }
