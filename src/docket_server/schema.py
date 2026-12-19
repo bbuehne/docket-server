@@ -46,6 +46,7 @@ OUTBOUND: tuple[type[BaseModel], ...] = (
     models.Targets, models.Response, models.Settings, models.Problem, models.SignedIn, models.Me,
     models.DeviceStarted, models.DeviceToken, models.DeviceRequest, models.DeviceDecided, models.Keys,
     models.KeyIssued, models.KeyRevoked, models.PushKey, models.PushSubscribed, models.SigningKey, models.SignInMethods, models.Teams, models.Team, models.Shares,
+    models.Devices,
     *EVENTS.values(),
 )
 

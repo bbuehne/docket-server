@@ -35,7 +35,7 @@ from .push import Pusher, is_push_service
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .store import project_of, same_project
 from .models import Response as ResponseOut
-from .models import (API, Connected, ConnectIn, DeviceDecided, DeviceDecideIn, DeviceRequest, DeviceStarted,
+from .models import (API, Connected, ConnectIn, DeviceDecided, Devices, DeviceDecideIn, DeviceRequest, DeviceStarted,
                      DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
                      ApnsDeviceIn, ApnsDeviceRemoveIn, Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
                      QueueIn, QueueTaken, RespondIn, ResolveIn, Responses, Settings, SettingsIn, SignedIn, SignInIn,
@@ -261,7 +261,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         target = store.target(target_id)
         broadcast(target, 'target', None)
         owner = store.person(key.person_id)
-        return {'api': API, 'target': target_id, 'person': owner['name'] if owner else None}
+        return {'api': API, 'target': target_id, 'person': owner['name'] if owner else None,
+                'devicesAt': store.devices_at(key.person_id)}
 
     @app.put('/v1/targets/{target_id}/items', response_model=QueueTaken)
     def send_queue(target_id: str, body: QueueIn, key: Annotated[Key, Depends(as_target)],
@@ -292,7 +293,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
         for response in waiting:
             announce_response(key.person_id, response['id'])
-        return {'responses': waiting}
+        return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id)}
 
     @app.post('/v1/targets/{target_id}/responses/{response_id}/outcome', response_model=OutcomeTaken)
     def report_outcome(target_id: str, response_id: str, body: OutcomeIn,
@@ -304,7 +305,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if response['state'] not in ('pending', 'delivered'):
             # Reported twice, as after a redelivery: the first report stands.
             return {'state': response['state']}
-        if body.accepted:
+        if body.waiting is not None:
+            if body.accepted:
+                raise HTTPException(422, 'an answer is either accepted or waiting, not both')
+            store.hold(response_id, body.waiting, body.reason, key)
+        elif body.accepted:
             store.settle(response_id, 'accepted', outcome=body.outcome, key=key)
         else:
             store.settle(response_id, 'review', conflict='rejected',
@@ -413,7 +418,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         mine = response is not None and store.response_sender(response_id) == key.person_id
         if response is None or target is None or (access is None and not mine):
             raise HTTPException(404, 'no such response')
-        if response['state'] != 'review':
+        held = response['state'] == 'delivered' and response.get('waiting') is not None
+        if response['state'] != 'review' and not (held and body.decision == 'dismiss'):
             raise HTTPException(409, f'this response is {response["state"]}, not held for review')
         # The owner settles anything held for their sessions. Whoever sent a
         # response may dismiss it; sending it on needs a share that lets their
@@ -609,6 +615,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if row['revoked_at'] is not None:
             return {'revoked': True}
         store.revoke_key(key_id)
+        if store.signing_key(key_id) is not None:
+            devices_changed(key.person_id)
         return {'revoked': True}
 
     # -- teams -------------------------------------------------------------------------
@@ -722,6 +730,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                                    team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough)
         for target in mine:
             broadcast(target, 'target', None)
+        if body.canAnswer:
+            devices_changed(key.person_id)
         row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
         return share_view(row, True)
 
@@ -749,7 +759,22 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(400, str(error)) from None
         fingerprint = fingerprint_of(body.publicKey)
         store.set_signing_key(key, body.publicKey, fingerprint)
+        devices_changed(key.person_id)
         return {'fingerprint': fingerprint}
+
+    @app.get('/v1/devices', response_model=Devices)
+    def devices(key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        """The devices whose signed answers may reach this key's sessions, so a
+        session can offer to trust one before any answer comes from it."""
+        return {'devices': store.devices_for(key.person_id)}
+
+    def devices_changed(person_id: int) -> None:
+        """A person's device came or went: wake the sessions it may answer, so
+        their next reply carries the new devicesAt."""
+        for owner in store.owners_reached_by(person_id):
+            for target in store.targets_of(owner):
+                if target['ended_at'] is None:
+                    hub.wake_target(target['id'])
 
     # -- notifications to a device -------------------------------------------------
 

@@ -181,7 +181,8 @@ ADDED_COLUMNS = {
     'people': {'password_hash': 'TEXT', 'email': 'TEXT'},
     'keys': {'expires_at': 'REAL'},
     'targets': {'project': 'TEXT'},
-    'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT'},
+    'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
+                  'waiting': 'TEXT'},
     'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
 }
 
@@ -416,6 +417,50 @@ class Store:
 
     def signing_key(self, key_id: int) -> sqlite3.Row | None:
         return self._one('SELECT * FROM signing_keys WHERE key_id = ?', (key_id,))
+
+    def answerers_for(self, owner_id: int) -> list[int]:
+        """Whose answers may reach an owner's sessions: the owner's own, and
+        those of anyone a share lets answer, directly or through a team."""
+        people = {owner_id}
+        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND can_answer = 1', (owner_id,)):
+            if share['person_id'] is not None:
+                people.add(share['person_id'])
+            else:
+                people.update(row['person_id'] for row in self._all(
+                    'SELECT person_id FROM team_members WHERE team_id = ?', (share['team_id'],)))
+        return sorted(people)
+
+    def owners_reached_by(self, person_id: int) -> list[int]:
+        """Whose sessions a person's answers may reach: their own, and every
+        owner whose share lets them answer."""
+        return sorted({person_id} | {share['owner_id'] for share in self.shares_reaching(person_id)
+                                     if share['can_answer']})
+
+    def devices_for(self, owner_id: int) -> list[dict[str, Any]]:
+        """The signing devices whose answers may reach an owner's sessions,
+        for a session to trust before any answer comes."""
+        people = self.answerers_for(owner_id)
+        rows = self._all(
+            'SELECT s.fingerprint, s.public_key, s.created_at, k.label, p.name FROM signing_keys s'
+            ' JOIN keys k ON k.id = s.key_id JOIN people p ON p.id = k.person_id'
+            f' WHERE k.person_id IN ({",".join("?" * len(people))}) AND k.revoked_at IS NULL'
+            ' AND (k.expires_at IS NULL OR k.expires_at > ?) ORDER BY s.created_at',
+            (*people, self.now()))
+        return [{'fingerprint': row['fingerprint'], 'signerKey': row['public_key'], 'person': row['name'],
+                 'label': row['label'], 'registeredAt': row['created_at']} for row in rows]
+
+    def devices_at(self, owner_id: int) -> float | None:
+        """When devices_for last changed: a device registered, its key was
+        revoked, or a share let someone new answer. A session that saw an
+        older time asks for the list again."""
+        people = self.answerers_for(owner_id)
+        row = self._one(
+            'SELECT MAX(MAX(s.created_at, COALESCE(k.revoked_at, 0))) AS at FROM signing_keys s'
+            f' JOIN keys k ON k.id = s.key_id WHERE k.person_id IN ({",".join("?" * len(people))})', tuple(people))
+        shared = self._one('SELECT MAX(created_at) AS at FROM shares WHERE owner_id = ? AND can_answer = 1',
+                           (owner_id,))
+        times = [float(found['at']) for found in (row, shared) if found is not None and found['at'] is not None]
+        return max(times) if times else None
 
     # -- teams ----------------------------------------------------------------------
 
@@ -685,6 +730,9 @@ class Store:
             (target_id, key.person_id, tool, session_id, name, cwd, root, repo_root, machine, project, key.id,
              now, now),
         )
+        # What the target held when it last ran, it may have lost: offer it again.
+        self._run('UPDATE responses SET state = ?, delivered_at = NULL'
+                  ' WHERE target_id = ? AND state = ? AND waiting IS NOT NULL', ('pending', target_id, 'delivered'))
         self.audit('target.connect', person_id=key.person_id, key_id=key.id, target_id=target_id,
                    detail={'tool': tool, 'name': name, 'machine': machine})
         return target_id
@@ -779,11 +827,13 @@ class Store:
 
     def take_for_delivery(self, target_id: str, redeliver_after: float) -> list[dict[str, Any]]:
         """What waits for a target: every pending response, oldest first, and any
-        delivered so long ago with no outcome that the target likely lost it."""
+        delivered so long ago with no outcome that the target likely lost it.
+        One the target said it holds (`waiting`) is not offered again on a
+        timer: only when the target connects again (see connect_target)."""
         now = self.now()
         rows = self._all(
-            'SELECT * FROM responses WHERE target_id = ? AND (state = ? OR (state = ? AND delivered_at < ?))'
-            ' ORDER BY received_at',
+            'SELECT * FROM responses WHERE target_id = ? AND (state = ? OR'
+            ' (state = ? AND waiting IS NULL AND delivered_at < ?)) ORDER BY received_at',
             (target_id, 'pending', 'delivered', now - redeliver_after),
         )
         if rows:
@@ -793,10 +843,20 @@ class Store:
             )
         return [response_of(row) for row in rows]
 
+    def hold(self, response_id: str, waiting: str, reason: str | None, key: Key) -> None:
+        """The target has the response but holds it until its person does
+        something there, such as trusting the device that signed it. It stays
+        open, and the person sees why."""
+        self._run('UPDATE responses SET waiting = ?, reason = ? WHERE id = ?', (waiting, reason, response_id))
+        row = self._one('SELECT person_id, target_id, item_id FROM responses WHERE id = ?', (response_id,))
+        if row is not None:
+            self.audit('response.held', person_id=row['person_id'], key_id=key.id, target_id=row['target_id'],
+                       item_id=row['item_id'], response_id=response_id, detail={'waiting': waiting})
+
     def settle(self, response_id: str, state: str, *, outcome: str | None = None, reason: str | None = None,
                conflict: str | None = None, key: Key | None = None) -> None:
         self._run('UPDATE responses SET state = ?, outcome = ?, reason = COALESCE(?, reason),'
-                  ' conflict = COALESCE(?, conflict), settled_at = ? WHERE id = ?',
+                  ' conflict = COALESCE(?, conflict), waiting = NULL, settled_at = ? WHERE id = ?',
                   (state, outcome, reason, conflict, self.now(), response_id))
         row = self._one('SELECT person_id, target_id, item_id FROM responses WHERE id = ?', (response_id,))
         if row is not None:
@@ -806,7 +866,7 @@ class Store:
 
     def reopen(self, response_id: str, *, as_correction: bool, item_revision: int | None, key: Key) -> None:
         self._run('UPDATE responses SET state = ?, as_correction = ?, item_revision = COALESCE(?, item_revision),'
-                  ' conflict = NULL, reason = NULL, delivered_at = NULL, settled_at = NULL WHERE id = ?',
+                  ' conflict = NULL, reason = NULL, waiting = NULL, delivered_at = NULL, settled_at = NULL WHERE id = ?',
                   ('pending', int(as_correction), item_revision, response_id))
         self.audit('response.resend', person_id=key.person_id, key_id=key.id, response_id=response_id)
 
@@ -901,4 +961,5 @@ def response_of(row: sqlite3.Row) -> dict[str, Any]:
                       if 'signature' in row.keys() and row['signature'] else None),
         'signerKey': row['signer_key'] if 'signer_key' in row.keys() else None,
         'person': row['answered_by'] if 'answered_by' in row.keys() else None,
+        'waiting': row['waiting'] if 'waiting' in row.keys() else None,
     }

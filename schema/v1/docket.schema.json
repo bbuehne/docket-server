@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "1fe3eebc0d36ef81",
+  "x-formats": "2477e7f60c4b8aa3",
   "x-endpoints": [
     {
       "method": "POST",
@@ -29,6 +29,12 @@
       "path": "/v1/device/{user_code}",
       "request": null,
       "response": "#/$defs/DeviceRequest"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/devices",
+      "request": null,
+      "response": "#/$defs/Devices"
     },
     {
       "method": "GET",
@@ -402,6 +408,18 @@
           ],
           "default": null,
           "title": "Person"
+        },
+        "devicesAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Devicesat"
         }
       },
       "required": [
@@ -409,6 +427,41 @@
         "target"
       ],
       "title": "Connected",
+      "type": "object"
+    },
+    "Device": {
+      "additionalProperties": false,
+      "description": "A device that signs answers which may reach a session: for the session\nto trust before any answer comes. `label` is its key's label.",
+      "properties": {
+        "fingerprint": {
+          "title": "Fingerprint",
+          "type": "string"
+        },
+        "signerKey": {
+          "title": "Signerkey",
+          "type": "string"
+        },
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "registeredAt": {
+          "title": "Registeredat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "fingerprint",
+        "signerKey",
+        "person",
+        "label",
+        "registeredAt"
+      ],
+      "title": "Device",
       "type": "object"
     },
     "DeviceDecideIn": {
@@ -612,6 +665,23 @@
         "deviceCode"
       ],
       "title": "DeviceTokenIn",
+      "type": "object"
+    },
+    "Devices": {
+      "additionalProperties": false,
+      "properties": {
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/Device"
+          },
+          "title": "Devices",
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "title": "Devices",
       "type": "object"
     },
     "Ended": {
@@ -1110,6 +1180,19 @@
           ],
           "default": null,
           "title": "Reason"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "const": "trust",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiting"
         }
       },
       "required": [
@@ -1683,6 +1766,19 @@
           ],
           "default": null,
           "title": "Person"
+        },
+        "waiting": {
+          "anyOf": [
+            {
+              "const": "trust",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Waiting"
         }
       },
       "required": [
@@ -1776,6 +1872,18 @@
           },
           "title": "Responses",
           "type": "array"
+        },
+        "devicesAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Devicesat"
         }
       },
       "required": [

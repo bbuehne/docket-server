@@ -371,7 +371,10 @@ const STATE_WORDS = {
 
 function responseNote(response) {
   if (!response) return null;
-  const words = STATE_WORDS[response.state];
+  const words = response.waiting === 'trust'
+    ? [`Waiting for you to trust this device in Claude Code${response.signature
+      ? ` (fingerprint ${asText(response.signature.key)})` : ''}.`, 'warn']
+    : STATE_WORDS[response.state];
   if (!words) return null;
   const from = !response.person || response.person === state.me
     ? (response.client === CLIENT ? 'You' : asText(response.client))
@@ -436,6 +439,17 @@ function drawItem(target, item) {
     if (after) parts.push(after);
     if (waiting.state === 'review') {
       parts.push(el('p', { class: 'muted', text: 'Send it or dismiss it under "Needs your review" before answering again.' }));
+    }
+    if (waiting.waiting === 'trust') {
+      // The session has it and holds it: trusting the device there applies
+      // it, or it can be taken back here.
+      const busy = state.busy.has(`review/${waiting.id}`);
+      parts.push(el('div', { class: 'row' }, [
+        el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Withdraw this answer',
+          onclick: () => resolve(waiting, 'dismiss') }),
+      ]));
+      const error = state.errors.get(`review/${waiting.id}`);
+      if (error) parts.push(el('p', { class: 'note bad', role: 'alert', text: error }));
     }
     return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
   }
@@ -1369,7 +1383,7 @@ async function showKeys() {
   await state.signingReady;
   const fingerprint = state.signing ? state.signing.fingerprint : null;
   $('signing-print').textContent = fingerprint
-    ? `This device signs its answers. Its fingerprint: ${fingerprint}. When a session asks you to approve this device, check the pane shows the same.`
+    ? `This device signs its answers. Its fingerprint: ${fingerprint}. Approve it in Claude Code before you answer, and check the fingerprint there is the same.`
     : 'This device does not sign its answers yet (it needs https, or this computer).';
   let listed;
   try {

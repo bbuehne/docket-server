@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "1fe3eebc0d36ef81"
+export declare const FORMATS: "2477e7f60c4b8aa3"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -77,6 +77,19 @@ export interface Connected {
   api: number
   target: string
   person?: string | null
+  devicesAt?: number | null
+}
+
+/**
+ * A device that signs answers which may reach a session: for the session
+ * to trust before any answer comes. `label` is its key's label.
+ */
+export interface Device {
+  fingerprint: string
+  signerKey: string
+  person: string
+  label: string
+  registeredAt: number
 }
 
 /** A signed-in person approving, or refusing, a machine's request. */
@@ -154,6 +167,10 @@ export interface DeviceTokenIn {
    * @maxLength 100
    */
   deviceCode: string
+}
+
+export interface Devices {
+  devices: Array<Device>
 }
 
 export interface Ended {
@@ -299,6 +316,7 @@ export interface OutcomeIn {
    * @pattern ^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
   reason?: string | null
+  waiting?: "trust" | null
 }
 
 export interface OutcomeTaken {
@@ -452,6 +470,7 @@ export interface Response {
   signature: Signature | null
   signerKey: string | null
   person?: string | null
+  waiting?: "trust" | null
 }
 
 /**
@@ -468,6 +487,7 @@ export interface ResponseBody {
 
 export interface Responses {
   responses: Array<Response>
+  devicesAt?: number | null
 }
 
 export interface Revision {

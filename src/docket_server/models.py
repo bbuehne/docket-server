@@ -115,6 +115,10 @@ class OutcomeIn(Strict):
     accepted: bool
     outcome: Annotated[str, _line(40)] | None = None
     reason: Annotated[str, _text(2000)] | None = None
+    #: With accepted false: not a refusal, but "I have it and hold it until my
+    #: person does something here". `trust`: until they trust the device that
+    #: signed it. The response stays open; its final outcome comes later.
+    waiting: Literal['trust'] | None = None
 
 
 # -- what a client sends -----------------------------------------------------------
@@ -311,6 +315,9 @@ class Connected(Strict):
     api: int
     target: str
     person: str | None = None
+    #: When the devices that may answer this session last changed (see
+    #: /v1/devices); null when there are none.
+    devicesAt: float | None = None
 
 
 class Target(Strict):
@@ -409,10 +416,31 @@ class Response(Strict):
     #: Who answered: the person's name. With sharing, it may be someone other
     #: than the session's owner; a session says so to Claude.
     person: str | None = None
+    #: The session holds it, delivered, until its person does something there:
+    #: `trust` the device that signed it.
+    waiting: Literal['trust'] | None = None
 
 
 class Responses(Strict):
     responses: list[Response]
+    #: For a session: when the devices that may answer it last changed. When it
+    #: is newer than the time the session last saw, it asks /v1/devices again.
+    devicesAt: float | None = None
+
+
+class Device(Strict):
+    """A device that signs answers which may reach a session: for the session
+    to trust before any answer comes. `label` is its key's label."""
+
+    fingerprint: str
+    signerKey: str
+    person: str
+    label: str
+    registeredAt: float
+
+
+class Devices(Strict):
+    devices: list[Device]
 
 
 Item.model_rebuild()

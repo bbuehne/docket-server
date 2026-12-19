@@ -171,6 +171,23 @@ def test_one_answer_at_a_time_and_the_header_says_whose_docket(page, live: Live)
     assert len(take(live, target)) == 1
 
 
+def test_an_answer_held_until_its_device_is_trusted_says_so_and_can_be_withdrawn(page, live: Live) -> None:
+    target = queue(live, question())
+    sign_in(page, live)
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
+    page.get_by_role('button', name='Spaces').click()
+    page.get_by_text('You: Spaces').wait_for()
+    [given] = take(live, target)
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        http.post(f"/v1/targets/{target}/responses/{given['id']}/outcome",
+                  json={'accepted': False, 'waiting': 'trust'}).raise_for_status()
+    page.get_by_text('Waiting for you to trust this device in Claude Code').wait_for()
+    assert given['signature']['key'] in page.get_by_text('Waiting for you to trust').inner_text()
+    page.get_by_role('button', name='Withdraw this answer').click()
+    # Withdrawn: the item can be answered again.
+    page.get_by_role('button', name='Tabs').wait_for()
+
+
 def test_clearing_what_claude_moved_on_from(page, live: Live) -> None:
     target = queue(live, {**question('q1', 'Use tabs?'), 'status': 'assumed', 'meta': {'assumption': 'Spaces'}},
                    {**question('q2', 'Port?'), 'status': 'assumed', 'meta': {'assumption': '7390'}}, question('q3', 'Open one'))
