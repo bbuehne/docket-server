@@ -71,6 +71,12 @@ def is_free(host: str, port: int) -> bool:
         # the check see the clash.
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            # Elsewhere, a port lately released by closed connections
+            # (TIME_WAIT) would fail a bare bind though nothing listens; the
+            # server itself asks to reuse it, so the check does too. A port a
+            # program really listens on still fails the bind.
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((host, port))
         except OSError:
