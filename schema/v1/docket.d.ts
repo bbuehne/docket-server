@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "359f89a427bf4265"
+export declare const FORMATS: "1fe3eebc0d36ef81"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -69,9 +69,14 @@ export interface ConnectIn {
   project?: string | null
 }
 
+/**
+ * `person` is the name of whoever the session's key acts for: its owner.
+ * A response from anyone else names them in its own `person`.
+ */
 export interface Connected {
   api: number
   target: string
+  person?: string | null
 }
 
 /** A signed-in person approving, or refusing, a machine's request. */

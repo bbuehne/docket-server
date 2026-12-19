@@ -305,8 +305,12 @@ class Health(Strict):
 
 
 class Connected(Strict):
+    """`person` is the name of whoever the session's key acts for: its owner.
+    A response from anyone else names them in its own `person`."""
+
     api: int
     target: str
+    person: str | None = None
 
 
 class Target(Strict):

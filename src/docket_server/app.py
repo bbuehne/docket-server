@@ -260,7 +260,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                                          body.repoRoot, body.machine, body.project)
         target = store.target(target_id)
         broadcast(target, 'target', None)
-        return {'api': API, 'target': target_id}
+        owner = store.person(key.person_id)
+        return {'api': API, 'target': target_id, 'person': owner['name'] if owner else None}
 
     @app.put('/v1/targets/{target_id}/items', response_model=QueueTaken)
     def send_queue(target_id: str, body: QueueIn, key: Annotated[Key, Depends(as_target)],

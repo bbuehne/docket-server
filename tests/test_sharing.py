@@ -147,3 +147,9 @@ def test_events_reach_whoever_a_project_is_shared_with(world: World) -> None:  #
         names.append(event.removeprefix('event: '))
         assert 'DESKTOP-1' not in data
     assert 'queue' in names and 'target' in names
+
+
+def test_a_session_learns_its_owners_name_on_connecting(world: World) -> None:  # noqa: F811
+    answer = world.http.post('/v1/targets', headers=world.as_('session'), json={
+        'tool': 'cc-docket', 'session': 's9', 'name': 'n', 'cwd': 'c', 'root': 'r', 'machine': 'm'})
+    assert answer.json()['person'] == 'barry'
