@@ -108,6 +108,26 @@
     <p><a href="/docket">Back to the docket</a></p>
   </section>
 
+  <section id="filters" class="filters" hidden>
+    <div class="filter-row">
+      <input id="search" type="search" placeholder="Search questions and tasks" aria-label="Search questions and tasks" autocomplete="off" spellcheck="false">
+      <div class="segmented" role="group" aria-label="Show">
+        <button type="button" data-kind="all" aria-pressed="true">All</button>
+        <button type="button" data-kind="question" aria-pressed="false">Questions</button>
+        <button type="button" data-kind="task" aria-pressed="false">Tasks</button>
+      </div>
+    </div>
+    <div class="filter-row">
+      <label class="check"><input id="hide-moved" type="checkbox"> Hide what Claude moved on from <span id="moved-count" class="count"></span></label>
+      <label class="check"><input id="hide-deferred" type="checkbox"> Hide set aside <span id="deferred-count" class="count"></span></label>
+      <label class="check"><input id="open-all" type="checkbox"> Open all</label>
+      <button id="clear-moved" class="quiet" type="button" hidden>Clear all moved-on</button>
+    </div>
+    <nav id="project-chips" class="project-chips" aria-label="Projects"></nav>
+  </section>
+
+  <section id="project-head" class="project-head" hidden></section>
+
   <section id="review" class="review" hidden>
     <h2>Needs your review</h2>
     <div id="review-list"></div>
@@ -115,6 +135,10 @@
 
   <section id="sessions"></section>
   <p id="empty" class="empty" hidden>Nothing waits for you.</p>
+  <div id="no-match" class="empty" hidden>
+    <p>Nothing matches these filters.</p>
+    <button id="clear-filters" class="quiet" type="button">Show everything</button>
+  </div>
 
   <section id="notify" class="notify" hidden>
     <h2>Notifications on this device</h2>

@@ -25,6 +25,10 @@ const state = {
   live: false,          // whether the stream is connected now
   signing: null,        // { pair, fingerprint } once this device's signing key is registered
   signingReady: null,   // the registration under way, for what must wait for it
+  view: {               // what the person chose to see; project comes from the address
+    project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false, openAll: false,
+  },
+  opened: new Set(),    // "target/item" opened from its compact row
 };
 
 // -- small helpers ---------------------------------------------------------
@@ -89,6 +93,8 @@ function said(response) {
       return "Let's discuss";
     case 'send':
       return 'Send what I have';
+    case 'keep':
+      return 'Cleared: keep what Claude went with';
     default: {
       const picked = (body.choices || []).map(asText).join(', ');
       return [picked, words].filter(Boolean).join(' — ');
@@ -390,6 +396,10 @@ function drawItem(target, item) {
   if (meta.askedAt) chips.push(el('span', { class: 'chip', text: ago(meta.askedAt) }));
 
   const parts = [
+    state.view.openAll ? null : el('button', {
+      type: 'button', class: 'quiet close-item', 'aria-label': 'Close', text: 'Close',
+      onclick: () => { state.opened.delete(key); render(); },
+    }),
     el('p', { class: 'title', text: item.title }),
     chips.length ? el('div', { class: 'chips' }, chips) : null,
   ];
@@ -488,6 +498,12 @@ function drawItem(target, item) {
   }
 
   const secondary = [
+    assumed ? el('button', {
+      type: 'button',
+      disabled: busy,
+      text: 'Clear: keep what Claude went with',
+      onclick: () => respond(target, item, 'keep', {}),
+    }) : null,
     el('button', {
       type: 'button',
       class: 'quiet',
@@ -518,11 +534,38 @@ function drawItem(target, item) {
 
 // A card is rebuilt only when what it shows changed, so a box being typed in
 // keeps its focus while other items come and go.
+// An item shows as one compact row (its title and what marks it) until it is
+// opened: a long queue then fits on a screen. An item being answered, or with
+// something to say, stays open.
+function isOpen(key) {
+  return state.view.openAll || state.opened.has(key) || state.busy.has(key) || state.errors.has(key);
+}
+
+function compactRow(target, item) {
+  const key = keyOf(target.id, item.id);
+  const meta = item.meta || {};
+  const marks = [];
+  marks.push(el('span', { class: 'chip', text: item.kind === 'task' ? 'task' : 'question' }));
+  if (meta.priority) marks.push(el('span', { class: `chip ${asText(meta.priority)}`, text: asText(meta.priority) }));
+  if (meta.ifUnanswered === 'blocked') marks.push(el('span', { class: 'chip blocked', text: 'blocked' }));
+  if (isMovedOn(item)) marks.push(el('span', { class: 'chip', text: 'moved on' }));
+  if (isDeferred(item)) marks.push(el('span', { class: 'chip', text: 'set aside' }));
+  const waiting = state.latest.get(key);
+  if (unsettled(waiting)) marks.push(el('span', { class: 'chip', text: waiting.state === 'review' ? 'held for review' : 'answered' }));
+  return el('button', {
+    type: 'button',
+    class: 'item-row',
+    'aria-expanded': 'false',
+    onclick: () => { state.opened.add(key); render(); },
+  }, [el('span', { class: 'row-title', text: item.title }), el('span', { class: 'row-marks' }, marks)]);
+}
+
 function card(target, item) {
   const key = keyOf(target.id, item.id);
+  if (!isOpen(key)) return compactRow(target, item);
   const draft = state.drafts.get(key);
   const signature = JSON.stringify([
-    item, target.endedAt || null, state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
+    item, target.endedAt || null, state.view.project, state.view.openAll, colorOf(projectOf(target).key), state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
     draft ? draft.picks : [], Math.floor(Date.now() / 60000),
   ]);
   const kept = state.cards.get(key);
@@ -547,11 +590,202 @@ function drawGroup(target, name, items) {
   return el('div', { class: 'group' }, [head, ...items.map(item => card(target, item))]);
 }
 
-function drawTarget(target) {
-  const items = Array.isArray(target.items) ? target.items : [];
+// -- projects, and what the person chose to see ----------------------------------
+//
+// A project is what sessions report as `project` (the main repository, also
+// for a linked worktree), else their repository, else their folder: on its
+// machine, since the same path on two computers is not the same project.
+
+function projectOf(target) {
+  const root = asText(target.project || target.repoRoot || target.root);
+  const name = root.split(/[\\/]+/).filter(Boolean).pop() || asText(target.name) || 'Unnamed';
+  return { key: `${asText(target.machine)}\u0001${root}`, root, name, machine: asText(target.machine) };
+}
+
+function groupByProject(targets) {
+  const byKey = new Map();
+  for (const target of targets) {
+    const project = projectOf(target);
+    if (!byKey.has(project.key)) byKey.set(project.key, { ...project, sessions: [], lastSeen: 0 });
+    const entry = byKey.get(project.key);
+    entry.sessions.push(target);
+    entry.lastSeen = Math.max(entry.lastSeen, target.lastSeen ?? 0);
+  }
+  const projects = [...byKey.values()];
+  // Two projects of the same name on different machines say which is which.
+  const names = new Map();
+  for (const project of projects) names.set(project.name, (names.get(project.name) || 0) + 1);
+  for (const project of projects) {
+    project.label = names.get(project.name) > 1 && project.machine ? `${project.name} (${project.machine})` : project.name;
+    project.sessions.sort((a, b) => (a.endedAt ? 1 : 0) - (b.endedAt ? 1 : 0) || (b.lastSeen ?? 0) - (a.lastSeen ?? 0));
+  }
+  return projects.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// Each project keeps a colour of its own: chosen from its name, and moved on
+// to the next free one when two projects would share it.
+const COLORS = 12;
+const colorByKey = new Map();
+function hashOf(text) {
+  let hash = 5381;
+  for (const char of text) hash = ((hash * 33) ^ char.codePointAt(0)) >>> 0;
+  return hash;
+}
+function assignColors(projects) {
+  colorByKey.clear();
+  const taken = new Set();
+  for (const project of [...projects].sort((a, b) => a.key.localeCompare(b.key))) {
+    let color = hashOf(project.name) % COLORS;
+    for (let tries = 0; taken.has(color) && tries < COLORS; tries += 1) color = (color + 1) % COLORS;
+    taken.add(color);
+    colorByKey.set(project.key, color);
+  }
+}
+const colorOf = key => colorByKey.get(key) ?? hashOf(key) % COLORS;
+
+function projectPill(project) {
+  return el('span', { class: `project-pill pc-${colorOf(project.key)}`, title: project.root, text: project.label || project.name });
+}
+
+const isMovedOn = item => item.status === 'assumed';
+const isDeferred = item => (item.meta || {}).isDeferred === true;
+
+function searchable(target, item) {
+  const content = item.content || {};
+  const meta = item.meta || {};
+  const options = (Array.isArray(content.options) ? content.options : []).map(optionLabel);
+  const steps = (Array.isArray(content.steps) ? content.steps : []).map(asText);
+  return [item.title, content.context, content.check, meta.recommend, meta.assumption, meta.blocks, meta.group,
+    target.name, projectOf(target).name, ...options, ...steps].map(asText).join('\n').toLowerCase();
+}
+
+function passes(target, item) {
+  const view = state.view;
+  if (view.kind !== 'all' && item.kind !== view.kind) return false;
+  if (view.hideMoved && isMovedOn(item)) return false;
+  if (view.hideDeferred && isDeferred(item)) return false;
+  const words = view.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length) {
+    const text = searchable(target, item);
+    if (!words.every(word => text.includes(word))) return false;
+  }
+  return true;
+}
+
+// The bar of filters: each project as a chip with how many of its items pass
+// the other filters; the counts beside the switches say what they hide.
+// Clears every item Claude moved on from that is in view and has nothing on
+// its way: each is its own response, signed like any other.
+async function clearMovedOn() {
+  const view = state.view;
+  const targets = [...state.targets.values()].filter(target => !view.project || projectOf(target).key === view.project);
+  const due = targets.flatMap(target => (target.items || [])
+    .filter(item => isMovedOn(item) && !unsettled(state.latest.get(keyOf(target.id, item.id))))
+    .map(item => [target, item]));
+  if (!due.length) return;
+  const where = view.project ? ` in ${projectOf(targets[0]).label}` : '';
+  if (!window.confirm(`Clear ${due.length} item${due.length === 1 ? '' : 's'} Claude moved on from${where}? Each session keeps what it went with.`)) return;
+  for (const [target, item] of due) await respond(target, item, 'keep', {});
+}
+
+function drawFilters(projects) {
+  const view = state.view;
+  const all = projects.flatMap(project => project.sessions.flatMap(target => target.items.map(item => [target, item])));
+  const counted = (target, item) => {
+    if (view.kind !== 'all' && item.kind !== view.kind) return false;
+    return passes(target, item);
+  };
+  const countFor = project => project.sessions.reduce((sum, target) => sum + target.items.filter(item => counted(target, item)).length, 0);
+  const movedOn = all.filter(([target, item]) => isMovedOn(item) && !unsettled(state.latest.get(keyOf(target.id, item.id)))
+    && (!view.project || projectOf(target).key === view.project)).length;
+  $('moved-count').textContent = `(${all.filter(([, item]) => isMovedOn(item)).length})`;
+  $('clear-moved').hidden = movedOn === 0;
+  $('clear-moved').textContent = `Clear all moved-on (${movedOn})`;
+  $('deferred-count').textContent = `(${all.filter(([, item]) => isDeferred(item)).length})`;
+  for (const button of document.querySelectorAll('.segmented button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.kind === view.kind));
+  }
+  const total = projects.reduce((sum, project) => sum + countFor(project), 0);
+  const chip = (project, label, count, extra) => el('button', {
+    type: 'button',
+    class: `project-chip${extra}`,
+    'aria-pressed': String((project ? project.key : null) === view.project),
+    onclick: () => showProject(project ? project.key : null),
+  }, [el('span', { text: label }), el('span', { class: 'count', text: String(count) })]);
+  $('project-chips').replaceChildren(
+    chip(null, 'All projects', total, ''),
+    ...projects.map(project => chip(project, project.label, countFor(project), ` pc-${colorOf(project.key)}`)),
+  );
+  const current = projects.find(project => project.key === view.project);
+  $('project-head').hidden = !current;
+  if (current) {
+    $('project-head').replaceChildren(el('div', { class: `project-banner pc-${colorOf(current.key)}` }, [
+      el('h2', { text: current.label }),
+      el('p', { class: 'muted', text: [current.root, current.machine].filter(Boolean).join(' · ') }),
+      el('button', { type: 'button', class: 'quiet', text: 'All projects', onclick: () => showProject(null) }),
+    ]));
+  }
+}
+
+function drawProject(project) {
+  const count = project.sessions.reduce((sum, one) => sum + one.items.length, 0);
+  const several = project.sessions.length > 1;
+  const banner = state.view.project ? null : el('button', {
+    type: 'button',
+    class: `project-banner pc-${colorOf(project.key)}`,
+    title: `Show only ${project.label}`,
+    onclick: () => showProject(project.key),
+  }, [el('span', { class: 'project-name', text: project.label }), el('span', { class: 'count', text: `${count}` })]);
+  return el('section', { class: 'project' }, [banner, ...project.sessions.map(one => drawTarget(one.target, one.items, several))]);
+}
+
+// A project's own page is an address, so it can be bookmarked and shared:
+// /docket?project=<machine>|<folder>.
+function showProject(key) {
+  state.view.project = key;
+  const address = new URL(location.href);
+  if (key) address.searchParams.set('project', key.replace('\u0001', '|'));
+  else address.searchParams.delete('project');
+  history.pushState(null, '', address.pathname + address.search);
+  window.scrollTo(0, 0);
+  render();
+}
+
+function readProjectFromAddress() {
+  const given = new URLSearchParams(location.search).get('project');
+  state.view.project = given ? given.replace('|', '\u0001') : null;
+}
+
+const VIEW_STORE = 'docket.view';
+function saveView() {
+  const { kind, hideMoved, hideDeferred, openAll } = state.view;
+  try {
+    localStorage.setItem(VIEW_STORE, JSON.stringify({ kind, hideMoved, hideDeferred, openAll }));
+  } catch {
+    // Kept for this visit only.
+  }
+}
+function loadView() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(VIEW_STORE) || '{}');
+    if (['all', 'question', 'task'].includes(kept.kind)) state.view.kind = kept.kind;
+    if (typeof kept.hideMoved === 'boolean') state.view.hideMoved = kept.hideMoved;
+    if (typeof kept.hideDeferred === 'boolean') state.view.hideDeferred = kept.hideDeferred;
+    if (typeof kept.openAll === 'boolean') state.view.openAll = kept.openAll;
+  } catch {
+    // Defaults, then.
+  }
+  $('hide-moved').checked = state.view.hideMoved;
+  $('hide-deferred').checked = state.view.hideDeferred;
+  $('open-all').checked = state.view.openAll;
+}
+
+function drawTarget(target, shownItems, several = true) {
+  const items = shownItems || (Array.isArray(target.items) ? target.items : []);
   const where = [asText(target.machine), asText(target.repoRoot || target.root)].filter(Boolean).join(' · ');
-  const children = [
-    el('h2', {}, [
+  // A project's only session needs no heading of its own, unless it ended.
+  const children = (!several && !target.endedAt) ? [] : [
+    el('h3', { class: 'session-head' }, [
       el('span', { text: target.name || target.id }),
       el('span', { class: 'where', text: where + (target.endedAt ? ' · ended' : '') }),
     ]),
@@ -579,6 +813,7 @@ function drawHeld(response) {
       : 'Send anyway';
   const refusal = state.errors.get(key);
   return el('article', { class: 'held' }, [
+    target ? projectPill(projectOf(target)) : null,
     el('p', { class: 'title', text: item ? item.title : `${response.item} (no longer queued)` }),
     el('p', { class: 'muted', text: `${target ? target.name : 'A session'} · ${asText(response.client)} · ${ago(response.receivedAt)}` }),
     el('p', { class: 'text', text: `Said: ${said(response)}` }),
@@ -596,14 +831,30 @@ function render() {
   if (!connected() || onConnectPage() || onKeysPage()) return;
   const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
 
-  $('review').hidden = state.review.length === 0;
-  $('review-list').replaceChildren(...state.review.map(drawHeld));
-
   const withItems = [...state.targets.values()]
-    .filter(target => Array.isArray(target.items) && target.items.length > 0)
-    .sort((a, b) => (a.endedAt ? 1 : 0) - (b.endedAt ? 1 : 0) || (b.lastSeen ?? 0) - (a.lastSeen ?? 0));
-  $('sessions').replaceChildren(...withItems.map(drawTarget));
-  $('empty').hidden = withItems.length > 0 || state.review.length > 0;
+    .filter(target => Array.isArray(target.items) && target.items.length > 0);
+  const projects = groupByProject(withItems);
+  assignColors(projects);
+
+  const view = state.view;
+  const inView = project => !view.project || project.key === view.project;
+  const review = state.review.filter(response => {
+    const target = state.targets.get(response.target);
+    return !view.project || (target && projectOf(target).key === view.project);
+  });
+  $('review').hidden = review.length === 0;
+  $('review-list').replaceChildren(...review.map(drawHeld));
+
+  drawFilters(projects);
+  const shown = projects.filter(inView).map(project => ({ ...project, sessions: project.sessions
+    .map(target => ({ target, items: target.items.filter(item => passes(target, item)) }))
+    .filter(one => one.items.length > 0) }))
+    .filter(project => project.sessions.length > 0);
+  $('sessions').replaceChildren(...shown.map(drawProject));
+  const anything = withItems.length > 0 || state.review.length > 0;
+  $('empty').hidden = anything;
+  $('no-match').hidden = !anything || shown.length > 0 || review.length > 0;
+  $('filters').hidden = withItems.length === 0;
 
   const live = new Set(withItems.flatMap(target => target.items.map(item => keyOf(target.id, item.id))));
   for (const key of state.cards.keys()) if (!live.has(key)) state.cards.delete(key);
@@ -1262,6 +1513,30 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('key-copy').addEventListener('click', () => copyNewKey());
   $('notify-toggle').addEventListener('click', () => toggleNotify());
+  loadView();
+  readProjectFromAddress();
+  window.addEventListener('popstate', () => { readProjectFromAddress(); render(); });
+  let typing = null;
+  $('search').addEventListener('input', event => {
+    state.view.search = event.target.value;
+    clearTimeout(typing);
+    typing = setTimeout(render, 120);
+  });
+  for (const button of document.querySelectorAll('.segmented button')) {
+    button.addEventListener('click', () => { state.view.kind = button.dataset.kind; saveView(); render(); });
+  }
+  $('hide-moved').addEventListener('change', event => { state.view.hideMoved = event.target.checked; saveView(); render(); });
+  $('hide-deferred').addEventListener('change', event => { state.view.hideDeferred = event.target.checked; saveView(); render(); });
+  $('clear-moved').addEventListener('click', () => clearMovedOn());
+  $('open-all').addEventListener('change', event => { state.view.openAll = event.target.checked; saveView(); render(); });
+  $('clear-filters').addEventListener('click', () => {
+    state.view = { ...state.view, kind: 'all', search: '', hideMoved: false, hideDeferred: false };
+    $('search').value = '';
+    $('hide-moved').checked = false;
+    $('hide-deferred').checked = false;
+    saveView();
+    showProject(null);
+  });
   $('notify-text').addEventListener('change', () => changeNotifyText());
   $('key-done').addEventListener('click', () => hideNewKey());
   $('connect-approve').addEventListener('click', () => decideCode(true));

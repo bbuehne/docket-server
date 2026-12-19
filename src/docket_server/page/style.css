@@ -101,7 +101,7 @@ h2 { font-size: 1rem; margin: 1rem 0 0.5rem; }
 .session { margin-bottom: 1.25rem; }
 .session > h2 { display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; align-items: baseline; }
 .session .where { color: var(--muted); font-weight: 400; font-size: 0.8rem; overflow-wrap: anywhere; }
-.session.ended > h2 { color: var(--muted); }
+.session.ended > h2, .session.ended > .session-head { color: var(--muted); }
 
 .group {
   border-left: 3px solid var(--line);
@@ -188,3 +188,76 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 .team-add select { flex: 0 1 12rem; }
 
 .who { color: var(--muted); font-size: 0.85rem; margin-right: 0.75rem; overflow-wrap: anywhere; }
+
+/* -- projects: a colour each, as a pill, a chip and a banner ------------------ */
+/* Twelve hues, chosen to stay apart from each other and readable as text on
+   this page's light and dark backgrounds. Set by class, not inline style:
+   the page's content policy allows no inline styles. */
+.pc-0 { --pc: #c2410c; } .pc-1 { --pc: #b45309; } .pc-2 { --pc: #4d7c0f; } .pc-3 { --pc: #15803d; }
+.pc-4 { --pc: #0f766e; } .pc-5 { --pc: #0369a1; } .pc-6 { --pc: #1d4ed8; } .pc-7 { --pc: #6d28d9; }
+.pc-8 { --pc: #a21caf; } .pc-9 { --pc: #be185d; } .pc-10 { --pc: #b91c1c; } .pc-11 { --pc: #57534e; }
+@media (prefers-color-scheme: dark) {
+  .pc-0 { --pc: #fb923c; } .pc-1 { --pc: #fbbf24; } .pc-2 { --pc: #a3e635; } .pc-3 { --pc: #4ade80; }
+  .pc-4 { --pc: #2dd4bf; } .pc-5 { --pc: #38bdf8; } .pc-6 { --pc: #93b4ff; } .pc-7 { --pc: #c4b5fd; }
+  .pc-8 { --pc: #f0abfc; } .pc-9 { --pc: #f9a8d4; } .pc-10 { --pc: #fca5a5; } .pc-11 { --pc: #d6d3d1; }
+}
+
+.project-pill {
+  display: inline-block; font-size: 0.75rem; font-weight: 600; line-height: 1.6;
+  padding: 0 0.5rem; border-radius: 999px; margin-bottom: 0.3rem;
+  color: var(--pc); border: 1px solid var(--pc);
+  background: color-mix(in srgb, var(--pc) 12%, transparent);
+}
+
+.filters {
+  position: sticky; top: 3.2rem; z-index: 1;
+  background: var(--bg); padding: 0.5rem 0 0.6rem; margin-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+.filter-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-bottom: 0.4rem; }
+.filter-row input[type="search"] { flex: 1 1 14rem; }
+.filters .check { display: flex; gap: 0.4rem; align-items: center; font-size: 0.9rem; }
+.filters .check input { width: auto; }
+.count { color: var(--muted); font-size: 0.8rem; }
+
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.segmented button {
+  border: 0; border-radius: 0; background: transparent; color: var(--text); padding: 0.35rem 0.8rem;
+}
+.segmented button + button { border-left: 1px solid var(--line); }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+
+.project-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.project-chip {
+  flex: 0 0 auto; display: inline-flex; gap: 0.4rem; align-items: baseline;
+  padding: 0.2rem 0.7rem; border-radius: 999px; font-size: 0.85rem;
+  border: 1px solid var(--pc, var(--line)); color: var(--pc, var(--text));
+  background: color-mix(in srgb, var(--pc, transparent) 10%, transparent);
+}
+.project-chip[aria-pressed="true"] { background: var(--pc, var(--accent)); color: var(--bg); }
+.project-chip[aria-pressed="true"] .count { color: var(--bg); }
+
+.project { margin-bottom: 1.5rem; }
+.project-banner {
+  display: flex; gap: 0.75rem; align-items: baseline; flex-wrap: wrap; width: 100%;
+  text-align: left; padding: 0.5rem 0.75rem; margin: 0 0 0.6rem; border-radius: 6px;
+  border: 0; border-left: 6px solid var(--pc); color: var(--text);
+  background: color-mix(in srgb, var(--pc) 14%, var(--card));
+}
+.project-banner .project-name, .project-banner h2 { font-size: 1.05rem; font-weight: 700; margin: 0; color: var(--text); }
+.project-banner p { margin: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+button.project-banner { cursor: pointer; }
+.project-head .project-banner { margin-top: 0.5rem; }
+.session-head { display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; align-items: baseline; font-size: 0.95rem; margin: 0.4rem 0; }
+.session-head .where { color: var(--muted); font-weight: 400; font-size: 0.8rem; overflow-wrap: anywhere; }
+
+.item-row {
+  display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; align-items: center; justify-content: space-between;
+  width: 100%; text-align: left; margin-bottom: 0.35rem; padding: 0.5rem 0.75rem;
+  background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.item-row:hover { border-color: var(--accent); }
+.row-title { flex: 1 1 18rem; font-weight: 600; overflow-wrap: anywhere; }
+.row-marks { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }
+.row-marks .project-pill { margin-bottom: 0; }
+.close-item { float: right; font-size: 0.8rem; padding: 0.15rem 0.6rem; }

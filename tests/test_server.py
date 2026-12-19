@@ -450,3 +450,16 @@ def test_the_audit_log_records_who_answered_from_where(world: World) -> None:
     assert json.loads(rows[0]['detail'])['client'] == 'phone'
     phone = next(row['id'] for row in store.keys_of(1) if row['label'] == 'phone')
     assert rows[0]['key_id'] == phone
+
+
+def test_an_item_claude_moved_on_from_can_be_cleared(world: World) -> None:
+    target = connect(world)
+    send_queue(world, target, question('q1', status='assumed', assumption='Tabs'), question('q2'))
+    kept = world.http.post(f'/v1/targets/{target}/items/q1/responses', headers=world.as_('phone'),
+                           json={'action': 'keep', 'itemRevision': 1, 'client': 'phone'})
+    assert kept.status_code == 200 and kept.json()['state'] == 'pending', 'no second look needed'
+    assert [(one['item'], one['action']) for one in poll(world, target)] == [('q1', 'keep')]
+    # Only a moved-on item can be cleared.
+    refused = world.http.post(f'/v1/targets/{target}/items/q2/responses', headers=world.as_('phone'),
+                              json={'action': 'keep', 'itemRevision': 1, 'client': 'phone'})
+    assert refused.status_code == 400

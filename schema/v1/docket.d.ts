@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "c13c18f100a15b9c"
+export declare const FORMATS: "cf4d38f74659e9f8"
 
 export interface ConnectIn {
   api?: number
@@ -373,7 +373,7 @@ export interface ResolveIn {
  * saw; `asCorrection` says they know Claude moved on and send it anyway.
  */
 export interface RespondIn {
-  action: "answer" | "finish" | "defer" | "discuss" | "send"
+  action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep"
   itemRevision: number
   /**
    * @minLength 1
@@ -417,7 +417,7 @@ export interface Response {
   item: string
   itemRevision: number
   client: string
-  action: "answer" | "finish" | "defer" | "discuss" | "send" | "followup"
+  action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep" | "followup"
   body: ResponseBody
   asCorrection: boolean
   sentAt: number | null

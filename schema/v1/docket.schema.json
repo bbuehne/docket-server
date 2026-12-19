@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "c13c18f100a15b9c",
+  "x-formats": "cf4d38f74659e9f8",
   "x-endpoints": [
     {
       "method": "POST",
@@ -1298,7 +1298,8 @@
             "finish",
             "defer",
             "discuss",
-            "send"
+            "send",
+            "keep"
           ],
           "title": "Action",
           "type": "string"
@@ -1453,7 +1454,8 @@
                 "finish",
                 "defer",
                 "discuss",
-                "send"
+                "send",
+                "keep"
               ],
               "type": "string"
             },

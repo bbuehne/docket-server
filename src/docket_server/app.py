@@ -319,6 +319,10 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def respond(target_id: str, item_id: str, body: RespondIn,
                 key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
         owned_target(target_id, key)
+        if body.action == 'keep':
+            item = store.item(target_id, item_id)
+            if item is not None and item['status'] != 'assumed':
+                raise HTTPException(400, 'only an item Claude moved on from can be cleared: answer this one instead')
         if body.action == 'answer' and not body.choices and body.text.strip() == '':
             raise HTTPException(400, 'an answer needs a choice or some words')
         person = store.person(key.person_id)
@@ -799,7 +803,9 @@ def check(store: Store, target_id: str, item_id: str, body: RespondIn, moved_on:
         return 'review', 'pending', f'Another response to {item_id}, from {other["client"]}, is already waiting.'
     if body.itemRevision != item['revision']:
         return 'review', 'changed', f'{item_id} changed after it was read.'
-    if item['status'] == 'assumed' and not body.asCorrection and moved_on == 'review':
+    # Keeping what Claude went with is the one response to a moved-on item
+    # that is no correction, so it needs no second look.
+    if item['status'] == 'assumed' and not body.asCorrection and moved_on == 'review' and body.action != 'keep':
         went = item.get('meta', {}).get('assumption')
         return 'review', 'moved_on', (
             f'Claude already moved on from {item_id}' + (f', going with: {went}' if went else '') + '.')

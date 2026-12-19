@@ -119,7 +119,9 @@ class OutcomeIn(Strict):
 
 # -- what a client sends -----------------------------------------------------------
 
-Action = Literal['answer', 'finish', 'defer', 'discuss', 'send']
+#: What a person can do with an item. `keep` is for an item Claude moved on
+#: from: keep what it went with, and let the item go.
+Action = Literal['answer', 'finish', 'defer', 'discuss', 'send', 'keep']
 
 
 class RespondIn(Strict):

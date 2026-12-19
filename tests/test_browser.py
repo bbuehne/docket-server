@@ -101,7 +101,7 @@ def test_a_person_signs_in_answers_and_the_session_gets_a_signed_answer(page, li
     page.get_by_text('that name and password do not match').wait_for()
 
     sign_in(page, live)
-    page.get_by_text('Tabs or spaces?').wait_for()
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
     page.get_by_role('button', name='Spaces').click()
     page.get_by_text('You: Spaces').wait_for()
 
@@ -155,13 +155,31 @@ def test_one_answer_at_a_time_and_the_header_says_whose_docket(page, live: Live)
     target = queue(live, question())
     sign_in(page, live)
     page.get_by_text(f"barry · 127.0.0.1:{live.url.rsplit(':', 1)[1]}").wait_for()
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
     page.get_by_role('button', name='Spaces').click()
     page.get_by_text('You: Spaces').wait_for()
     # Sent and waiting for the session: no second answer is offered...
     assert page.get_by_role('button', name='Tabs').count() == 0
     # ...even after a reload, when only the server knows an answer is on its way.
     page.reload()
-    page.get_by_text('Tabs or spaces?').wait_for()
+    # After a reload it is a compact row again, marked as answered.
+    row = page.locator('.item-row', has_text='Tabs or spaces?')
+    row.get_by_text('answered').wait_for()
+    row.click()
     page.get_by_text('Waiting for the session').wait_for()
     assert page.get_by_role('button', name='Tabs').count() == 0
     assert len(take(live, target)) == 1
+
+
+def test_clearing_what_claude_moved_on_from(page, live: Live) -> None:
+    target = queue(live, {**question('q1', 'Use tabs?'), 'status': 'assumed', 'meta': {'assumption': 'Spaces'}},
+                   {**question('q2', 'Port?'), 'status': 'assumed', 'meta': {'assumption': '7390'}}, question('q3', 'Open one'))
+    sign_in(page, live)
+    # Moved-on items are hidden by default; the switch says how many.
+    page.get_by_text('Open one').wait_for()
+    assert page.locator('.item-row', has_text='Use tabs?').count() == 0
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.get_by_role('button', name='Clear all moved-on (2)').click()
+    page.get_by_role('button', name='Clear all moved-on').wait_for(state='hidden')
+    sent = sorted((one['item'], one['action']) for one in take(live, target))
+    assert sent == [('q1', 'keep'), ('q2', 'keep')]
