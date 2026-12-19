@@ -79,6 +79,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     names the real caller in a header, so that header is trusted for the
     caller's address (the limits on attempts are per caller)."""
     store = Store(db_path, now=now)
+    store.rename_browser_keys(browser_name)
     push = pusher or Pusher(store)
     push.store = store
     hub = Hub()
@@ -573,8 +574,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         """Gives a signed-in browser a key of its own, in a cookie."""
         secret = 'dkc_' + secrets.token_urlsafe(32)
         expires_at = store.now() + BROWSER_DAYS * 86400
-        agent = ' '.join((request.headers.get('user-agent') or 'unknown browser').split())[:120]
-        store.add_key(person['id'], f'{kind}: {agent}', 'client', {'see', 'answer'}, secret, expires_at=expires_at)
+        label = browser_name(request.headers.get('user-agent') or '')
+        key_id = store.add_key(person['id'], label, 'client', {'see', 'answer'}, secret, expires_at=expires_at)
+        store.audit('signin', person_id=person['id'], key_id=key_id, detail={'how': kind})
         response.set_cookie(COOKIE, secret, max_age=BROWSER_DAYS * 86400, httponly=True, samesite='strict',
                             secure=not is_local(request), path='/')
         return {'person': person['name'], 'expiresAt': expires_at}
@@ -877,6 +879,25 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         return page_file(name)
 
     return app
+
+
+#: A browser's name, by a mark in its user-agent, first match wins: Edge and
+#: Opera also say Chrome, Chrome also says Safari, and iPhone browsers all
+#: say Safari.
+BROWSERS = (('Edg', 'Edge'), ('OPR/', 'Opera'), ('FxiOS', 'Firefox'), ('Firefox/', 'Firefox'),
+            ('CriOS', 'Chrome'), ('Chrome/', 'Chrome'), ('Safari/', 'Safari'))
+SYSTEMS = (('iPhone', 'iPhone'), ('iPad', 'iPad'), ('Android', 'Android'), ('Windows', 'Windows'),
+           ('CrOS', 'ChromeOS'), ('Macintosh', 'Mac'), ('Linux', 'Linux'))
+
+
+def browser_name(agent: str) -> str:
+    """A browser's key, named the way a person would say it: "Safari on Mac".
+    Short, so it fits where a device is named, such as a trust prompt."""
+    browser = next((name for mark, name in BROWSERS if mark in agent), None)
+    system = next((name for mark, name in SYSTEMS if mark in agent), None)
+    if browser and system:
+        return f'{browser} on {system}'
+    return browser or (f'A browser on {system}' if system else 'A browser')
 
 
 def address_of(request: Request, behind_proxy: bool = False) -> str:

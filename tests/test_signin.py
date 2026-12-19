@@ -52,7 +52,7 @@ def test_a_browser_signs_in_and_acts_as_its_person(world: World) -> None:  # noq
     assert world.http.get('/v1/targets', headers=cookie).status_code == 200
     me = world.http.get('/v1/me', headers=cookie).json()
     assert me['person'] == 'barry' and me['kind'] == 'client' and me['scopes'] == ['answer', 'see']
-    assert me['label'] == 'browser: Firefox on a phone'
+    assert me['label'] == 'A browser', 'no browser it knows in that user-agent'
     assert me['expiresAt'] == pytest.approx(world.clock.at + BROWSER_DAYS * 86400)
 
 
@@ -214,3 +214,42 @@ def test_a_device_must_ask_for_a_key_that_makes_sense(world: World) -> None:  # 
                  {'label': 'x', 'kind': 'client', 'scopes': ['answer']}):
         assert world.http.post('/v1/device', json=body).status_code == 400, body
     assert world.http.post('/v1/device', json={'label': 'x', 'kind': 'admin'}).status_code == 422
+
+
+def test_a_browser_key_is_named_the_way_a_person_would_say_it() -> None:
+    from docket_server.app import browser_name
+
+    cases = {
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+        'Version/27.2 Safari/605.1.15': 'Safari on Mac',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/159.0.0.0 Safari/537.36': 'Chrome on Windows',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+        'Version/27.2 Mobile/15E148 Safari/604.1': 'Safari on iPhone',
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) '
+        'CriOS/159.0 Mobile/15E148 Safari/604.1': 'Chrome on iPhone',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
+        'Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0': 'Edge on Windows',
+        'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0': 'Firefox on Linux',
+        'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0 Mobile Safari/537.36':
+            'Chrome on Android',
+        'curl/8.0': 'A browser',
+        '': 'A browser',
+    }
+    for agent, name in cases.items():
+        assert browser_name(agent) == name, agent
+
+
+def test_old_browser_key_names_are_shortened(tmp_path) -> None:
+    from docket_server.app import create_app
+    from docket_server.store import Store
+
+    store = Store(tmp_path / 'd.sqlite3')
+    barry = store.add_person('barry')
+    old = store.add_key(barry, 'browser (Cloudflare Access): Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
+                        'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15', 'client', {'see'}, 'dkc_a')
+    kept = store.add_key(barry, 'browser: the hall dashboard', 'client', {'see'}, 'dkc_b')
+    store.close()
+    store = create_app(tmp_path / 'd.sqlite3').state.store
+    assert store.key_row(old)['label'] == 'Safari on Mac'
+    assert store.key_row(kept)['label'] == 'browser: the hall dashboard', "a person's own name is kept"

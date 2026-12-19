@@ -102,7 +102,7 @@ def test_a_browser_behind_access_is_signed_in_as_its_person(http: TestClient) ->
     assert answer.json()['person'] == 'barry', 'emails match whatever their letter case'
     cookie = {'Cookie': f'docket_key={answer.cookies.get("docket_key")}'}
     me = http.get('/v1/me', headers=cookie).json()
-    assert me['person'] == 'barry' and me['label'] == 'browser (Cloudflare Access): Safari on a phone'
+    assert me['person'] == 'barry' and me['label'] == 'A browser', 'no browser it knows in that user-agent'
     assert me['scopes'] == ['answer', 'see']
 
 

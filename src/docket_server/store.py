@@ -375,6 +375,14 @@ class Store:
                    detail={'label': label, 'kind': kind, 'expires_at': expires_at})
         return key_id
 
+    def rename_browser_keys(self, name_of: Callable[[str], str]) -> None:
+        """Browser keys were once named "browser (how): <whole user-agent>";
+        now they're named as a person would say it ("Safari on Mac"). Renames
+        the old ones, once: a new name has no "browser" prefix to match."""
+        for row in self._all("SELECT id, label FROM keys WHERE kind = 'client' AND label LIKE 'browser%: %'"
+                             " AND (label LIKE '%Mozilla/%' OR label LIKE '%: unknown browser')"):
+            self._run('UPDATE keys SET label = ? WHERE id = ?', (name_of(row['label'].split(': ', 1)[1]), row['id']))
+
     def key_row(self, key_id: int) -> sqlite3.Row | None:
         return self._one('SELECT id, person_id, label, kind, scopes, created_at, revoked_at, last_used_at, expires_at'
                          ' FROM keys WHERE id = ?', (key_id,))

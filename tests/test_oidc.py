@@ -92,7 +92,7 @@ def test_the_round_trip_signs_the_browser_in(setup) -> None:
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b'=').decode()
     assert challenge == query['code_challenge'] and fake.posted['code'] == 'the-code'
     me = http.get('/v1/me').json()
-    assert me['person'] == 'barry' and me['label'].startswith('browser (Example ID)')
+    assert me['person'] == 'barry' and me['label'] == 'A browser'
 
 
 @pytest.mark.parametrize(('why', 'claims', 'key'), [
