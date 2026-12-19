@@ -295,7 +295,9 @@ class Target(Strict):
 
 
 class Item(Strict):
-    """An item as the server keeps it: what the target sent, and its revision."""
+    """An item as the server keeps it: what the target sent, and its revision.
+    `response` is the newest answer to it not yet settled (waiting, with the
+    session, or held for review), so a client knows not to offer another."""
 
     id: str
     kind: str
@@ -304,6 +306,7 @@ class Item(Strict):
     content: dict[str, Any]
     meta: dict[str, Any]
     revision: int
+    response: Response | None = None
 
 
 class TargetWithItems(Target):
@@ -369,6 +372,9 @@ class Response(Strict):
 
 class Responses(Strict):
     responses: list[Response]
+
+
+Item.model_rebuild()
 
 
 class OutcomeTaken(Strict):

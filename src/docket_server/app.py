@@ -172,6 +172,10 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             'revokedAt': row['revoked_at'], 'isThisKey': row['id'] == current.id,
         }
 
+    def items_with_answers(target_id: str) -> list[dict[str, Any]]:
+        return [{**item, 'response': store.unsettled_response_for(target_id, item['id'])}
+                for item in store.items_of(target_id)]
+
     def owned_target(target_id: str, key: Key) -> Any:
         target = store.target(target_id)
         # Someone else's target answers as missing, not as forbidden: a key
@@ -232,7 +236,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         arrived = [item for item in items if item['id'] not in before and item['status'] == 'open']
         if arrived:
             background.add_task(push.notify, key.person_id, arrived, target['name'])
-        hub.publish(key.person_id, 'queue', {'target': target_id, 'items': items})
+        hub.publish(key.person_id, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
     @app.get('/v1/targets/{target_id}/responses', response_model=Responses)
@@ -280,7 +284,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 
     @app.get('/v1/targets', response_model=Targets)
     def list_targets(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
-        return {'targets': [{**target_view(target), 'items': store.items_of(target['id'])}
+        return {'targets': [{**target_view(target), 'items': items_with_answers(target['id'])}
                             for target in store.targets_of(key.person_id)]}
 
     @app.get('/v1/events')

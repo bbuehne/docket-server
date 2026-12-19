@@ -150,6 +150,7 @@ async function loadAll() {
   state.targets = new Map(listed.targets.map(target => [target.id, target]));
   state.review = held.responses;
   for (const response of held.responses) note(response);
+  for (const target of listed.targets) noteAnswersIn(target.items);
   render();
 }
 
@@ -165,6 +166,18 @@ function note(response) {
     state.latest.set(key, response);
   }
 }
+
+// The server lists, with each item, its newest answer not yet settled: so
+// after a reload the page still knows an answer is on its way, and offers no
+// second one.
+function noteAnswersIn(items) {
+  for (const item of Array.isArray(items) ? items : []) {
+    if (item.response) note(item.response);
+  }
+}
+
+const UNSETTLED = new Set(['pending', 'delivered', 'review']);
+const unsettled = response => Boolean(response && UNSETTLED.has(response.state));
 
 function heldAgain(response) {
   state.review = state.review.filter(one => one.id !== response.id);
@@ -263,6 +276,7 @@ function handle(name, data) {
       return;
     }
     known.items = data.items;
+    noteAnswersIn(data.items);
   } else if (name === 'response') {
     note(data);
     heldAgain(data);
@@ -396,6 +410,21 @@ function drawItem(target, item) {
     if (content.check) parts.push(el('p', { class: 'muted', text: `Claude will check: ${asText(content.check)}` }));
   }
 
+  // While an answer to this item is on its way, or held for review, the page
+  // offers no second one: it would only be held behind the first.
+  const waiting = state.latest.get(key);
+  if (unsettled(waiting)) {
+    const after = responseNote(waiting);
+    if (after) parts.push(after);
+    if (waiting.state === 'review') {
+      parts.push(el('p', { class: 'muted', text: 'Send it or dismiss it under "Needs your review" before answering again.' }));
+    }
+    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
+  }
+  if (target.endedAt) {
+    parts.push(el('p', { class: 'muted', text: 'This session has ended. An answer waits for it until it resumes.' }));
+  }
+
   // The controls.
   const text = el('textarea', {
     placeholder: item.kind === 'task' ? 'A note, if you cannot do it (optional)' : 'Or write an answer',
@@ -493,7 +522,7 @@ function card(target, item) {
   const key = keyOf(target.id, item.id);
   const draft = state.drafts.get(key);
   const signature = JSON.stringify([
-    item, state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
+    item, target.endedAt || null, state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
     draft ? draft.picks : [], Math.floor(Date.now() / 60000),
   ]);
   const kept = state.cards.get(key);
@@ -504,10 +533,7 @@ function card(target, item) {
 }
 
 function drawGroup(target, name, items) {
-  const open = items.find(item => {
-    const latest = state.latest.get(keyOf(target.id, item.id));
-    return item.status === 'open' && !(latest && (latest.state === 'pending' || latest.state === 'delivered'));
-  });
+  const open = items.find(item => item.status === 'open' && !unsettled(state.latest.get(keyOf(target.id, item.id))));
   const head = el('div', { class: 'group-head' }, [
     el('span', { text: `Group: ${name}` }),
     el('button', {
@@ -630,6 +656,8 @@ function signOut(why) {
   $('empty').hidden = true;
   $('forget').hidden = true;
   $('nav').hidden = true;
+  $('who').textContent = '';
+  document.title = 'Docket';
   $('connect').hidden = true;
   $('keys').hidden = true;
   $('notify').hidden = true;
@@ -679,8 +707,20 @@ async function withCookie() {
   return opened();
 }
 
+// Whose docket this is, and on which server: a person may have more than one.
+async function showWho() {
+  try {
+    const me = await call('GET', '/v1/me', undefined, true);
+    $('who').textContent = `${asText(me.person)} · ${location.host}`;
+    document.title = `Docket · ${asText(me.person)} · ${location.host}`;
+  } catch {
+    $('who').textContent = location.host;
+  }
+}
+
 function opened() {
   state.signingReady = readySigning();
+  showWho();
   $('signin').hidden = true;
   $('forget').hidden = false;
   $('nav').hidden = onKeysPage();

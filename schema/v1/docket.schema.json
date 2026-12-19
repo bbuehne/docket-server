@@ -4,7 +4,7 @@
   "title": "docket-server messages, api 1",
   "description": "Every message the docket-server takes and sends. Made from the server's own models by `python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "48dd79a0c0e53b6f",
+  "x-formats": "c13c18f100a15b9c",
   "x-endpoints": [
     {
       "method": "POST",
@@ -586,7 +586,7 @@
     },
     "Item": {
       "additionalProperties": false,
-      "description": "An item as the server keeps it: what the target sent, and its revision.",
+      "description": "An item as the server keeps it: what the target sent, and its revision.\n`response` is the newest answer to it not yet settled (waiting, with the\nsession, or held for review), so a client knows not to offer another.",
       "properties": {
         "id": {
           "title": "Id",
@@ -621,6 +621,17 @@
         "revision": {
           "title": "Revision",
           "type": "integer"
+        },
+        "response": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Response"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

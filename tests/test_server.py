@@ -185,7 +185,7 @@ def test_an_answer_waits_for_its_target_and_is_settled_by_it(world: World) -> No
     target = connect(world)
     send_queue(world, target, question())
     listed = world.http.get('/v1/targets', headers=world.as_('desktop')).json()['targets']
-    assert listed[0]['items'][0] | {} == {**question(), 'revision': 1}
+    assert listed[0]['items'][0] == {**question(), 'revision': 1, 'response': None}
 
     made = respond(world, target).json()
     assert made['state'] == 'pending'

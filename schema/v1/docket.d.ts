@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "48dd79a0c0e53b6f"
+export declare const FORMATS: "c13c18f100a15b9c"
 
 export interface ConnectIn {
   api?: number
@@ -154,7 +154,11 @@ export interface Hello {
   api: number
 }
 
-/** An item as the server keeps it: what the target sent, and its revision. */
+/**
+ * An item as the server keeps it: what the target sent, and its revision.
+ * `response` is the newest answer to it not yet settled (waiting, with the
+ * session, or held for review), so a client knows not to offer another.
+ */
 export interface Item {
   id: string
   kind: string
@@ -163,6 +167,7 @@ export interface Item {
   content: { [key: string]: unknown }
   meta: { [key: string]: unknown }
   revision: number
+  response?: Response | null
 }
 
 /**

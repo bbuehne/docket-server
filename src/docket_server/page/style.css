@@ -186,3 +186,5 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 .team-add { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
 .team-add input { flex: 1 1 12rem; }
 .team-add select { flex: 0 1 12rem; }
+
+.who { color: var(--muted); font-size: 0.85rem; margin-right: 0.75rem; overflow-wrap: anywhere; }

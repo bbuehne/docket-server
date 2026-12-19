@@ -149,3 +149,19 @@ def test_a_machine_is_let_in_from_the_connect_page(page, live: Live) -> None:
     with httpx2.Client(base_url=live.url) as http:
         got = http.post('/v1/device/token', json={'deviceCode': device['deviceCode']}).json()
     assert got['status'] == 'approved' and got['key'].startswith('dks_')
+
+
+def test_one_answer_at_a_time_and_the_header_says_whose_docket(page, live: Live) -> None:
+    target = queue(live, question())
+    sign_in(page, live)
+    page.get_by_text(f"barry · 127.0.0.1:{live.url.rsplit(':', 1)[1]}").wait_for()
+    page.get_by_role('button', name='Spaces').click()
+    page.get_by_text('You: Spaces').wait_for()
+    # Sent and waiting for the session: no second answer is offered...
+    assert page.get_by_role('button', name='Tabs').count() == 0
+    # ...even after a reload, when only the server knows an answer is on its way.
+    page.reload()
+    page.get_by_text('Tabs or spaces?').wait_for()
+    page.get_by_text('Waiting for the session').wait_for()
+    assert page.get_by_role('button', name='Tabs').count() == 0
+    assert len(take(live, target)) == 1

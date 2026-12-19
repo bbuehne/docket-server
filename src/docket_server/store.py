@@ -572,8 +572,17 @@ class Store:
         self._run('UPDATE targets SET last_seen = ? WHERE id = ?', (self.now(), target_id))
 
     def end_target(self, target_id: str, key: Key) -> None:
+        """Marks a target ended. What waits for it stays: a resumed session
+        keeps its id, reconnects as the same target, and takes it then."""
         self._run('UPDATE targets SET ended_at = ?, last_seen = ? WHERE id = ?', (self.now(), self.now(), target_id))
         self.audit('target.end', person_id=key.person_id, key_id=key.id, target_id=target_id)
+
+    def unsettled_response_for(self, target_id: str, item_id: str) -> dict[str, Any] | None:
+        """The newest response to an item that isn't settled yet: waiting,
+        with the session, or held for review."""
+        row = self._one('SELECT * FROM responses WHERE target_id = ? AND item_id = ? AND state IN (?, ?, ?)'
+                        ' ORDER BY received_at DESC', (target_id, item_id, 'pending', 'delivered', 'review'))
+        return None if row is None else response_of(row)
 
     def replace_items(self, target_id: str, items: list[dict[str, Any]]) -> None:
         """Takes a target's whole queue. An item's revision counts up when what
