@@ -82,12 +82,26 @@ For hosting it where your phone and other machines can reach it (Cloudflare Tunn
 ## The docket page
 
 The server serves a page at `/docket` (and `/` leads there) for a phone or
-any browser: every session's items, grouped by session, with the pane's
-controls (option buttons, a text box, a task's steps with Done and Can't do
-it, Defer, Let's discuss, Send what I have for a group) and the list of what
-is held for review. It updates live. A question Claude moved on from shows
-what Claude went with, and an answer to it goes as a correction only after
-the person confirms. It can be added to a phone's home screen.
+any browser: every session's items, grouped by project, each project with a
+colour of its own, and the list of what is held for review. It updates live,
+and can be added to a phone's home screen.
+
+- **Compact rows.** Each item is one line with its id (searchable) until
+  opened; open, it has the pane's controls: option buttons, a text box, a
+  task's steps with Done and Can't do it, Defer, Let's discuss, Send what I
+  have for a group.
+- **Filters.** A slim strip stays pinned while scrolling: search, and All,
+  Questions or Tasks. **Filters** opens the rest: hide what Claude moved on
+  from (on by default), hide what's set aside, open every item, and one chip
+  per project. The button counts the filters that differ from the defaults.
+  The choices are remembered in the browser.
+- **A project's page.** A project's chip (or `/docket?project=...`) shows that
+  project alone, with its sharing.
+- **Moved-on items.** A question Claude moved on from shows what Claude went
+  with. An answer to it goes as a correction only after the person confirms;
+  **Clear** lets it go and keeps what Claude chose, and **Clear all moved-on**
+  does that for every one shown.
+- **Theme:** auto (the device's), dark or light.
 
 It signs in with a name and password. The browser then holds a client key of
 its own (`see` and `answer`) in an HttpOnly cookie for 30 days; signing out
@@ -189,7 +203,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Target | `GET /v1/devices` | The signing devices whose answers may reach the key's sessions (its person's, and those of anyone a share lets answer), so a session can trust one before any answer comes. |
 | Client | `GET /v1/targets` | The person's targets, each with its items. |
 | Client | `GET /v1/events` | A stream of `target`, `queue` and `response` events. |
-| Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read. Needs `answer`. |
+| Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read: `answer`, `finish`, `defer`, `discuss`, `send` (a group's held answers), or `keep` (let a moved-on item go, keeping what Claude chose). Needs `answer`. |
 | Client | `GET /v1/review` | What is held for the person's review. |
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
 | Client | `PUT /v1/settings` | Moved-on answers: `review` (default) or `correction`. |
