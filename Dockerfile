@@ -1,8 +1,8 @@
-# docket-server, as a container. Follows uv's multi-stage example: uv builds
+# Eponine, as a container. Follows uv's multi-stage example: uv builds
 # the environment from the lockfile; the image that runs has Python and that
 # environment only, no uv, and runs as a user without privileges.
 #
-#   docker build -t docket-server .
+#   docker build -t eponine .
 #   docker compose up -d          (see compose.yaml and docs/self-hosting.md)
 
 FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim AS builder
@@ -22,15 +22,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # The same Python, at the same path, as the builder: the environment depends on it.
 FROM python:3.13-slim-trixie
-RUN groupadd --system --gid 999 docket \
- && useradd --system --gid 999 --uid 999 --home-dir /data --no-create-home docket \
- && mkdir /data && chown docket:docket /data
-COPY --from=builder --chown=docket:docket /app/.venv /app/.venv
+RUN groupadd --system --gid 999 eponine \
+ && useradd --system --gid 999 --uid 999 --home-dir /data --no-create-home eponine \
+ && mkdir /data && chown eponine:eponine /data
+COPY --from=builder --chown=eponine:eponine /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    DOCKET_SERVER_DB=/data/docket.sqlite3 \
-    DOCKET_SERVER_PORT=7390
-USER docket
+    EPONINE_DB=/data/eponine.sqlite3 \
+    EPONINE_PORT=7390
+USER eponine
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 7390
@@ -39,4 +39,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 # Inside the container the server listens on every address, which is only
 # safe because nothing but a proxy or tunnel can reach it: compose.yaml
 # publishes the port to 127.0.0.1 alone. --behind-proxy says so.
-CMD ["docket-server", "serve", "--host", "0.0.0.0", "--behind-proxy"]
+CMD ["eponine", "serve", "--host", "0.0.0.0", "--behind-proxy"]

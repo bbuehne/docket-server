@@ -1005,7 +1005,7 @@ function render() {
 // taken from the address itself.
 const SIGN_IN_FAILURES = {
   failed: 'That sign-in did not check out. Try again.',
-  'unknown-email': 'You signed in, but nobody here has that email. The server\'s admin can add it with docket-server person email.',
+  'unknown-email': 'You signed in, but nobody here has that email. The server\'s admin can add it with eponine person email.',
   'provider-unavailable': 'The identity provider could not be reached just now. Try again shortly.',
 };
 
@@ -1041,7 +1041,7 @@ function signOut(why) {
   $('forget').hidden = true;
   $('nav').hidden = true;
   $('who').textContent = '';
-  document.title = 'Docket';
+  document.title = 'Eponine';
   $('connect').hidden = true;
   $('keys').hidden = true;
   $('notify').hidden = true;
@@ -1098,7 +1098,7 @@ async function showWho() {
     state.me = asText(me.person);
     render();
     $('who').textContent = `${asText(me.person)} · ${location.host}`;
-    document.title = `Docket · ${asText(me.person)} · ${location.host}`;
+    document.title = `Eponine · ${asText(me.person)} · ${location.host}`;
   } catch {
     $('who').textContent = location.host;
   }
@@ -1172,7 +1172,7 @@ async function leave() {
 // The browser makes one ECDSA P-256 key pair and keeps it in IndexedDB; the
 // private half can't be exported, even by this script. The public half is
 // registered with the server at each sign-in, and each response is signed
-// over the same text the server makes (docket_server/signing.py): its fields,
+// over the same text the server makes (eponine/signing.py): its fields,
 // keys sorted, as JSON.stringify writes them. A session that has approved this
 // device's fingerprint can then tell its answers from anything else.
 

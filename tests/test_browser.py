@@ -23,9 +23,9 @@ pytest.importorskip('playwright')
 
 import uvicorn  # noqa: E402
 
-from docket_server.app import create_app  # noqa: E402
-from docket_server.signing import verifies  # noqa: E402
-from docket_server.store import Store  # noqa: E402
+from eponine.app import create_app  # noqa: E402
+from eponine.signing import verifies  # noqa: E402
+from eponine.store import Store  # noqa: E402
 
 PASSWORD = 'correct horse battery'
 

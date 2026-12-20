@@ -11,9 +11,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from docket_server import main
-from docket_server.access import AccessGate, AccessUnavailable, team_address
-from docket_server.app import create_app
+from eponine import main
+from eponine.access import AccessGate, AccessUnavailable, team_address
+from eponine.app import create_app
 
 TEAM = 'acme'
 ISSUER = 'https://acme.cloudflareaccess.com'
@@ -111,7 +111,7 @@ def test_access_signs_in_nobody_without_a_good_token_and_a_known_email(http: Tes
     assert access_sign_in(http, token(key=SOMEONE_ELSE)).status_code == 401
     unknown = access_sign_in(http, token(email='stranger@example.com'))
     assert unknown.status_code == 403
-    assert 'docket-server person email NAME stranger@example.com' in unknown.json()['detail']
+    assert 'eponine person email NAME stranger@example.com' in unknown.json()['detail']
     assert access_sign_in(http, token(), Origin='https://evil.example').status_code == 403
 
 
@@ -133,8 +133,8 @@ def test_the_person_email_command(tmp_path, capsys) -> None:
 
 def test_serve_wants_both_access_settings_or_neither(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr('uvicorn.run', lambda *args, **kwargs: pytest.fail('should not start'))
-    monkeypatch.delenv('DOCKET_ACCESS_TEAM', raising=False)
-    monkeypatch.delenv('DOCKET_ACCESS_AUD', raising=False)
+    monkeypatch.delenv('EPONINE_ACCESS_TEAM', raising=False)
+    monkeypatch.delenv('EPONINE_ACCESS_AUD', raising=False)
     db = str(tmp_path / 'db.sqlite3')
     assert main(['--db', db, 'serve', '--port', '0', '--access-team', 'acme']) == 1
     assert 'needs both' in capsys.readouterr().err

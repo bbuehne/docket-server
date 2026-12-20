@@ -1,8 +1,9 @@
-# docket-server
+# Eponine
 
-Eponine: a server that relays the questions Claude Code sessions and other
+A server that relays the questions Claude Code sessions and other
 tools queue for people to wherever those people answer them, and brings the
-answers back. (Its repository and package are still named docket-server.)
+answers back. It was named docket-server until December 2026; settings and
+databases from then still work.
 [CC-Docket](https://github.com/bbuehne/cc-docket) is the Claude Code client
 for it: a session sends its queue here, and the docket page, a phone app or a
 dashboard show it and answer it.
@@ -52,12 +53,12 @@ It needs [uv](https://docs.astral.sh/uv/).
 
 ```
 uv sync
-uv run docket-server person add sam
-uv run docket-server password sam
-uv run docket-server key add sam --kind session --label "Sam's desktop"
-uv run docket-server key add sam --kind client --scopes see,answer --label "Sam's phone"
-uv run docket-server key add sam --kind client --scopes see --label Dashboard
-uv run docket-server serve
+uv run eponine person add sam
+uv run eponine password sam
+uv run eponine key add sam --kind session --label "Sam's desktop"
+uv run eponine key add sam --kind client --scopes see,answer --label "Sam's phone"
+uv run eponine key add sam --kind client --scopes see --label Dashboard
+uv run eponine serve
 ```
 
 `password` asks for a password twice, without echo (or reads one line from a
@@ -65,10 +66,12 @@ pipe); it is what the docket page signs in with. Each `key add` prints the key o
 only its hash. `key list` and `key revoke` manage them, and
 `retention NAME ROOT DAYS` sets a project's retention.
 
-The database is `~/.docket-server/docket.sqlite3`, or `--db PATH`, or the
-`DOCKET_SERVER_DB` variable.
+The database is `~/.eponine/eponine.sqlite3` (or `~/.docket-server/docket.sqlite3`
+where one was made before the rename), or `--db PATH`, or the `EPONINE_DB`
+variable. Every setting is an `EPONINE_...` variable; its name from before the
+rename, `EPONINE_...`, is still read when the new one isn't set.
 
-`serve` listens on `127.0.0.1:7390`; `--port` or the `DOCKET_SERVER_PORT`
+`serve` listens on `127.0.0.1:7390`; `--port` or the `EPONINE_PORT`
 variable changes the port, and a port already in use is refused in words. It
 refuses plain HTTP on any address beyond the machine itself: put it behind
 something that encrypts, such as Cloudflare Tunnel or a reverse proxy, or give
@@ -99,7 +102,7 @@ has already signed the person in, and the server checks the token Access
 sends (signature against the team's published keys, issuer, the
 application's AUD tag, expiry) and signs in the person whose email it names.
 Start it with `serve --access-team TEAM --access-aud TAG` (or
-`DOCKET_ACCESS_TEAM` and `DOCKET_ACCESS_AUD`), and give each person their
+`EPONINE_ACCESS_TEAM` and `EPONINE_ACCESS_AUD`), and give each person their
 email with `person email NAME EMAIL`. A browser signed in this way gets the
 same 30-day key as one signed in by password. A browser's key is named for
 the browser and system, such as `Safari on Mac`.
@@ -110,7 +113,7 @@ message is encrypted to that device, so the browser's push service carries it
 without reading it; and by default it says only that something waits, not
 what, since it shows on a locked screen. A device's notifications end with
 its key. The push services contact address is the server's own https address,
-or `DOCKET_PUSH_CONTACT` (a `mailto:` or `https:` address).
+or `EPONINE_PUSH_CONTACT` (a `mailto:` or `https:` address).
 
 Each device chooses which items notify it (`notifyAt`): everything (`low`),
 `medium` priority and up (the default), `high` and up, or only what blocks
@@ -144,7 +147,7 @@ Or through an OpenID Connect provider (Google, Microsoft, a company's own):
 register an app there with the redirect address
 `https://YOUR-SERVER/v1/signin/oidc/callback`, then start the server with
 `--oidc-issuer https://... --oidc-client-id ID --oidc-name Google` and the
-secret in `DOCKET_OIDC_SECRET` (never on the command line). The page then
+secret in `EPONINE_OIDC_SECRET` (never on the command line). The page then
 offers "Sign in with Google"; the person whose verified email the provider
 names is signed in, so give each person theirs with `person email`.
 
@@ -207,7 +210,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 
 ## The message formats
 
-The models in `src/docket_server/models.py` are the one place the formats are
+The models in `src/eponine/models.py` are the one place the formats are
 written, both what the server takes and what it sends. Each reply and event is
 checked against its model before it leaves. For clients in other languages
 they are exported to `schema/v1/`:
@@ -221,7 +224,7 @@ they are exported to `schema/v1/`:
 After changing a model, write the files again and commit them with it:
 
 ```
-uv run python -m docket_server.schema
+uv run python -m eponine.schema
 ```
 
 The tests fail while the files are stale. They also check that the server

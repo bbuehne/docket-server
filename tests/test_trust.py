@@ -7,8 +7,8 @@ from __future__ import annotations
 import threading
 import time
 
-from docket_server.app import REDELIVER_AFTER
-from docket_server.signing import fingerprint_of
+from eponine.app import REDELIVER_AFTER
+from eponine.signing import fingerprint_of
 from test_server import World, connect, outcome, poll, question, respond, send_queue, world  # noqa: F401
 from test_signing import SigningDevice, register
 

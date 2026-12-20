@@ -6,9 +6,9 @@ that schema, for clients written in other languages (CC-Docket first). The
 files are committed under `schema/v1/`; a test fails when they differ from a
 fresh export, so they can't drift from the server.
 
-    uv run python -m docket_server.schema          # write the files
-    uv run python -m docket_server.schema --check  # fail if they are stale
-    uv run python -m docket_server.schema --compare PATH  # is a copy of the types current?
+    uv run python -m eponine.schema          # write the files
+    uv run python -m eponine.schema --check  # fail if they are stale
+    uv run python -m eponine.schema --compare PATH  # is a copy of the types current?
 """
 
 from __future__ import annotations
@@ -116,11 +116,11 @@ def _closed_maps(node: Any) -> Any:
 def bundle() -> dict[str, Any]:
     return {
         '$schema': 'https://json-schema.org/draft/2020-12/schema',
-        '$id': f'https://docket-server/schema/v{API}/{SCHEMA_FILE}',
-        'title': f'docket-server messages, api {API}',
+        '$id': f'https://eponine/schema/v{API}/{SCHEMA_FILE}',
+        'title': f'Eponine messages, api {API}',
         'description': (
-            'Every message the docket-server takes and sends. Made from the server\'s own models by '
-            '`python -m docket_server.schema`: edit the models, not this file. One rule is not here, as JSON '
+            'Every message Eponine takes and sends. Made from the server\'s own models by '
+            '`python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON '
             f'Schema cannot say it: a tool\'s `content` and `meta` may nest at most {MAX_DEPTH} levels, the '
             'object itself being level 0 and any value inside it one level down.'),
         'x-api': API,
@@ -215,8 +215,8 @@ def _object(node: dict[str, Any], indent: str) -> str:
 
 def typescript(schema: dict[str, Any]) -> str:
     out = [
-        f'// docket-server messages, api {schema["x-api"]}.',
-        '// Made from docket.schema.json by `python -m docket_server.schema`: edit the server\'s models, not this.',
+        f'// Eponine messages, api {schema["x-api"]}.',
+        '// Made from docket.schema.json by `python -m eponine.schema`: edit the server\'s models, not this.',
         '// Lengths and patterns are in the comments; the server checks them, and refuses a message that breaks one.',
         '',
         f'export declare const API: {schema["x-api"]}',
@@ -293,7 +293,7 @@ def main(argv: list[str]) -> int:
     if '--check' in argv:
         changed = stale()
         for name in changed:
-            print(f'stale: schema/v{API}/{name}. Run: uv run python -m docket_server.schema')
+            print(f'stale: schema/v{API}/{name}. Run: uv run python -m eponine.schema')
         return 1 if changed else 0
     for name in write():
         print(f'wrote schema/v{API}/{name}')

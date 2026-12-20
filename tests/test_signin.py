@@ -7,9 +7,9 @@ import sqlite3
 
 import pytest
 
-from docket_server import main
-from docket_server.app import BROWSER_DAYS, DEVICE_LIFETIME, SIGN_IN_FAILURES
-from docket_server.store import Store
+from eponine import main
+from eponine.app import BROWSER_DAYS, DEVICE_LIFETIME, SIGN_IN_FAILURES
+from eponine.store import Store
 from test_server import World, connect, world  # noqa: F401
 
 PASSWORD = 'correct horse battery'
@@ -217,7 +217,7 @@ def test_a_device_must_ask_for_a_key_that_makes_sense(world: World) -> None:  # 
 
 
 def test_a_browser_key_is_named_the_way_a_person_would_say_it() -> None:
-    from docket_server.app import browser_name
+    from eponine.app import browser_name
 
     cases = {
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) '
@@ -243,8 +243,8 @@ def test_a_browser_key_is_named_the_way_a_person_would_say_it() -> None:
 
 
 def test_old_browser_key_names_are_shortened(tmp_path) -> None:
-    from docket_server.app import create_app
-    from docket_server.store import Store
+    from eponine.app import create_app
+    from eponine.store import Store
 
     store = Store(tmp_path / 'd.sqlite3')
     barry = store.add_person('barry')
@@ -258,7 +258,7 @@ def test_old_browser_key_names_are_shortened(tmp_path) -> None:
 
 
 def test_brave_is_known_by_the_brands_it_sends() -> None:
-    from docket_server.app import browser_name
+    from eponine.app import browser_name
 
     agent = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) '
              'Chrome/154.0.0.0 Safari/537.36')

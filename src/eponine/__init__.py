@@ -1,22 +1,24 @@
-"""docket-server: relays the questions Claude Code sessions and other tools
+"""Eponine: relays the questions Claude Code sessions and other tools
 queue for people, to wherever those people answer them, and back.
 
-    docket-server serve [--host 127.0.0.1] [--port 7390] [--behind-proxy] [--access-team TEAM --access-aud TAG]
-    docket-server person add NAME
-    docket-server person email NAME EMAIL   (the email Cloudflare Access signs them in as)
-    docket-server password NAME         (asks for it; or reads one line from a pipe)
-    docket-server key add NAME --kind session|client [--scopes see,answer] --label LABEL
-    docket-server key list NAME
-    docket-server key revoke ID
-    docket-server retention NAME ROOT DAYS
-    docket-server team add TEAM | list
-    docket-server team member TEAM PERSON [--admin] | remove TEAM PERSON
-    docket-server team retention TEAM DAYS|default
+    eponine serve [--host 127.0.0.1] [--port 7390] [--behind-proxy] [--access-team TEAM --access-aud TAG]
+    eponine person add NAME
+    eponine person email NAME EMAIL   (the email Cloudflare Access signs them in as)
+    eponine password NAME         (asks for it; or reads one line from a pipe)
+    eponine key add NAME --kind session|client [--scopes see,answer] --label LABEL
+    eponine key list NAME
+    eponine key revoke ID
+    eponine retention NAME ROOT DAYS
+    eponine team add TEAM | list
+    eponine team member TEAM PERSON [--admin] | remove TEAM PERSON
+    eponine team retention TEAM DAYS|default
 
 Every command takes --db PATH first; the default is
-~/.docket-server/docket.sqlite3, or DOCKET_SERVER_DB. serve's port is
-DOCKET_SERVER_PORT when it is set; its Cloudflare Access team and AUD tag are
-DOCKET_ACCESS_TEAM and DOCKET_ACCESS_AUD.
+~/.eponine/eponine.sqlite3 (or ~/.docket-server/docket.sqlite3 where one
+was made before the rename), or EPONINE_DB. serve's port is EPONINE_PORT
+when it is set; its Cloudflare Access team and AUD tag are
+EPONINE_ACCESS_TEAM and EPONINE_ACCESS_AUD. Each setting's former name,
+DOCKET_..., is still read when the new one isn't set.
 """
 
 from __future__ import annotations
@@ -25,7 +27,6 @@ import argparse
 from typing import Any
 import getpass
 import ipaddress
-import os
 import secrets
 import socket
 import sys
@@ -33,6 +34,7 @@ from pathlib import Path
 
 from .access import AccessGate
 from .oidc import OidcProvider
+from .settings import env, env_name
 from .store import Store
 
 PREFIX = {'session': 'dks_', 'client': 'dkc_'}
@@ -44,18 +46,25 @@ SCOPES = {'see', 'answer'}
 
 
 def default_db() -> Path:
-    configured = os.environ.get('DOCKET_SERVER_DB')
+    configured = env('DB')
     if configured:
-        return Path(configured)
-    folder = Path.home() / '.docket-server'
+        # A container's database, named before the rename, beside the new
+        # name and not yet replaced by it: keep using it.
+        path, former = Path(configured), Path(configured).with_name('docket.sqlite3')
+        return former if path.name == 'eponine.sqlite3' and not path.exists() and former.exists() else path
+    # Kept where it was before the rename, if it is there.
+    former = Path.home() / '.docket-server' / 'docket.sqlite3'
+    if former.exists():
+        return former
+    folder = Path.home() / '.eponine'
     folder.mkdir(parents=True, exist_ok=True)
-    return folder / 'docket.sqlite3'
+    return folder / 'eponine.sqlite3'
 
 
 def default_port() -> int | None:
-    """DOCKET_SERVER_PORT when it is set, else DEFAULT_PORT; None when the
+    """EPONINE_PORT when it is set, else DEFAULT_PORT; None when the
     setting is not a port number."""
-    configured = os.environ.get('DOCKET_SERVER_PORT', '').strip()
+    configured = env('PORT')
     if not configured:
         return DEFAULT_PORT
     return int(configured) if configured.isdigit() and 0 < int(configured) < 65536 else None
@@ -94,33 +103,33 @@ def is_loopback(host: str) -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog='docket-server', description=(__doc__ or '').split('\n\n')[0])
+    parser = argparse.ArgumentParser(prog='eponine', description=(__doc__ or '').split('\n\n')[0])
     parser.add_argument('--db', type=Path, default=None, help='the database file')
     commands = parser.add_subparsers(dest='command', required=True)
 
     serve = commands.add_parser('serve', help='run the server')
     serve.add_argument('--host', default='127.0.0.1')
-    serve.add_argument('--port', type=int, default=None, help=f'default: DOCKET_SERVER_PORT, or {DEFAULT_PORT}')
+    serve.add_argument('--port', type=int, default=None, help=f'default: EPONINE_PORT, or {DEFAULT_PORT}')
     serve.add_argument('--tls-cert')
     serve.add_argument('--tls-key')
     serve.add_argument('--behind-proxy', action='store_true', default=None,
                        help='plain HTTP on any address, because only a proxy or tunnel that encrypts can reach it '
-                            '(as in a container whose port is published to 127.0.0.1); or DOCKET_SERVER_BEHIND_PROXY=1')
+                            '(as in a container whose port is published to 127.0.0.1); or EPONINE_BEHIND_PROXY=1')
     serve.add_argument('--access-team', default=None,
-                       help='sign in through Cloudflare Access: the Cloudflare One team name (or DOCKET_ACCESS_TEAM)')
+                       help='sign in through Cloudflare Access: the Cloudflare One team name (or EPONINE_ACCESS_TEAM)')
     serve.add_argument('--access-aud', default=None,
-                       help="the Access application's AUD tag (or DOCKET_ACCESS_AUD)")
+                       help="the Access application's AUD tag (or EPONINE_ACCESS_AUD)")
     serve.add_argument('--apns-key', default=None,
-                       help="notify a native app through Apple: its .p8 key file (or DOCKET_APNS_KEY_FILE); with "
-                            "--apns-key-id, --apns-team-id and --apns-topic (or DOCKET_APNS_KEY_ID, _TEAM_ID, _TOPIC)")
+                       help="notify a native app through Apple: its .p8 key file (or EPONINE_APNS_KEY_FILE); with "
+                            "--apns-key-id, --apns-team-id and --apns-topic (or EPONINE_APNS_KEY_ID, _TEAM_ID, _TOPIC)")
     serve.add_argument('--apns-key-id', default=None)
     serve.add_argument('--apns-team-id', default=None)
     serve.add_argument('--apns-topic', default=None, help="the app's bundle id")
     serve.add_argument('--oidc-issuer', default=None,
-                       help='sign in through an OpenID Connect provider: its issuer, https://... (or DOCKET_OIDC_ISSUER); '
-                            'the client secret comes from DOCKET_OIDC_SECRET only')
-    serve.add_argument('--oidc-client-id', default=None, help='the client id registered there (or DOCKET_OIDC_CLIENT_ID)')
-    serve.add_argument('--oidc-name', default=None, help='what the sign-in button calls it, such as Google (or DOCKET_OIDC_NAME)')
+                       help='sign in through an OpenID Connect provider: its issuer, https://... (or EPONINE_OIDC_ISSUER); '
+                            'the client secret comes from EPONINE_OIDC_SECRET only')
+    serve.add_argument('--oidc-client-id', default=None, help='the client id registered there (or EPONINE_OIDC_CLIENT_ID)')
+    serve.add_argument('--oidc-name', default=None, help='what the sign-in button calls it, such as Google (or EPONINE_OIDC_NAME)')
 
     person = commands.add_parser('person', help='people').add_subparsers(dest='action', required=True)
     person.add_parser('add').add_argument('name')
@@ -179,7 +188,7 @@ def admin(store: Store, args: argparse.Namespace) -> int:
     if args.command == 'person' and args.action == 'email':
         found = store.person_by_name(args.name)
         if found is None:
-            print(f'No person named {args.name}. Add one with: docket-server person add {args.name}', file=sys.stderr)
+            print(f'No person named {args.name}. Add one with: eponine person add {args.name}', file=sys.stderr)
             return 1
         if '@' not in args.email or any(char.isspace() for char in args.email.strip()):
             print(f'{args.email!r} is not an email address.', file=sys.stderr)
@@ -209,7 +218,7 @@ def admin(store: Store, args: argparse.Namespace) -> int:
 
     found = store.person_by_name(args.name)
     if found is None:
-        print(f'No person named {args.name}. Add one with: docket-server person add {args.name}', file=sys.stderr)
+        print(f'No person named {args.name}. Add one with: eponine person add {args.name}', file=sys.stderr)
         return 1
 
     if args.command == 'password':
@@ -262,7 +271,7 @@ def team_command(store: Store, args: argparse.Namespace) -> int:
             print(f'{args.team} already exists.', file=sys.stderr)
             return 1
         store.add_team(args.team)
-        print(f'Added team {args.team}. Give it an admin: docket-server team member {args.team} NAME --admin')
+        print(f'Added team {args.team}. Give it an admin: eponine team member {args.team} NAME --admin')
         return 0
     found = store.team_by_name(args.team)
     if found is None:
@@ -322,8 +331,8 @@ def read_password() -> str | None:
 def access_gate(args: argparse.Namespace) -> AccessGate | None | bool:
     """The Cloudflare Access check, when both its settings are given; None
     when neither is; False, having said why, when only one is or one is bad."""
-    team = args.access_team or os.environ.get('DOCKET_ACCESS_TEAM', '').strip() or None
-    aud = args.access_aud or os.environ.get('DOCKET_ACCESS_AUD', '').strip() or None
+    team = args.access_team or env('ACCESS_TEAM') or None
+    aud = args.access_aud or env('ACCESS_AUD') or None
     if team is None and aud is None:
         return None
     if team is None or aud is None:
@@ -340,10 +349,10 @@ def apns_sender(args: argparse.Namespace) -> Any:
     """Apple's push service, when its four settings are given; None when
     none is; False, having said why, when some are missing or wrong."""
     given = {
-        'key file': args.apns_key or os.environ.get('DOCKET_APNS_KEY_FILE', '').strip(),
-        'key id': args.apns_key_id or os.environ.get('DOCKET_APNS_KEY_ID', '').strip(),
-        'team id': args.apns_team_id or os.environ.get('DOCKET_APNS_TEAM_ID', '').strip(),
-        'topic': args.apns_topic or os.environ.get('DOCKET_APNS_TOPIC', '').strip(),
+        'key file': args.apns_key or env('APNS_KEY_FILE'),
+        'key id': args.apns_key_id or env('APNS_KEY_ID'),
+        'team id': args.apns_team_id or env('APNS_TEAM_ID'),
+        'topic': args.apns_topic or env('APNS_TOPIC'),
     }
     if not any(given.values()):
         return None
@@ -363,14 +372,14 @@ def apns_sender(args: argparse.Namespace) -> Any:
 def oidc_provider(args: argparse.Namespace) -> OidcProvider | None | bool:
     """The OpenID Connect provider, when its issuer is given; None when not;
     False, having said why, when the rest is missing."""
-    issuer = args.oidc_issuer or os.environ.get('DOCKET_OIDC_ISSUER', '').strip() or None
+    issuer = args.oidc_issuer or env('OIDC_ISSUER') or None
     if issuer is None:
         return None
-    client_id = args.oidc_client_id or os.environ.get('DOCKET_OIDC_CLIENT_ID', '').strip()
-    secret = os.environ.get('DOCKET_OIDC_SECRET', '').strip()
-    name = args.oidc_name or os.environ.get('DOCKET_OIDC_NAME', '').strip() or 'your identity provider'
+    client_id = args.oidc_client_id or env('OIDC_CLIENT_ID')
+    secret = env('OIDC_SECRET')
+    name = args.oidc_name or env('OIDC_NAME') or 'your identity provider'
     if not client_id or not secret:
-        print('OpenID Connect needs the client id (--oidc-client-id) and the secret in DOCKET_OIDC_SECRET.',
+        print('OpenID Connect needs the client id (--oidc-client-id) and the secret in EPONINE_OIDC_SECRET.',
               file=sys.stderr)
         return False
     try:
@@ -382,7 +391,7 @@ def oidc_provider(args: argparse.Namespace) -> OidcProvider | None | bool:
 
 def serve_command(args: argparse.Namespace, db: Path) -> int:
     has_tls = bool(args.tls_cert and args.tls_key)
-    behind_proxy = bool(args.behind_proxy) or os.environ.get('DOCKET_SERVER_BEHIND_PROXY', '').strip() in ('1', 'true', 'yes')
+    behind_proxy = bool(args.behind_proxy) or env('BEHIND_PROXY') in ('1', 'true', 'yes')
     if not is_loopback(args.host) and not has_tls and not behind_proxy:
         # Plain HTTP only on this machine, behind something that encrypts
         # (Cloudflare Tunnel, a reverse proxy). Anywhere else, keys would cross
@@ -397,11 +406,11 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
 
     port = args.port if args.port is not None else default_port()
     if port is None:
-        print(f"DOCKET_SERVER_PORT is {os.environ.get('DOCKET_SERVER_PORT')!r}, not a port number.", file=sys.stderr)
+        print(f"{env_name('PORT')} is {env('PORT')!r}, not a port number.", file=sys.stderr)
         return 1
     if not is_free(args.host, port):
         print(f'Port {port} on {args.host} is already in use by another program. '
-              'Choose another with --port, or set DOCKET_SERVER_PORT.', file=sys.stderr)
+              'Choose another with --port, or set EPONINE_PORT.', file=sys.stderr)
         return 1
 
     gate = access_gate(args)

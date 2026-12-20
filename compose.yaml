@@ -1,25 +1,28 @@
-# docket-server with Docker Compose. The port is published to 127.0.0.1 only:
+# Eponine with Docker Compose. The port is published to 127.0.0.1 only:
 # put a tunnel or a proxy that encrypts in front of it (docs/self-hosting.md).
 #
 #   docker compose up -d
-#   docker compose exec docket docket-server person add sam
-#   docker compose exec docket docket-server password sam
+#   docker compose exec eponine eponine person add sam
+#   docker compose exec eponine eponine password sam
 #
-# For Cloudflare Access sign-in, set DOCKET_ACCESS_TEAM and DOCKET_ACCESS_AUD
+# For Cloudflare Access sign-in, set EPONINE_ACCESS_TEAM and EPONINE_ACCESS_AUD
 # below (or in a .env file beside this one).
+#
+# Upgrading from docket-server: the data volume has a new name. See
+# docs/self-hosting.md, "Upgrading from docket-server".
 
 services:
-  docket:
+  eponine:
     build: .
-    image: docket-server
+    image: eponine
     restart: unless-stopped
     ports:
       - "127.0.0.1:7390:7390"
     volumes:
-      - docket-data:/data
+      - eponine-data:/data
     environment:
-      DOCKET_ACCESS_TEAM: ${DOCKET_ACCESS_TEAM:-}
-      DOCKET_ACCESS_AUD: ${DOCKET_ACCESS_AUD:-}
+      EPONINE_ACCESS_TEAM: ${EPONINE_ACCESS_TEAM:-${DOCKET_ACCESS_TEAM:-}}
+      EPONINE_ACCESS_AUD: ${EPONINE_ACCESS_AUD:-${DOCKET_ACCESS_AUD:-}}
 
 volumes:
-  docket-data:
+  eponine-data:

@@ -15,9 +15,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from docket_server import main
-from docket_server.app import create_app
-from docket_server.oidc import STATE_LIFETIME, OidcProvider
+from eponine import main
+from eponine.app import create_app
+from eponine.oidc import STATE_LIFETIME, OidcProvider
 
 ISSUER = 'https://idp.example.com'
 CLIENT = 'docket-client'
@@ -148,13 +148,13 @@ def test_without_a_provider_there_is_no_such_sign_in(tmp_path) -> None:
 
 def test_serve_wants_the_secret_from_the_environment(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr('uvicorn.run', lambda *args, **kwargs: pytest.fail('should not start'))
-    for name in ('DOCKET_OIDC_ISSUER', 'DOCKET_OIDC_CLIENT_ID', 'DOCKET_OIDC_SECRET', 'DOCKET_ACCESS_TEAM',
-                 'DOCKET_ACCESS_AUD'):
+    for name in ('EPONINE_OIDC_ISSUER', 'EPONINE_OIDC_CLIENT_ID', 'EPONINE_OIDC_SECRET', 'EPONINE_ACCESS_TEAM',
+                 'EPONINE_ACCESS_AUD'):
         monkeypatch.delenv(name, raising=False)
     db = str(tmp_path / 'db.sqlite3')
     assert main(['--db', db, 'serve', '--port', '0', '--oidc-issuer', ISSUER, '--oidc-client-id', CLIENT]) == 1
-    assert 'DOCKET_OIDC_SECRET' in capsys.readouterr().err
-    monkeypatch.setenv('DOCKET_OIDC_SECRET', 's')
+    assert 'EPONINE_OIDC_SECRET' in capsys.readouterr().err
+    monkeypatch.setenv('EPONINE_OIDC_SECRET', 's')
     assert main(['--db', db, 'serve', '--port', '0', '--oidc-issuer', 'http://idp.example.com',
                  '--oidc-client-id', CLIENT]) == 1
     assert 'https://' in capsys.readouterr().err

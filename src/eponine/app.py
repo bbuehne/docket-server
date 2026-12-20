@@ -101,7 +101,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             task.cancel()
             store.close()
 
-    app = FastAPI(title='docket-server', version=VERSION, lifespan=lifespan)
+    app = FastAPI(title='Eponine', version=VERSION, lifespan=lifespan)
     app.state.store = store
     app.state.hub = hub
 
@@ -573,7 +573,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         person = store.person_by_email(email)
         if person is None:
             raise HTTPException(403, f'Cloudflare Access signed you in as {email}, but nobody here has that email. '
-                                     f'The server\'s admin can add it: docket-server person email NAME {email}')
+                                     f'The server\'s admin can add it: eponine person email NAME {email}')
         return open_browser(person, request, response, 'browser (Cloudflare Access)')
 
     def open_browser(person: Any, request: Request, response: Response, kind: str) -> dict[str, Any]:

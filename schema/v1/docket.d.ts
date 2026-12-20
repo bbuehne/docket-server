@@ -1,5 +1,5 @@
-// docket-server messages, api 1.
-// Made from docket.schema.json by `python -m docket_server.schema`: edit the server's models, not this.
+// Eponine messages, api 1.
+// Made from docket.schema.json by `python -m eponine.schema`: edit the server's models, not this.
 // Lengths and patterns are in the comments; the server checks them, and refuses a message that breaks one.
 
 export declare const API: 1

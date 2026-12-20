@@ -14,8 +14,8 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from docket_server.app import REDELIVER_AFTER, create_app
-from docket_server.store import Store
+from eponine.app import REDELIVER_AFTER, create_app
+from eponine.store import Store
 
 
 @dataclass
@@ -109,7 +109,7 @@ def outcome(world: World, target: str, response: str, accepted: bool, **extra: o
 
 
 def test_every_call_but_health_needs_a_key_of_the_right_kind(world: World) -> None:
-    from docket_server.schema import formats
+    from eponine.schema import formats
 
     assert world.http.get('/v1/health').json() == {'ok': True, 'api': 1, 'version': '0.1.0', 'formats': formats()}
     assert world.http.get('/v1/targets').status_code == 401

@@ -11,7 +11,7 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 
-from docket_server import models, schema
+from eponine import models, schema
 from test_server import World, connect, poll, question, respond, send_queue, world  # noqa: F401
 
 EXAMPLES = schema.SCHEMA_DIR / 'examples'
@@ -28,7 +28,7 @@ def checker(name: str) -> jsonschema.Draft202012Validator:
 
 
 def test_the_committed_files_match_a_fresh_export() -> None:
-    assert schema.stale() == [], 'Run: uv run python -m docket_server.schema'
+    assert schema.stale() == [], 'Run: uv run python -m eponine.schema'
 
 
 def test_every_call_names_messages_the_schema_describes() -> None:
@@ -44,8 +44,8 @@ def test_the_fingerprint_follows_the_formats_and_a_copy_can_be_compared(tmp_path
     types = (schema.SCHEMA_DIR / schema.TYPES_FILE).read_text(encoding='utf-8')
     assert bundle['x-formats'] == schema.formats() and f'FORMATS: "{schema.formats()}"' in types
 
-    copy = tmp_path / 'docket-server.d.ts'
-    copy.write_text('// Copied from docket-server; refresh with ...\n' + types, encoding='utf-8')
+    copy = tmp_path / 'eponine.d.ts'
+    copy.write_text('// Copied from eponine; refresh with ...\n' + types, encoding='utf-8')
     assert schema.compare(copy) is None, 'a copy may carry its own header'
 
     copy.write_text(types.replace(schema.formats(), '0' * 16), encoding='utf-8')

@@ -12,11 +12,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
-from docket_server import main
-from docket_server.apns import TOKEN_LIFETIME, ApnsSender
-from docket_server.app import create_app
-from docket_server.push import Pusher
-from docket_server.store import Store
+from eponine import main
+from eponine.apns import TOKEN_LIFETIME, ApnsSender
+from eponine.app import create_app
+from eponine.push import Pusher
+from eponine.store import Store
 from test_server import Clock, World, make_key, question
 
 APPLE_KEY = ec.generate_private_key(ec.SECP256R1())
@@ -139,7 +139,7 @@ def test_a_server_without_an_apple_key_says_so(tmp_path) -> None:
 
 def test_serve_wants_all_four_apple_settings(tmp_path, capsys, monkeypatch) -> None:
     monkeypatch.setattr('uvicorn.run', lambda *args, **kwargs: pytest.fail('should not start'))
-    for name in ('DOCKET_APNS_KEY_FILE', 'DOCKET_APNS_KEY_ID', 'DOCKET_APNS_TEAM_ID', 'DOCKET_APNS_TOPIC'):
+    for name in ('EPONINE_APNS_KEY_FILE', 'EPONINE_APNS_KEY_ID', 'EPONINE_APNS_TEAM_ID', 'EPONINE_APNS_TOPIC'):
         monkeypatch.delenv(name, raising=False)
     db = str(tmp_path / 'db.sqlite3')
     assert main(['--db', db, 'serve', '--port', '0', '--apns-key-id', 'ABC123DEFG']) == 1

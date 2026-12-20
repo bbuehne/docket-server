@@ -6,8 +6,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from docket_server import main
-from docket_server.app import SIGN_IN_FAILURES, create_app
+from eponine import main
+from eponine.app import SIGN_IN_FAILURES, create_app
 
 
 def sign_in_from(http: TestClient, address: str, name: str):
@@ -31,7 +31,7 @@ def test_the_forwarded_address_counts_only_behind_a_proxy(tmp_path, behind_proxy
 def test_plain_http_beyond_this_machine_needs_the_proxy_said(tmp_path, capsys, monkeypatch) -> None:
     started = []
     monkeypatch.setattr('uvicorn.run', lambda app, **kwargs: started.append(kwargs))
-    monkeypatch.delenv('DOCKET_SERVER_BEHIND_PROXY', raising=False)
+    monkeypatch.delenv('EPONINE_BEHIND_PROXY', raising=False)
     db = str(tmp_path / 'db.sqlite3')
     assert main(['--db', db, 'serve', '--host', '0.0.0.0', '--port', '0']) == 1
     assert '--behind-proxy' in capsys.readouterr().err
@@ -41,5 +41,5 @@ def test_plain_http_beyond_this_machine_needs_the_proxy_said(tmp_path, capsys, m
     assert started[-1]['host'] == '0.0.0.0'
     assert 'safe only while nothing but the proxy' in capsys.readouterr().err
 
-    monkeypatch.setenv('DOCKET_SERVER_BEHIND_PROXY', '1')
+    monkeypatch.setenv('EPONINE_BEHIND_PROXY', '1')
     assert main(['--db', db, 'serve', '--host', '0.0.0.0', '--port', '0']) == 0

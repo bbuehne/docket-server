@@ -1,4 +1,4 @@
-# Hosting your own docket-server
+# Hosting your own Eponine
 
 One server, run where you like: installed with `uv`, or as a container. What
 differs is how your phone and your other machines reach it, safely. Pick one
@@ -19,24 +19,24 @@ has been checked.
 
 ```
 uv sync
-uv run docket-server person add sam
-uv run docket-server password sam
-uv run docket-server serve
+uv run eponine person add sam
+uv run eponine password sam
+uv run eponine serve
 ```
 
-It listens on `127.0.0.1:7390` (`--port`, or `DOCKET_SERVER_PORT`). The
-database is `~/.docket-server/docket.sqlite3` (`--db`, or `DOCKET_SERVER_DB`).
+It listens on `127.0.0.1:7390` (`--port`, or `EPONINE_PORT`). The
+database is `~/.eponine/eponine.sqlite3` (`--db`, or `EPONINE_DB`).
 
 ### As a container
 
 ```
 docker compose up -d
-docker compose exec docket docket-server person add sam
-docker compose exec docket docket-server password sam
+docker compose exec eponine eponine person add sam
+docker compose exec eponine eponine password sam
 ```
 
 `compose.yaml` publishes the port to `127.0.0.1:7390` only, and keeps the
-database on the `docket-data` volume. Inside the container the server listens
+database on the `eponine-data` volume. Inside the container the server listens
 on every address with `--behind-proxy`, which is safe only because of that
 publishing: don't change it to `7390:7390`, which would serve plain HTTP to
 your whole network.
@@ -44,6 +44,27 @@ your whole network.
 *Checked:* the image builds (about 194 MB) and runs: health, the page and
 admin commands answer, it runs as an unprivileged user, Docker's healthcheck
 passes, and the database on the volume survives a restart.
+
+### Upgrading from docket-server
+
+The server was named docket-server until December 2026. Its settings
+(`DOCKET_...`) are still read, and a database named `docket.sqlite3` is still
+used where the new one isn't there. With compose, the service and its data
+volume have new names (`eponine`, `eponine-data`), so copy the data across
+once, from the folder holding `compose.yaml`:
+
+```
+docker compose -p docket-server down          # the old project's container
+docker volume create eponine_eponine-data
+docker run --rm -v docket-server_docket-data:/from -v eponine_eponine-data:/to \
+  alpine sh -c 'cp -a /from/. /to/ && mv /to/docket.sqlite3 /to/eponine.sqlite3'
+docker compose -p eponine up -d --build
+```
+
+The volume names start with the compose project's name, which is its
+folder's name unless you give `-p`: check yours with `docker volume ls`. The
+old volume stays as it was until you remove it. A `compose.override.yaml` that
+names the service `docket` must name it `eponine`.
 
 ## Recipes
 
@@ -69,8 +90,8 @@ signs in without a password:
    Audience (AUD) Tag**.
 5. Start the server with your team name and that tag:
    `serve --access-team YOUR-TEAM --access-aud TAG` (or
-   `DOCKET_ACCESS_TEAM` and `DOCKET_ACCESS_AUD`; in compose, a `.env` file).
-6. Say who each email is: `docket-server person email sam you@example.com`.
+   `EPONINE_ACCESS_TEAM` and `EPONINE_ACCESS_AUD`; in compose, a `.env` file).
+6. Say who each email is: `eponine person email sam you@example.com`.
 
 **Keep Access away from everything else.** CC-Docket's sessions and a phone
 app sign in with keys, not a browser, so Access would turn them away; and
@@ -166,14 +187,14 @@ notifications need none of this.
 
    ```yaml
    services:
-     docket:
+     eponine:
        volumes:
          - ./apns/AuthKey.p8:/run/secrets/apns.p8:ro
        environment:
-         DOCKET_APNS_KEY_FILE: /run/secrets/apns.p8
-         DOCKET_APNS_KEY_ID: ABC123DEFG
-         DOCKET_APNS_TEAM_ID: DEF123GHIJ
-         DOCKET_APNS_TOPIC: com.example.docket
+         EPONINE_APNS_KEY_FILE: /run/secrets/apns.p8
+         EPONINE_APNS_KEY_ID: ABC123DEFG
+         EPONINE_APNS_TEAM_ID: DEF123GHIJ
+         EPONINE_APNS_TOPIC: com.example.docket
    ```
 
 4. `docker compose up -d`. The app registers its device token with

@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from docket_server.signing import fingerprint_of, signed_text, verifies
+from eponine.signing import fingerprint_of, signed_text, verifies
 from test_server import World, connect, poll, question, send_queue, world  # noqa: F401
 
 

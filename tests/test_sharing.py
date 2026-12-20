@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from docket_server.store import Store
+from eponine.store import Store
 from test_server import World, make_key, poll, question, send_queue, world  # noqa: F401
 
 ROOT = 'C:\\work\\bookshelf'

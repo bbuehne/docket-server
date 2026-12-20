@@ -21,7 +21,6 @@ from __future__ import annotations
 import base64
 import json
 import logging
-import os
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -29,6 +28,7 @@ from urllib.parse import urlsplit
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
+from .settings import env
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -74,7 +74,7 @@ def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target:
     else:
         first = str(items[0].get('title', ''))
         body = f'{where}: {first}' + ('' if count == 1 else f' (and {count - 1} more)')
-    message: dict[str, Any] = {'title': 'Docket', 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
+    message: dict[str, Any] = {'title': 'Eponine', 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
     if target is not None:
         message |= {'target': target, 'items': [str(item['id']) for item in items]}
     return message
@@ -111,9 +111,9 @@ class Pusher:
         #: An ApnsSender when this server notifies a native app; None otherwise.
         self.apns = apns
         #: Who the push services may contact about this server's messages
-        #: (the VAPID `sub`): DOCKET_PUSH_CONTACT, a mailto: or https: address;
+        #: (the VAPID `sub`): EPONINE_PUSH_CONTACT, a mailto: or https: address;
         #: else the server's own https address; else a placeholder.
-        self.contact = contact or os.environ.get('DOCKET_PUSH_CONTACT', '').strip() or None
+        self.contact = contact or env('PUSH_CONTACT') or None
         if send is None:
             from pywebpush import webpush
 
@@ -184,7 +184,7 @@ class Pusher:
                 continue
             message = what_waits(chosen, where, bool(row['show_text']), target)
             contact = self.contact or (row['origin'] if row['origin'].startswith('https://') else
-                                       'mailto:docket-server@localhost')
+                                       'mailto:eponine@localhost')
             try:
                 self.send(
                     subscription_info={'endpoint': row['endpoint'], 'keys': {'p256dh': row['p256dh'], 'auth': row['auth']}},

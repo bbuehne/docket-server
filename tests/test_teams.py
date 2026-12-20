@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from docket_server import main
-from docket_server.store import DEFAULT_RETENTION_DAYS, Store
+from eponine import main
+from eponine.store import DEFAULT_RETENTION_DAYS, Store
 from test_server import World, make_key, world  # noqa: F401
 
 

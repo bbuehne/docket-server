@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from pywebpush import WebPushException, webpush
 
-from docket_server.push import Pusher, is_push_service
+from eponine.push import Pusher, is_push_service
 from test_server import Clock, World, make_key, question
 
 ENDPOINT = 'https://fcm.googleapis.com/fcm/send/abc123'
@@ -70,8 +70,8 @@ def setup(tmp_path):
     def send(**kwargs: Any) -> Any:
         return webpush(requests_session=service, **kwargs)
 
-    from docket_server.app import create_app
-    from docket_server.store import Store
+    from eponine.app import create_app
+    from eponine.store import Store
 
     clock = Clock()
     pusher = Pusher(Store(':memory:'), send=send)
@@ -112,7 +112,7 @@ def test_a_new_question_reaches_a_subscribed_device_without_its_words(setup) -> 
     assert post['headers']['Authorization'].startswith('vapid t=') and key in post['headers']['Authorization']
     assert b'Tabs' not in post['data'], 'encrypted on the way'
     message = device.read(post['data'])
-    assert message == {'title': 'Docket', 'body': 'A question waits for you.', 'url': '/docket', 'tag': 'docket',
+    assert message == {'title': 'Eponine', 'body': 'A question waits for you.', 'url': '/docket', 'tag': 'docket',
                        'target': message['target'], 'items': ['q1']}
     assert message['target'], 'names the session, so a tap can open the item'
 
