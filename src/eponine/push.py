@@ -62,19 +62,42 @@ def _new_vapid_key() -> str:
                                   serialization.NoEncryption()))
 
 
-def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target: str | None = None) -> dict[str, Any]:
+#: What each kind of notification is about, as its title says it, and what it
+#: says on a locked screen without the item's words. The server only carries
+#: them; the title names the purpose, never the server.
+PURPOSES: dict[str, tuple[str, str]] = {
+    # A session's items: titled with the name its service registered (see
+    # what_waits's `service`); the lock-screen words depend on the items.
+    'docket': ('', ''),
+    'stakeholder-question': ('Stakeholder question', 'A question about what to build waits for your answer.'),
+    'stakeholder-answer': ('Stakeholder answer', 'A stakeholder answered your question.'),
+    'stakeholder-draft': ('Stakeholder question to send', 'A stakeholder question waits for you to send it.'),
+}
+
+
+def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target: str | None = None,
+               purpose: str = 'docket', service: str | None = None) -> dict[str, Any]:
     """What a notification says. Without the person's say-so, no item's words.
+    Its title says what it is about: for a session's items, the name its
+    service registered (`service`, such as Docket); for Eponine's own
+    features, PURPOSES. Never Eponine's own name.
 
     `target` and `items` name the session and the waiting items by their ids,
     so a tapped notification can open what it is about. The ids are opaque and
     say nothing of the question, so they go whatever show_text says."""
     count = len(items)
-    if not show_text:
-        body = 'A question waits for you.' if count == 1 else f'{count} things wait for you.'
-    else:
+    title, plain = PURPOSES[purpose]
+    title = title or service or 'New items'
+    if show_text:
         first = str(items[0].get('title', ''))
         body = f'{where}: {first}' + ('' if count == 1 else f' (and {count - 1} more)')
-    message: dict[str, Any] = {'title': 'Eponine', 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
+    elif plain:
+        body = plain
+    elif count == 1:
+        body = 'A task waits for you.' if items[0].get('kind') == 'task' else 'A question waits for you.'
+    else:
+        body = f'{count} things wait for you.'
+    message: dict[str, Any] = {'title': title, 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
     if target is not None:
         message |= {'target': target, 'items': [str(item['id']) for item in items]}
     return message
@@ -121,7 +144,7 @@ class Pusher:
         self.send = send
 
     def notify_apps(self, person_id: int, waiting: list[dict[str, Any]], where: str,
-                    target: str | None = None) -> int:
+                    target: str | None = None, purpose: str = 'docket', service: str | None = None) -> int:
         """The same notification to the person's native apps, through Apple."""
         if self.apns is None:
             return 0
@@ -130,10 +153,9 @@ class Pusher:
             chosen = self.for_device(f"apns:{row['token']}", row, waiting, target)
             if not chosen:
                 continue
-            message = what_waits(chosen, where, bool(row['show_text']), target)
+            message = what_waits(chosen, where, bool(row['show_text']), target, purpose, service)
             opens = {name: message[name] for name in ('target', 'items') if name in message}
-            title = getattr(self.apns, 'title', None) or message['title']
-            result = self.apns.send(row['token'], row['environment'], title, message['body'], opens)
+            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
             sent += result == 'sent'
@@ -160,7 +182,8 @@ class Pusher:
         return _b64(key.public_key().public_bytes(serialization.Encoding.X962,
                                                   serialization.PublicFormat.UncompressedPoint))
 
-    def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str, target: str | None = None) -> int:
+    def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str, target: str | None = None,
+               purpose: str = 'docket', service: str | None = None) -> int:
         """Tells each of the person's subscribed devices that items wait.
         A subscription the push service says is gone is dropped. Returns how
         many were sent."""
@@ -172,7 +195,7 @@ class Pusher:
         waiting = list(items)
         if not waiting:
             return 0
-        sent = self.notify_apps(person_id, waiting, where, target)
+        sent = self.notify_apps(person_id, waiting, where, target, purpose, service)
         if not self.store.subscriptions_of(person_id):
             return sent
         vapid = Vapid02.from_der(self.private_key().encode('ascii'))
@@ -183,7 +206,7 @@ class Pusher:
             chosen = self.for_device(f"web:{row['endpoint']}", row, waiting, target)
             if not chosen:
                 continue
-            message = what_waits(chosen, where, bool(row['show_text']), target)
+            message = what_waits(chosen, where, bool(row['show_text']), target, purpose, service)
             contact = self.contact or (row['origin'] if row['origin'].startswith('https://') else
                                        'mailto:eponine@localhost')
             try:

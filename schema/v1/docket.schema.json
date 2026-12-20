@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "461bdccaa40aa048",
+  "x-formats": "14de73ce8cd2eaac",
   "x-endpoints": [
     {
       "method": "POST",
@@ -445,6 +445,17 @@
           ],
           "default": null,
           "title": "Project"
+        },
+        "service": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServiceIn"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2116,6 +2127,24 @@
         "revision"
       ],
       "title": "Revision",
+      "type": "object"
+    },
+    "ServiceIn": {
+      "additionalProperties": false,
+      "description": "What a service (the tool a target runs, such as CC-Docket) is called to\npeople. Eponine only carries its items: a notification about them is\ntitled with this name, never Eponine's.",
+      "properties": {
+        "name": {
+          "maxLength": 60,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ServiceIn",
       "type": "object"
     },
     "Settings": {

@@ -135,6 +135,13 @@ CREATE TABLE IF NOT EXISTS project_settings (
   approve_each INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (owner_id, machine, root)
 );
+CREATE TABLE IF NOT EXISTS services (
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  tool TEXT NOT NULL,
+  name TEXT NOT NULL,
+  registered_at REAL NOT NULL,
+  PRIMARY KEY (person_id, tool)
+);
 CREATE TABLE IF NOT EXISTS project_mutes (
   person_id INTEGER NOT NULL REFERENCES people(id),
   owner_id INTEGER NOT NULL REFERENCES people(id),
@@ -656,6 +663,21 @@ class Store:
                 if access is not None:
                     seen.append((target, access))
         return seen
+
+    def register_service(self, person_id: int, tool: str, name: str) -> None:
+        """What a person's service (a target's tool) is called to people."""
+        known = self._one('SELECT name FROM services WHERE person_id = ? AND tool = ?', (person_id, tool))
+        if known is not None and known['name'] == name:
+            return
+        self._run('INSERT INTO services (person_id, tool, name, registered_at) VALUES (?, ?, ?, ?)'
+                  ' ON CONFLICT (person_id, tool) DO UPDATE SET name = excluded.name,'
+                  ' registered_at = excluded.registered_at', (person_id, tool, name, self.now()))
+        self.audit('service.register', person_id=person_id, detail={'tool': tool, 'name': name})
+
+    def service_name(self, person_id: int, tool: str) -> str:
+        """The name a person's service registered; its tool id until it has."""
+        row = self._one('SELECT name FROM services WHERE person_id = ? AND tool = ?', (person_id, tool))
+        return str(row['name']) if row else tool
 
     def is_muted(self, person_id: int, target: sqlite3.Row) -> bool:
         """Whether a person muted notifications from the shared project a

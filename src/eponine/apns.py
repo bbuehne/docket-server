@@ -48,9 +48,6 @@ class ApnsSender:
     topic: str
     post: Callable[[str, dict[str, str], bytes], tuple[int, str]] | None = None
     now: Callable[[], float] = time.time
-    #: The title its notifications show: the app's own name, so a notification
-    #: reads as coming from the app it lands in. None keeps the server's.
-    title: str | None = None
     _token: tuple[float, str] | None = field(default=None, init=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -66,10 +63,8 @@ class ApnsSender:
             self.post = _http2_post()
 
     @classmethod
-    def from_file(cls, key_file: str | Path, key_id: str, team_id: str, topic: str,
-                  title: str | None = None) -> ApnsSender:
-        return cls(Path(key_file).read_text(encoding='utf-8'), key_id.strip(), team_id.strip(), topic.strip(),
-                   title=(title or '').strip()[:100] or None)
+    def from_file(cls, key_file: str | Path, key_id: str, team_id: str, topic: str) -> ApnsSender:
+        return cls(Path(key_file).read_text(encoding='utf-8'), key_id.strip(), team_id.strip(), topic.strip())
 
     def token(self) -> str:
         with self._lock:

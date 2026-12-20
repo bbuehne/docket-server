@@ -265,6 +265,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(400, f'this server speaks api {API}, not {body.api}')
         target_id = store.connect_target(key, body.tool, body.session, body.name, body.cwd, body.root,
                                          body.repoRoot, body.machine, body.project)
+        if body.service is not None:
+            store.register_service(key.person_id, body.tool, body.service.name)
         target = store.target(target_id)
         broadcast(target, 'target', None)
         owner = store.person(key.person_id)
@@ -291,9 +293,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if arrived:
             # The owner, and whoever a share lets answer and hasn't muted it;
             # they see the project's name, not the owner's session.
+            service = store.service_name(target['person_id'], target['tool'])
             for person_id in store.to_notify(target):
                 where = target['name'] if person_id == target['person_id'] else store_project_name(target)
-                background.add_task(push.notify, person_id, arrived, where or target['name'], target_id)
+                background.add_task(push.notify, person_id, arrived, where or target['name'], target_id,
+                                    'docket', service)
         broadcast(target, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
@@ -849,10 +853,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             chosen.append(person['id'])
         return sorted(set(chosen))
 
-    def tell(background: BackgroundTasks, person_id: int, row: Any, title: str) -> None:
-        """A notification to a person's devices about a stakeholder question."""
+    def tell(background: BackgroundTasks, person_id: int, row: Any, title: str, purpose: str) -> None:
+        """A notification to a person's devices about a stakeholder question,
+        titled by what it is about (push.PURPOSES)."""
         item = {'id': f's{row["id"]}', 'title': title, 'meta': {}}
-        background.add_task(push.notify, person_id, [item], project_name_of(row['root']), None)
+        background.add_task(push.notify, person_id, [item], project_name_of(row['root']), None, purpose)
 
     def owned_question(question_id: int, key: Key) -> Any:
         row = store.stakeholder_question(question_id)
@@ -862,7 +867,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 
     def send_out(row: Any, background: BackgroundTasks) -> None:
         for person_id in json.loads(row['addressees']):
-            tell(background, person_id, row, row['title'])
+            tell(background, person_id, row, row['title'], 'stakeholder-question')
 
     @app.post('/v1/targets/{target_id}/stakeholder-questions', response_model=StakeholderQuestion)
     def propose_stakeholder_question(target_id: str, body: StakeholderQuestionIn,
@@ -885,7 +890,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             row = store.stakeholder_question(question_id)
             send_out(row, background)
         else:
-            tell(background, key.person_id, row, f'To send: {body.title}')
+            tell(background, key.person_id, row, body.title, 'stakeholder-draft')
         stakeholder_changed(row)
         return question_view(row, key.person_id)
 
@@ -942,7 +947,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(400, 'that is not one of the options')
         store.answer_stakeholder_question(question_id, key, body.choice, body.text.strip())
         person = store.person(key.person_id)
-        tell(background, row['owner_id'], row, f'{person["name"] if person else "A stakeholder"} answered: {row["title"]}')
+        tell(background, row['owner_id'], row, f'{person["name"] if person else "A stakeholder"} answered: {row["title"]}',
+             'stakeholder-answer')
         stakeholder_changed(row)
         return question_view(row, key.person_id)
 

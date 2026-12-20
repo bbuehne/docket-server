@@ -11,7 +11,7 @@ self.addEventListener('push', event => {
   } catch {
     message = {};
   }
-  const title = typeof message.title === 'string' ? message.title.slice(0, 100) : 'Eponine';
+  const title = typeof message.title === 'string' ? message.title.slice(0, 100) : 'Docket';
   const body = typeof message.body === 'string' ? message.body.slice(0, 300) : 'Something waits for you.';
   event.waitUntil(self.registration.showNotification(title, {
     body,

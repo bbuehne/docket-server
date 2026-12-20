@@ -77,6 +77,14 @@ class Strict(BaseModel):
 # -- what a target sends ---------------------------------------------------------
 
 
+class ServiceIn(Strict):
+    """What a service (the tool a target runs, such as CC-Docket) is called to
+    people. Eponine only carries its items: a notification about them is
+    titled with this name, never Eponine's."""
+
+    name: Annotated[str, _line(60, min_length=1)]
+
+
 class ConnectIn(Strict):
     api: int = API
     tool: Annotated[str, _name(40)]
@@ -90,6 +98,9 @@ class ConnectIn(Strict):
     #: the main working tree's top-level folder, else the nearest folder
     #: above holding a beads project, else null. Normalized by the sender.
     project: Annotated[str, _line(1024)] | None = None
+    #: The service registering itself as it connects: what it is called to
+    #: people. Kept for this person and tool until it says otherwise.
+    service: ServiceIn | None = None
 
 
 class ItemIn(Strict):

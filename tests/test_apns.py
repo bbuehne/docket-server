@@ -200,35 +200,38 @@ def test_an_item_raised_past_the_threshold_notifies_once_then(setup) -> None:
     assert told(apple) == [['q1'], ['q1']]
 
 
-def test_an_app_can_title_its_notifications_with_its_own_name(tmp_path) -> None:
-    apple = FakeApple()
-    titled = ApnsSender(KEY_PEM, 'ABC123DEFG', 'DEF123GHIJ', 'com.example.docket', post=apple.post, now=Clock(),
-                        title='Docket')
-    app = create_app(tmp_path / 't.sqlite3', now=Clock(), pusher=Pusher(Store(':memory:'), send=lambda **_: None,
-                                                                         apns=titled))
-    store: Store = app.state.store
-    barry = store.add_person('barry')
-    keys = {'session': make_key(store, barry, 'session', set(), 'desktop'),
-            'iphone': make_key(store, barry, 'client', {'see', 'answer'}, 'iPhone app')}
-    with TestClient(app) as http:
-        world = World(http=http, clock=Clock(), keys=keys)
-        http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
-        queue_new(world, question('q1'))
-    assert apple.sent[0]['body']['aps']['alert']['title'] == 'Docket'
-    assert apple.sent[0]['body']['items'] == ['q1'], 'the rest as before'
+
+def test_a_notification_is_titled_by_what_it_is_about() -> None:
+    from eponine.push import what_waits
+
+    question_item = {'id': 'q1', 'kind': 'question', 'title': 'Tabs or spaces?'}
+    task_item = {'id': 't1', 'kind': 'task', 'title': 'Merge it'}
+    assert what_waits([question_item], 'bookshelf', False, service='Docket')['title'] == 'Docket', \
+        "a session's item: its service's name, never Eponine's"
+    assert what_waits([question_item], 'bookshelf', False)['body'] == 'A question waits for you.'
+    assert what_waits([task_item], 'bookshelf', False)['body'] == 'A task waits for you.'
+    assert what_waits([question_item, task_item], 'bookshelf', False)['body'] == '2 things wait for you.'
+    asked = what_waits([{'id': 's1', 'title': 'Round prices?'}], 'bookshelf', False, purpose='stakeholder-question')
+    assert (asked['title'], asked['body']) == ('Stakeholder question',
+                                               'A question about what to build waits for your answer.')
+    shown = what_waits([{'id': 's1', 'title': 'Round prices?'}], 'bookshelf', True, purpose='stakeholder-question')
+    assert shown['body'] == 'bookshelf: Round prices?'
+    assert what_waits([{'id': 's1'}], 'b', False, purpose='stakeholder-answer')['title'] == 'Stakeholder answer'
+    assert what_waits([{'id': 's1'}], 'b', False, purpose='stakeholder-draft')['title'] == 'Stakeholder question to send'
 
 
-def test_the_title_comes_from_the_command_or_the_environment(tmp_path, monkeypatch) -> None:
-    import argparse
+def test_a_service_names_itself_when_it_connects_and_its_notifications_carry_that_name(setup) -> None:
+    world, apple, store = setup
+    world.http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
+    queue_new(world, question('q1'))
+    assert apple.sent[-1]['body']['aps']['alert']['title'] == 'cc-docket', 'unregistered: its tool id'
 
-    from eponine import apns_sender
-
-    key = tmp_path / 'AuthKey.p8'
-    key.write_text(KEY_PEM, encoding='utf-8')
-    base = dict(apns_key=str(key), apns_key_id='ABC123DEFG', apns_team_id='DEF123GHIJ', apns_topic='com.example.docket')
-    monkeypatch.delenv('EPONINE_APNS_TITLE', raising=False)
-    monkeypatch.delenv('DOCKET_APNS_TITLE', raising=False)
-    assert apns_sender(argparse.Namespace(**base, apns_title=None)).title is None
-    monkeypatch.setenv('EPONINE_APNS_TITLE', 'Docket')
-    assert apns_sender(argparse.Namespace(**base, apns_title=None)).title == 'Docket'
-    assert apns_sender(argparse.Namespace(**base, apns_title='Other')).title == 'Other'
+    registered = world.http.post('/v1/targets', headers=world.as_('session'), json={
+        'tool': 'cc-docket', 'session': 's1', 'name': 'bookshelf', 'cwd': 'c', 'root': 'r', 'machine': 'm',
+        'service': {'name': 'Docket'}})
+    assert registered.status_code == 200
+    world.http.put(f"/v1/targets/{registered.json()['target']}/items", headers=world.as_('session'),
+                   json={'items': [question('q1'), question('q2')]})
+    assert apple.sent[-1]['body']['aps']['alert'] == {'title': 'Docket', 'body': 'A question waits for you.'}
+    # Kept for later connections that don't say it again; another tool is its own service.
+    assert store.service_name(1, 'cc-docket') == 'Docket' and store.service_name(1, 'other-tool') == 'other-tool'

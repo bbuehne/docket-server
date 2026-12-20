@@ -195,7 +195,6 @@ notifications need none of this.
          EPONINE_APNS_KEY_ID: ABC123DEFG
          EPONINE_APNS_TEAM_ID: DEF123GHIJ
          EPONINE_APNS_TOPIC: com.example.docket
-         EPONINE_APNS_TITLE: Docket         # optional: the app's name, as the notifications' title
    ```
 
 4. `docker compose up -d`. The app registers its device token with
@@ -208,8 +207,9 @@ running a development (sandbox) build of the app. A production build has
 registered; delivery to it hasn't been watched yet.
 
 Installed with uv instead: `serve --apns-key FILE --apns-key-id ID
---apns-team-id ID --apns-topic BUNDLE`, and `--apns-title NAME` if you like.
+--apns-team-id ID --apns-topic BUNDLE`.
 
-The app's notifications are titled `EPONINE_APNS_TITLE` (`--apns-title`), so
-they read as coming from the app they land in; without it, "Eponine". The
-page's own browser notifications are always titled "Eponine".
+A notification's title says what it is about, not that it came through this
+server: for a session's new question or task, the name its service
+registered when it connected (CC-Docket registers "Docket"); "Stakeholder
+question" for one sent to you; "Stakeholder answer" when one is answered.

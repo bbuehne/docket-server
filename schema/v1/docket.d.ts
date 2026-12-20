@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "461bdccaa40aa048"
+export declare const FORMATS: "14de73ce8cd2eaac"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -68,6 +68,7 @@ export interface ConnectIn {
    * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
    */
   project?: string | null
+  service?: ServiceIn | null
 }
 
 /**
@@ -523,6 +524,20 @@ export interface Responses {
 export interface Revision {
   id: string
   revision: number
+}
+
+/**
+ * What a service (the tool a target runs, such as CC-Docket) is called to
+ * people. Eponine only carries its items: a notification about them is
+ * titled with this name, never Eponine's.
+ */
+export interface ServiceIn {
+  /**
+   * @minLength 1
+   * @maxLength 60
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  name: string
 }
 
 export interface Settings {

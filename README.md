@@ -137,6 +137,11 @@ share lets answer; someone who may only see it is not notified. A person
 can mute one project shared with them (on its page): its items still show,
 but notify none of their devices.
 
+A notification is titled by what it is about, never by this server's name:
+a session's items by the name its service registered when it connected
+(CC-Docket registers "Docket"; one that hasn't is named by its tool id),
+and this server's own features by theirs ("Stakeholder question").
+
 Each device chooses which items notify it (`notifyAt`): everything (`low`),
 `medium` priority and up (the default), `high` and up, or only what blocks
 Claude (`blocked`). An item that blocks always notifies; one with no priority
@@ -227,7 +232,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 
 | Who | Call | Does |
 | --- | --- | --- |
-| Target | `POST /v1/targets` | Connect: tool, session, name, folders, machine, and `project`: the project root by the rule CC-Docket and its clients share, which per-project retention follows. Answers the target's id. |
+| Target | `POST /v1/targets` | Connect: tool, session, name, folders, machine, and `project`: the project root by the rule CC-Docket and its clients share, which per-project retention follows. With `service: {name}` the tool registers what it is called to people, which titles notifications about its items. Answers the target's id. |
 | Target | `PUT /v1/targets/{id}/items` | The whole queue. An item's revision counts up when its title, kind or `content` changes. |
 | Target | `GET /v1/targets/{id}/responses?wait=60` | Responses waiting for it, held open until one arrives, and `devicesAt`: when the devices that may answer it last changed. |
 | Target | `POST /v1/targets/{id}/responses/{rid}/outcome` | Accepted, or rejected with a reason; or `waiting: trust`: the session holds it until its person trusts the device that signed it. A held response stays open, is offered again when the session reconnects, and can be withdrawn. |
