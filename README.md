@@ -39,6 +39,9 @@ docket page, and a native iPhone app as its clients.
   so a session can tell it came from one of its person's devices and not from
   the server. A session can trust a new device before any answer comes from
   it, and holds an answer from an untrusted one until it is trusted.
+- **Stakeholder questions:** questions about what to build, for the people
+  who decide it. Their answers come back to the project's owner, never
+  straight to Claude; the owner's decision goes to the project's sessions.
 - **Notifications** to browsers (Web Push) and to a native iPhone app
   (Apple's push service), each device choosing which items notify it.
 - **Retention per project,** 30 days by default: settled responses and ended
@@ -193,6 +196,30 @@ as text: the page builds no markup from it, follows no links in it, and is
 served with a policy that lets it run only its own script and talk only to
 this server.
 
+## Stakeholder questions
+
+Questions about what to build, for people who decide features but don't see
+the code: a designer, a game's balance owner, a client. A question belongs to
+a project, not a session, and its stakeholders are whoever the owner shares
+the project with **as a stakeholder** (from the project's page): they see and
+answer that project's stakeholder questions only, never its sessions or other
+items.
+
+1. **A session proposes one** (`POST /v1/targets/{id}/stakeholder-questions`):
+   a title, what the reader needs to know, options with the session's lean,
+   and whom it is for (`to`, by name; empty for all its stakeholders).
+2. **It goes out** when the owner sends it from the page, where they can edit
+   it first; or at once, if the owner gave the project standing approval
+   (on its page: "Send this project's stakeholder questions without asking me
+   first"). A project with no stakeholders keeps it as a draft.
+3. **Stakeholders answer on the page,** signed in: an option, words, or both.
+   They are notified when one is sent to them.
+4. **Every answer comes to the owner,** named, and to no session. The owner
+   accepts one as given, or decides in their own words.
+5. **The decision goes to the project's sessions:** each open one at once
+   (`decisions` in its next reply), and each one that connects later
+   (`decisions` in `Connected`, the latest 50). Decisions are kept.
+
 ## The API, in brief
 
 Every call but `GET /v1/health`, signing in, and a machine's device-code calls
@@ -213,6 +240,11 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
 | Client | `PUT /v1/settings` | Moved-on answers: `review` (default) or `correction`. |
 | Browser | `POST /v1/signin`, `POST /v1/signout` | Name and password; the key goes in a cookie. Sign-out revokes it. |
+| Target | `POST /v1/targets/{id}/stakeholder-questions` | Propose a stakeholder question for the session's project. It waits as a draft for the owner, unless the project has standing approval. |
+| Client | `GET /v1/stakeholder-questions` | The person's own projects' stakeholder questions (with every answer), and those sent to them (with their own answer). Needs `see`. |
+| Client | `POST /v1/stakeholder-questions/{id}/send`, `/withdraw`, `/decide` | The owner sends a draft (with edits), withdraws one, or decides one (`answer`, an answer's id, and or `text`). Needs `see` and `answer`. |
+| Client | `POST /v1/stakeholder-questions/{id}/answer` | A stakeholder answers (`choice` and or `text`); a second answer replaces the first. Needs `answer`. |
+| Client | `GET`, `PUT /v1/targets/{id}/stakeholder-settings` | The owner's standing approval for the project (`approveEach`), and its stakeholders. Needs `see` and `answer`. |
 | Client | `PUT /v1/targets/{id}/mute` | Mute (`muted: true`) or unmute notifications from the project a shared target belongs to, every session of it. A shared target says `muted`. Needs `see`. |
 | Client | `GET /v1/shares`, `POST /v1/shares`, `POST /v1/shares/{id}/remove` | Shares made and shares received; share a project (by machine and root) with a person or a team, to see or to answer, optionally straight through; remove one, or leave one made to you. Needs `see` and `answer`. |
 | Client | `GET /v1/teams`, `PUT /v1/teams/{id}/members`, `POST /v1/teams/{id}/members/remove`, `PUT /v1/teams/{id}/retention` | The person's teams; an admin adds, removes and promotes members and sets the default retention; anyone may leave. Needs `see` and `answer`. |
@@ -269,7 +301,9 @@ Deprecation warnings fail the tests.
 - Sign-in through GitHub, which doesn't offer OpenID Connect for this;
   passwords, Cloudflare Access and OpenID Connect providers so far. OpenID
   Connect is tested against a stand-in provider, not yet a real one.
-- Stakeholder questions: items for people who don't run Claude Code, asked
-  through a channel they already use.
+- Stakeholder questions: CC-Docket's side (marking a question for
+  stakeholders, approving it in the pane, telling Claude the decision), and a
+  notice with a link posted to a Discord channel. Answers are given only on
+  the page; nothing is read back from Discord.
 - The Tailscale, Caddy and local-network recipes are written but not yet run
   end to end; the Cloudflare Tunnel and Access one is in use.

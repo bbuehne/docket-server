@@ -12,6 +12,7 @@ reaches another person's targets.
 # parameter types at run time, and several name functions local to create_app.
 import asyncio
 import contextlib
+import json
 import functools
 import hashlib
 import ipaddress
@@ -35,7 +36,9 @@ from .push import Pusher, is_push_service, level_of
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .store import project_of, same_project
 from .models import Response as ResponseOut
-from .models import (API, Connected, ConnectIn, DeviceDecided, Devices, Muted, MuteIn, DeviceDecideIn, DeviceRequest, DeviceStarted,
+from .models import (API, Connected, ConnectIn, DeviceDecided, Devices, Muted, MuteIn, StakeholderAnswerIn,
+                     StakeholderDecideIn, StakeholderEditIn, StakeholderQuestion, StakeholderQuestionIn,
+                     StakeholderQuestions, StakeholderSettings, StakeholderSettingsIn, DeviceDecideIn, DeviceRequest, DeviceStarted,
                      DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
                      ApnsDeviceIn, ApnsDeviceRemoveIn, Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
                      QueueIn, QueueTaken, RespondIn, ResolveIn, Responses, Settings, SettingsIn, SignedIn, SignInIn,
@@ -266,7 +269,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         broadcast(target, 'target', None)
         owner = store.person(key.person_id)
         return {'api': API, 'target': target_id, 'person': owner['name'] if owner else None,
-                'devicesAt': store.devices_at(key.person_id)}
+                'devicesAt': store.devices_at(key.person_id),
+                'decisions': [decision_view(row) for row in store.take_decisions(target, everything=True)]}
 
     @app.put('/v1/targets/{target_id}/items', response_model=QueueTaken)
     def send_queue(target_id: str, body: QueueIn, key: Annotated[Key, Depends(as_target)],
@@ -301,13 +305,17 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     ) -> dict[str, Any]:
         owned_target(target_id, key)
         store.touch_target(target_id)
+        target = store.target(target_id)
         waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
-        if not waiting and wait > 0:
+        decided = store.take_decisions(target)
+        if not waiting and not decided and wait > 0:
             await hub.wait_for_target(target_id, wait)
             waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
+            decided = store.take_decisions(target)
         for response in waiting:
             announce_response(key.person_id, response['id'])
-        return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id)}
+        return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id),
+                'decisions': [decision_view(row) for row in decided]}
 
     @app.post('/v1/targets/{target_id}/responses/{response_id}/outcome', response_model=OutcomeTaken)
     def report_outcome(target_id: str, response_id: str, body: OutcomeIn,
@@ -724,7 +732,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 'root': row['root'] if given else None, 'machine': row['machine'] if given else None,
                 'person': row['person_name'] if given else None, 'team': row['team_name'] if given else None,
                 'canAnswer': bool(row['can_answer']), 'straightThrough': bool(row['straight_through']),
-                'createdAt': row['created_at']}
+                'createdAt': row['created_at'], 'stakeholder': bool(row['stakeholder'])}
 
     def received_view(row: Any, person_id: int) -> dict[str, Any]:
         view = share_view(row, given=False)
@@ -738,7 +746,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     @app.get('/v1/shares', response_model=Shares)
     def list_shares(key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
         return {'given': [share_view(row, True) for row in store.shares_given(key.person_id)],
-                'received': [received_view(row, key.person_id) for row in store.shares_reaching(key.person_id)
+                'received': [received_view(row, key.person_id)
+                             for row in store.shares_reaching(key.person_id, stakeholder=None)
                              if row['owner_id'] != key.person_id]}
 
     @app.post('/v1/shares', response_model=Share)
@@ -747,6 +756,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(400, 'share with one person or one team')
         if body.straightThrough and not body.canAnswer:
             raise HTTPException(400, 'answers can go straight through only when answering is shared')
+        if body.stakeholder and body.canAnswer:
+            raise HTTPException(400, 'a stakeholder share is for stakeholder questions only: it answers nothing else')
         mine = [t for t in store.targets_of(key.person_id)
                 if t['machine'] == body.machine and same_project(project_of(t), body.root)]
         if not mine:
@@ -764,7 +775,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 raise HTTPException(404, 'no such team of yours')
             team_id = body.team
         share_id = store.add_share(key.person_id, body.machine, project_of(mine[0]), person_id=person_id,
-                                   team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough)
+                                   team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough,
+                                   stakeholder=body.stakeholder)
         for target in mine:
             broadcast(target, 'target', None)
         if body.canAnswer:
@@ -780,6 +792,205 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(404, 'no such share')
         store.remove_share(share_id, by=key.person_id)
         return {'revoked': True}
+
+    # -- stakeholder questions: what to build, for the people who decide it ---------
+    #
+    # A session proposes; its owner sends (or the project's standing approval
+    # does); stakeholders answer on the page; every answer comes back to the
+    # owner, who decides; the decision goes to the project's sessions. Nothing a
+    # stakeholder writes reaches a session unless the owner decides on it.
+
+    def project_name_of(root: str) -> str:
+        return [part for part in root.replace('\\', '/').split('/') if part][-1] if root else ''
+
+    def names_of(ids: list[int]) -> list[str]:
+        people = [store.person(one) for one in ids]
+        return [person['name'] for person in people if person]
+
+    def question_view(row: Any, person_id: int) -> dict[str, Any]:
+        mine = row['owner_id'] == person_id
+        owner = store.person(row['owner_id'])
+        answers = [{'id': one['id'], 'person': one['person_name'], 'choice': one['choice'], 'text': one['text'],
+                    'answeredAt': one['answered_at']}
+                   for one in store.stakeholder_answers(row['id']) if mine or one['person_id'] == person_id]
+        addressees = json.loads(row['addressees'])
+        return {'id': row['id'], 'project': project_name_of(row['root']), 'owner': owner['name'] if owner else '',
+                'machine': row['machine'] if mine else None, 'root': row['root'] if mine else None,
+                'title': row['title'], 'context': row['context'], 'options': json.loads(row['options']),
+                'recommend': row['recommend'], 'to': names_of(addressees) if mine else [],
+                'state': row['state'], 'createdAt': row['created_at'], 'sentAt': row['sent_at'],
+                'decidedAt': row['decided_at'], 'decision': row['decision'], 'answers': answers, 'mine': mine}
+
+    def decision_view(row: Any) -> dict[str, Any]:
+        answered_by = None
+        if row['decided_from'] is not None:
+            given = next((one for one in store.stakeholder_answers(row['id']) if one['id'] == row['decided_from']), None)
+            answered_by = given['person_name'] if given else None
+        return {'id': row['id'], 'title': row['title'], 'context': row['context'],
+                'options': json.loads(row['options']), 'decision': row['decision'] or '',
+                'answeredBy': answered_by, 'decidedAt': row['decided_at']}
+
+    def stakeholder_changed(row: Any) -> None:
+        """Tells the owner's and the addressees' open clients to read it again."""
+        for person_id in {row['owner_id'], *json.loads(row['addressees'])}:
+            hub.publish(person_id, 'stakeholder', {'id': row['id']})
+
+    def resolve_addressees(owner_id: int, machine: str, root: str, names: list[str]) -> list[int]:
+        """The stakeholders a question is for, by name; none named means all."""
+        stakeholders = store.stakeholders_of(owner_id, machine, root)
+        if not names:
+            return stakeholders
+        chosen = []
+        for name in names:
+            person = store.person_by_name(name)
+            if person is None or person['id'] not in stakeholders:
+                known = ', '.join(names_of(stakeholders)) or 'none yet'
+                raise HTTPException(400, f'{name} is not a stakeholder of this project (its stakeholders: {known})')
+            chosen.append(person['id'])
+        return sorted(set(chosen))
+
+    def tell(background: BackgroundTasks, person_id: int, row: Any, title: str) -> None:
+        """A notification to a person's devices about a stakeholder question."""
+        item = {'id': f's{row["id"]}', 'title': title, 'meta': {}}
+        background.add_task(push.notify, person_id, [item], project_name_of(row['root']), None)
+
+    def owned_question(question_id: int, key: Key) -> Any:
+        row = store.stakeholder_question(question_id)
+        if row is None or row['owner_id'] != key.person_id:
+            raise HTTPException(404, 'no such stakeholder question of yours')
+        return row
+
+    def send_out(row: Any, background: BackgroundTasks) -> None:
+        for person_id in json.loads(row['addressees']):
+            tell(background, person_id, row, row['title'])
+
+    @app.post('/v1/targets/{target_id}/stakeholder-questions', response_model=StakeholderQuestion)
+    def propose_stakeholder_question(target_id: str, body: StakeholderQuestionIn,
+                                     key: Annotated[Key, Depends(as_target)],
+                                     background: BackgroundTasks) -> dict[str, Any]:
+        """A session's question for its project's stakeholders. It waits for
+        the owner to send it, unless the project has standing approval; with no
+        stakeholders yet, it waits as a draft either way."""
+        target = owned_target(target_id, key)
+        root = project_of(target)
+        addressees = resolve_addressees(key.person_id, target['machine'], root, body.to)
+        goes = bool(addressees) and not store.approves_each(key.person_id, target['machine'], root)
+        question_id = store.add_stakeholder_question(
+            key.person_id, target['machine'], root, target_id, title=body.title, context=body.context,
+            options=body.options, recommend=body.recommend, addressees=[] if not body.to else addressees,
+            state='out' if goes else 'draft')
+        row = store.stakeholder_question(question_id)
+        if goes:
+            store.edit_stakeholder_question(question_id, addressees=addressees)
+            row = store.stakeholder_question(question_id)
+            send_out(row, background)
+        else:
+            tell(background, key.person_id, row, f'To send: {body.title}')
+        stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.get('/v1/stakeholder-questions', response_model=StakeholderQuestions)
+    def list_stakeholder_questions(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        return {'questions': [question_view(row, key.person_id) for row in store.stakeholder_questions_for(key.person_id)]}
+
+    @app.post('/v1/stakeholder-questions/{question_id}/send', response_model=StakeholderQuestion)
+    def send_stakeholder_question(question_id: int, body: StakeholderEditIn, key: Annotated[Key, Depends(managing)],
+                                  background: BackgroundTasks) -> dict[str, Any]:
+        """The owner sends a draft, with any edits."""
+        row = owned_question(question_id, key)
+        if row['state'] != 'draft':
+            raise HTTPException(409, f'this question is {row["state"]}, not a draft')
+        names = body.to if body.to is not None else names_of(json.loads(row['addressees']))
+        addressees = resolve_addressees(key.person_id, row['machine'], row['root'], names)
+        if not addressees:
+            raise HTTPException(409, 'this project has no stakeholders yet: share it with someone as a stakeholder')
+        edits = {name: value for name, value in (('title', body.title), ('context', body.context),
+                                                  ('options', body.options), ('recommend', body.recommend))
+                 if value is not None}
+        store.edit_stakeholder_question(question_id, addressees=addressees, **edits)
+        if not store.send_stakeholder_question(question_id, key.person_id):
+            raise HTTPException(409, 'this question is no longer a draft')
+        row = store.stakeholder_question(question_id)
+        send_out(row, background)
+        stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.post('/v1/stakeholder-questions/{question_id}/withdraw', response_model=StakeholderQuestion)
+    def withdraw_stakeholder_question(question_id: int, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        row = owned_question(question_id, key)
+        if not store.withdraw_stakeholder_question(question_id, key.person_id):
+            raise HTTPException(409, f'this question is {row["state"]}: it can no longer be withdrawn')
+        row = store.stakeholder_question(question_id)
+        stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.post('/v1/stakeholder-questions/{question_id}/answer', response_model=StakeholderQuestion)
+    def answer_stakeholder_question(question_id: int, body: StakeholderAnswerIn,
+                                    key: Annotated[Key, Depends(answering)],
+                                    background: BackgroundTasks) -> dict[str, Any]:
+        """A stakeholder's answer. It goes to the owner, never to a session."""
+        row = store.stakeholder_question(question_id)
+        addressed = (row is not None and key.person_id in json.loads(row['addressees'])
+                     and key.person_id in store.stakeholders_of(row['owner_id'], row['machine'], row['root']))
+        if row is None or not addressed:
+            raise HTTPException(404, 'no such stakeholder question for you')
+        if row['state'] != 'out':
+            raise HTTPException(409, f'this question is {row["state"]}: it takes no more answers')
+        if body.choice is None and not body.text.strip():
+            raise HTTPException(400, 'an answer needs one of the options or some words')
+        if body.choice is not None and body.choice not in json.loads(row['options']):
+            raise HTTPException(400, 'that is not one of the options')
+        store.answer_stakeholder_question(question_id, key, body.choice, body.text.strip())
+        person = store.person(key.person_id)
+        tell(background, row['owner_id'], row, f'{person["name"] if person else "A stakeholder"} answered: {row["title"]}')
+        stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.post('/v1/stakeholder-questions/{question_id}/decide', response_model=StakeholderQuestion)
+    def decide_stakeholder_question(question_id: int, body: StakeholderDecideIn,
+                                    key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        """The owner decides: a stakeholder's answer as given, or their own
+        words. The decision goes to every open session of the project, and to
+        each that connects later."""
+        row = owned_question(question_id, key)
+        if row['state'] != 'out':
+            raise HTTPException(409, f'this question is {row["state"]}: only one that is out can be decided')
+        decision = body.text.strip()
+        if body.answer is not None:
+            given = next((one for one in store.stakeholder_answers(question_id) if one['id'] == body.answer), None)
+            if given is None:
+                raise HTTPException(404, 'no such answer to this question')
+            if not decision:
+                decision = ': '.join(part for part in (given['choice'], given['text']) if part)
+        if not decision:
+            raise HTTPException(400, 'a decision needs an answer to accept or some words')
+        if not store.decide_stakeholder_question(question_id, decision, body.answer, key.person_id):
+            raise HTTPException(409, 'this question was decided or withdrawn meanwhile')
+        row = store.stakeholder_question(question_id)
+        for target in store.targets_of(key.person_id):
+            if (target['ended_at'] is None and target['machine'] == row['machine']
+                    and same_project(project_of(target), row['root'])):
+                hub.wake_target(target['id'])
+        stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.get('/v1/targets/{target_id}/stakeholder-settings', response_model=StakeholderSettings)
+    def get_stakeholder_settings(target_id: str, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        target, access = visible_target(target_id, key)
+        if access['role'] != 'owner':
+            raise HTTPException(403, "only the project's owner sets how its stakeholder questions go out")
+        root = project_of(target)
+        return {'approveEach': store.approves_each(key.person_id, target['machine'], root),
+                'stakeholders': names_of(store.stakeholders_of(key.person_id, target['machine'], root))}
+
+    @app.put('/v1/targets/{target_id}/stakeholder-settings', response_model=StakeholderSettings)
+    def put_stakeholder_settings(target_id: str, body: StakeholderSettingsIn,
+                                 key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        target, access = visible_target(target_id, key)
+        if access['role'] != 'owner':
+            raise HTTPException(403, "only the project's owner sets how its stakeholder questions go out")
+        store.set_approves_each(key.person_id, target['machine'], project_of(target), body.approveEach)
+        return get_stakeholder_settings(target_id, key)
 
     # -- a device's signing key -----------------------------------------------------
 

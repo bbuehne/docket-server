@@ -16,6 +16,8 @@ const state = {
   signedIn: false,      // signed in by password: the key is in a cookie this script never sees
   targets: new Map(),   // target id -> target, with its items
   review: [],           // responses held for the person's review
+  stakeholder: [],      // stakeholder questions: the person's own projects', and those sent to them
+  stakeholderDrawn: null, // what the stakeholder section was last drawn from
   latest: new Map(),    // "target/item" -> the newest response to it
   drafts: new Map(),    // "target/item" -> { text, picks } the person is composing
   busy: new Set(),      // "target/item" with a request on its way
@@ -155,6 +157,7 @@ async function call(method, path, body, quiet) {
 
 async function loadAll() {
   const [listed, held] = await Promise.all([call('GET', '/v1/targets'), call('GET', '/v1/review')]);
+  await loadStakeholder(false);
   state.targets = new Map(listed.targets.map(target => [target.id, target]));
   state.review = held.responses;
   for (const response of held.responses) note(response);
@@ -288,8 +291,153 @@ function handle(name, data) {
   } else if (name === 'response') {
     note(data);
     heldAgain(data);
+  } else if (name === 'stakeholder') {
+    loadStakeholder(true).catch(() => {});
+    return;
   }
   render();
+}
+
+// -- stakeholder questions ----------------------------------------------------------
+//
+// Questions about what to build, for the people who decide it. The owner sends a
+// session's draft, sees every answer, and decides; a stakeholder answers. The
+// section is drawn again only when its questions change, so typing survives the
+// page's other live updates.
+
+async function loadStakeholder(draw) {
+  try {
+    state.stakeholder = (await call('GET', '/v1/stakeholder-questions')).questions;
+  } catch {
+    state.stakeholder = [];
+  }
+  if (draw) render();
+}
+
+function stakeholderInView(question) {
+  const view = state.view;
+  if (!view.project || !question.mine) return true;
+  return `${asText(question.machine)}\u0001${asText(question.root)}`.toLowerCase() === view.project.toLowerCase();
+}
+
+function drawStakeholder() {
+  const shown = (state.stakeholder || []).filter(one => one.state !== 'withdrawn' && stakeholderInView(one));
+  const drawn = JSON.stringify([shown, state.view.project]);
+  if (drawn === state.stakeholderDrawn) return;
+  state.stakeholderDrawn = drawn;
+  const open = shown.filter(one => one.state !== 'decided');
+  const decided = shown.filter(one => one.state === 'decided');
+  $('stakeholder').hidden = shown.length === 0;
+  $('stakeholder-list').replaceChildren(
+    ...open.map(one => (one.mine ? drawOwnQuestion(one) : drawTheirQuestion(one))),
+    decided.length ? el('details', {}, [el('summary', { text: `Decided (${decided.length})` }),
+      ...decided.map(drawDecided)]) : null,
+  );
+}
+
+const sq = question => `s${question.id}`;
+
+function stakeholderHead(question) {
+  return [
+    el('p', { class: 'title' }, [el('span', { class: 'item-id', text: sq(question) }), asText(question.title)]),
+    el('p', { class: 'muted', text: question.mine
+      ? [question.project, question.state === 'draft' ? 'draft: not sent' : `for ${question.to.join(', ') || 'no one yet'}`,
+        ago(question.sentAt || question.createdAt)].filter(Boolean).join(' · ')
+      : `${asText(question.project)}, from ${asText(question.owner)} · ${ago(question.sentAt || question.createdAt)}` }),
+    question.context ? el('p', { class: 'text', text: asText(question.context) }) : null,
+  ];
+}
+
+async function stakeholderCall(path, body, error) {
+  try {
+    await call('POST', path, body);
+    await loadStakeholder(true);
+  } catch (failure) {
+    error.textContent = asText(failure.message);
+  }
+}
+
+function drawOwnQuestion(question) {
+  const error = el('p', { class: 'note bad', role: 'alert' });
+  const path = `/v1/stakeholder-questions/${question.id}`;
+  const withdraw = el('button', { type: 'button', class: 'quiet', text: 'Withdraw',
+    onclick: () => window.confirm(`Withdraw ${sq(question)}?`) && stakeholderCall(`${path}/withdraw`, undefined, error) });
+  if (question.state === 'draft') {
+    const title = el('input', { type: 'text', 'aria-label': 'Question', value: question.title });
+    const context = el('textarea', { 'aria-label': 'What they need to know' });
+    context.value = question.context;
+    const options = el('textarea', { 'aria-label': 'Options, one a line' });
+    options.value = question.options.join('\n');
+    const to = el('input', { type: 'text', 'aria-label': 'For (names, or empty for all)', value: question.to.join(', ') });
+    const send = () => stakeholderCall(`${path}/send`, {
+      title: title.value.trim(), context: context.value,
+      options: options.value.split('\n').map(line => line.trim()).filter(Boolean),
+      to: to.value.split(',').map(name => name.trim()).filter(Boolean),
+    }, error);
+    return el('article', { class: 'held stakeholder-q' }, [
+      ...stakeholderHead(question),
+      el('label', { class: 'field' }, ['Question', title]),
+      el('label', { class: 'field' }, ['What they need to know', context]),
+      el('label', { class: 'field' }, ['Options, one a line', options]),
+      el('label', { class: 'field' }, ['For (names; empty for all stakeholders)', to]),
+      el('div', { class: 'row' }, [el('button', { type: 'button', text: 'Send to stakeholders', onclick: send }), withdraw]),
+      error,
+    ]);
+  }
+  const own = el('textarea', { 'aria-label': 'Your decision, in your own words' });
+  return el('article', { class: 'held stakeholder-q' }, [
+    ...stakeholderHead(question),
+    question.options.length ? el('ul', { class: 'options' }, question.options.map(option => el('li', {
+      text: option === question.recommend ? `${option} (the session's lean)` : option }))) : null,
+    question.answers.length
+      ? el('ul', { class: 'answers' }, question.answers.map(answer => el('li', {}, [
+        el('span', { text: `${answer.person}: ${[answer.choice, answer.text].filter(Boolean).join(': ')}` }),
+        el('button', { type: 'button', class: 'quiet', text: 'Accept this',
+          onclick: () => stakeholderCall(`${path}/decide`, { answer: answer.id }, error) }),
+      ])))
+      : el('p', { class: 'muted', text: 'No answers yet.' }),
+    el('label', { class: 'field' }, ['Or decide in your own words', own]),
+    el('div', { class: 'row' }, [
+      el('button', { type: 'button', text: 'Decide', onclick: () => own.value.trim() && stakeholderCall(`${path}/decide`, { text: own.value }, error) }),
+      withdraw,
+    ]),
+    el('p', { class: 'hint', text: 'Answers come to you only. The decision you make goes to every session of this project.' }),
+    error,
+  ]);
+}
+
+function drawTheirQuestion(question) {
+  const error = el('p', { class: 'note bad', role: 'alert' });
+  const mine = question.answers[0];
+  let choice = mine ? mine.choice : null;
+  const words = el('textarea', { 'aria-label': 'Your answer, in words' });
+  words.value = mine ? mine.text : '';
+  const buttons = question.options.map(option => el('button', {
+    type: 'button', class: 'option', 'aria-pressed': String(option === choice),
+    text: option === question.recommend ? `${option} (suggested)` : option,
+    onclick: event => {
+      choice = option === choice ? null : option;
+      for (const one of buttons) one.setAttribute('aria-pressed', String(one === event.currentTarget && choice !== null));
+    },
+  }));
+  if (question.state === 'decided') return drawDecided(question);
+  return el('article', { class: 'held stakeholder-q' }, [
+    ...stakeholderHead(question),
+    buttons.length ? el('div', { class: 'row' }, buttons) : null,
+    el('label', { class: 'field' }, ['In words (optional with a choice)', words]),
+    el('div', { class: 'row' }, [el('button', { type: 'button', text: mine ? 'Change my answer' : 'Send my answer',
+      onclick: () => stakeholderCall(`/v1/stakeholder-questions/${question.id}/answer`,
+        { choice, text: words.value }, error) })]),
+    mine ? el('p', { class: 'note good', text: `Your answer: ${[mine.choice, mine.text].filter(Boolean).join(': ')}` }) : null,
+    error,
+  ]);
+}
+
+function drawDecided(question) {
+  return el('article', { class: 'held stakeholder-q' }, [
+    ...stakeholderHead(question),
+    el('p', { class: 'note good', text: `Decided: ${asText(question.decision)}` }),
+  ]);
 }
 
 // -- what the person does -------------------------------------------------------
@@ -834,7 +982,8 @@ async function fillSharing(box, project) {
   const list = given.length
     ? el('ul', { class: 'share-list' }, given.map(one => el('li', {}, [
       el('span', { text: one.person ? one.person : `team ${asText(one.team)}` }),
-      el('span', { class: 'muted', text: !one.canAnswer ? 'sees' : one.straightThrough ? 'answers, straight through' : 'answers, with your OK' }),
+      el('span', { class: 'muted', text: one.stakeholder ? 'stakeholder: its stakeholder questions only'
+        : !one.canAnswer ? 'sees' : one.straightThrough ? 'answers, straight through' : 'answers, with your OK' }),
       el('button', {
         type: 'button', class: 'quiet', text: 'Remove',
         onclick: async () => {
@@ -852,8 +1001,9 @@ async function fillSharing(box, project) {
       event.preventDefault();
       const fields = event.target.elements;
       const who = fields.who.value;
-      const body = { machine: project.machine, root: project.root, canAnswer: fields.answer.checked,
-        straightThrough: fields.answer.checked && fields.through.checked };
+      const stakeholder = fields.stakeholder.checked;
+      const body = { machine: project.machine, root: project.root, canAnswer: !stakeholder && fields.answer.checked,
+        straightThrough: !stakeholder && fields.answer.checked && fields.through.checked, stakeholder };
       if (who.startsWith('team:')) body.team = Number(who.slice(5));
       else body.person = fields.person.value.trim();
       if (!body.team && !body.person) return;
@@ -872,10 +1022,24 @@ async function fillSharing(box, project) {
     el('input', { name: 'person', type: 'text', placeholder: 'Their name on this server', 'aria-label': 'Person', autocomplete: 'off' }),
     el('label', { class: 'check' }, [el('input', { name: 'answer', type: 'checkbox' }), ' Can answer']),
     el('label', { class: 'check' }, [el('input', { name: 'through', type: 'checkbox' }), ' Answers go straight to Claude (no OK from you)']),
+    el('label', { class: 'check' }, [el('input', { name: 'stakeholder', type: 'checkbox' }),
+      ' As a stakeholder instead: they see and answer this project\'s stakeholder questions only']),
     el('button', { type: 'submit', text: 'Share' }),
   ]);
+  const approval = el('label', { class: 'check' }, [el('input', { type: 'checkbox', 'aria-label': 'Standing approval' }),
+    ' Send this project\'s stakeholder questions without asking me first']);
+  const session = project.sessions && project.sessions[0];
+  if (session) {
+    const path = `/v1/targets/${encodeURIComponent(session.id)}/stakeholder-settings`;
+    const box2 = approval.querySelector('input');
+    call('GET', path, undefined, true).then(settings => { box2.checked = !settings.approveEach; }).catch(() => { approval.hidden = true; });
+    box2.addEventListener('change', () => call('PUT', path, { approveEach: !box2.checked }).catch(failure => {
+      error.textContent = asText(failure.message);
+      box2.checked = !box2.checked;
+    }));
+  }
   box.replaceChildren(
-    el('h3', { text: 'Shared with' }), list, form, error,
+    el('h3', { text: 'Shared with' }), list, form, error, session ? approval : null,
     el('p', { class: 'hint', text: 'They see this project\'s questions and tasks, not your machine or folders. An answer from them is a prompt to your Claude: it waits for your OK unless you let it straight through.' }),
   );
 }
@@ -1000,6 +1164,7 @@ function render() {
   });
   $('review').hidden = review.length === 0;
   $('review-list').replaceChildren(...review.map(drawHeld));
+  drawStakeholder();
 
   drawFilters(projects);
   const shown = projects.filter(inView).map(project => ({ ...project, sessions: project.sessions
@@ -1007,7 +1172,7 @@ function render() {
     .filter(one => one.items.length > 0) }))
     .filter(project => project.sessions.length > 0);
   $('sessions').replaceChildren(...shown.map(drawProject));
-  const anything = withItems.length > 0 || state.review.length > 0;
+  const anything = withItems.length > 0 || state.review.length > 0 || state.stakeholder.length > 0;
   $('empty').hidden = anything;
   $('no-match').hidden = !anything || shown.length > 0 || review.length > 0;
   $('filters').hidden = withItems.length === 0;

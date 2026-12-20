@@ -282,3 +282,42 @@ def test_sharing_a_project_from_its_page(page, live: Live) -> None:
     page.get_by_text('Its notifications are muted').wait_for()
     target = live.store.targets_of(1)[0]
     assert live.store.is_muted(2, target)
+
+
+def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None:
+    dana = live.store.add_person('dana')
+    live.store.set_password(dana, PASSWORD + ' 2')
+    target = queue(live, question('q1', 'Tabs or spaces?'))
+    live.store.add_share(1, 'm', 'r', person_id=dana, stakeholder=True)
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        asked = http.post(f'/v1/targets/{target}/stakeholder-questions', json={
+            'title': 'Should prices round to 5?', 'context': 'Nothing is built on them yet.',
+            'options': ['Yes', 'No'], 'recommend': 'Yes'}).json()
+    assert asked['state'] == 'draft'
+
+    sign_in(page, live)
+    page.get_by_text('Stakeholder questions').wait_for()
+    page.get_by_label('Question', exact=True).fill('Should prices round to 5 credits?')
+    page.get_by_role('button', name='Send to stakeholders').click()
+    page.get_by_text('No answers yet.').wait_for()
+
+    page.context.clear_cookies()
+    page.goto(live.url + '/docket')
+    page.get_by_label('Name', exact=True).fill('dana')
+    page.get_by_label('Password', exact=True).fill(PASSWORD + ' 2')
+    page.get_by_role('button', name='Sign in').click()
+    page.get_by_text('Should prices round to 5 credits?').wait_for()
+    assert page.get_by_text('Tabs or spaces?').count() == 0, "a stakeholder sees nothing else of the project"
+    page.get_by_role('button', name='No', exact=True).click()
+    page.get_by_label('Your answer, in words').fill('Players like exact numbers.')
+    page.get_by_role('button', name='Send my answer').click()
+    page.get_by_text('Your answer: No: Players like exact numbers.').wait_for()
+
+    page.context.clear_cookies()
+    sign_in(page, live)
+    page.get_by_text('dana: No: Players like exact numbers.').wait_for()
+    page.get_by_role('button', name='Accept this').click()
+    page.get_by_text('Decided (1)').wait_for()
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        [told] = http.get(f'/v1/targets/{target}/responses', params={'wait': 0}).json()['decisions']
+    assert told['decision'] == 'No: Players like exact numbers.' and told['answeredBy'] == 'dana'

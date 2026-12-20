@@ -329,3 +329,11 @@ button.project-banner { cursor: pointer; }
 .share-form input[type="text"] { flex: 1 1 12rem; }
 .share-form .check { display: flex; gap: 0.3rem; align-items: center; font-size: 0.9rem; }
 .share-form .check input { width: auto; }
+
+/* Stakeholder questions: labelled fields stacked, answers listed with Accept. */
+.stakeholder-q .field { display: block; margin: 0.5rem 0; font-size: 0.9rem; }
+.stakeholder-q .field input, .stakeholder-q .field textarea { margin-top: 0.25rem; }
+.stakeholder-q .answers, .stakeholder-q .options { margin: 0.4rem 0; padding-left: 1.2rem; }
+.stakeholder-q .answers li { display: flex; gap: 0.6rem; align-items: baseline; justify-content: space-between; margin: 0.25rem 0; }
+.stakeholder-q button.option[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.stakeholder details { margin-top: 0.5rem; }

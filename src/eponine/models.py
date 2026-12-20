@@ -251,6 +251,61 @@ class ShareIn(Strict):
     team: int | None = None
     canAnswer: bool = False
     straightThrough: bool = False
+    #: A stakeholder share instead: the person or team sees and answers the
+    #: project's stakeholder questions only, never its sessions or other items.
+    stakeholder: bool = False
+
+
+# -- stakeholder questions ------------------------------------------------------------
+#
+# Questions about what to build, for the people who decide it. One belongs to a
+# project, not a session; it goes out when its owner sends it (or at once, under
+# a project's standing approval); its stakeholders answer on the page; every
+# answer comes to the owner, who decides; the decision goes to the project's
+# sessions. A stakeholder's words never reach a session on their own.
+
+
+class StakeholderQuestionIn(Strict):
+    """A question a session proposes for its project's stakeholders. `to`
+    names the stakeholders it is for; empty means all of them."""
+
+    title: Annotated[str, _line(300, min_length=1)]
+    context: Annotated[str, _text(4000)] = ''
+    options: Annotated[list[Annotated[str, _line(300, min_length=1)]], Field(max_length=10)] = Field(default_factory=list)
+    recommend: Annotated[str, _line(300)] | None = None
+    to: Annotated[list[Annotated[str, _line(200, min_length=1)]], Field(max_length=50)] = Field(default_factory=list)
+
+
+class StakeholderEditIn(Strict):
+    """The owner's edits to a draft as they send it; what is left out stays."""
+
+    title: Annotated[str, _line(300, min_length=1)] | None = None
+    context: Annotated[str, _text(4000)] | None = None
+    options: Annotated[list[Annotated[str, _line(300, min_length=1)]], Field(max_length=10)] | None = None
+    recommend: Annotated[str, _line(300)] | None = None
+    to: Annotated[list[Annotated[str, _line(200, min_length=1)]], Field(max_length=50)] | None = None
+
+
+class StakeholderAnswerIn(Strict):
+    """A stakeholder's answer: one of the options, some words, or both."""
+
+    choice: Annotated[str, _line(300)] | None = None
+    text: Annotated[str, _text(4000)] = ''
+
+
+class StakeholderDecideIn(Strict):
+    """The owner's decision: a stakeholder's answer as given (`answer`), and
+    or the owner's own words (`text`), which then are the decision."""
+
+    answer: int | None = None
+    text: Annotated[str, _text(4000)] = ''
+
+
+class StakeholderSettingsIn(Strict):
+    """Whether a project's stakeholder questions wait for its owner to send
+    each (`approveEach`, the default) or go out at once."""
+
+    approveEach: bool
 
 
 class SigningKeyIn(Strict):
@@ -331,6 +386,70 @@ class Health(Strict):
     formats: str
 
 
+class Decision(Strict):
+    """A project's decision on a stakeholder question, for its sessions: the
+    question, and what its owner decided. `answeredBy` names the stakeholder
+    whose answer the owner accepted as given; null when it is the owner's
+    own words."""
+
+    id: int
+    title: str
+    context: str
+    options: list[str]
+    decision: str
+    answeredBy: str | None
+    decidedAt: float
+
+
+class StakeholderAnswer(Strict):
+    id: int
+    person: str
+    choice: str | None
+    text: str
+    answeredAt: float
+
+
+class StakeholderQuestion(Strict):
+    """A stakeholder question, as its owner or one of its stakeholders sees
+    it. A stakeholder sees the project's name and owner, not its machine or
+    root, and only their own answer."""
+
+    id: int
+    project: str
+    owner: str
+    machine: str | None
+    root: str | None
+    title: str
+    context: str
+    options: list[str]
+    recommend: str | None
+    to: list[str]
+    state: Literal['draft', 'out', 'decided', 'withdrawn']
+    createdAt: float
+    sentAt: float | None
+    decidedAt: float | None
+    decision: str | None
+    answers: list[StakeholderAnswer]
+    #: Whether the person reading it owns the project.
+    mine: bool
+
+
+class StakeholderQuestions(Strict):
+    questions: list[StakeholderQuestion]
+
+
+class StakeholderSettings(Strict):
+    approveEach: bool
+    #: The project's stakeholders, by name.
+    stakeholders: list[str]
+
+
+class StakeholderChanged(Strict):
+    """A stakeholder question changed: read it again."""
+
+    id: int
+
+
 class Connected(Strict):
     """`person` is the name of whoever the session's key acts for: its owner.
     A response from anyone else names them in its own `person`."""
@@ -341,6 +460,8 @@ class Connected(Strict):
     #: When the devices that may answer this session last changed (see
     #: /v1/devices); null when there are none.
     devicesAt: float | None = None
+    #: The project's stakeholder decisions so far (the latest 50), oldest first.
+    decisions: list[Decision] = Field(default_factory=list)
 
 
 class Target(Strict):
@@ -452,6 +573,8 @@ class Responses(Strict):
     #: For a session: when the devices that may answer it last changed. When it
     #: is newer than the time the session last saw, it asks /v1/devices again.
     devicesAt: float | None = None
+    #: Stakeholder decisions on this session's project not yet given to it.
+    decisions: list[Decision] = Field(default_factory=list)
 
 
 class Device(Strict):
@@ -568,6 +691,8 @@ class Share(Strict):
     canAnswer: bool
     straightThrough: bool
     createdAt: float
+    #: A stakeholder share: its stakeholder questions only, never its sessions.
+    stakeholder: bool = False
 
 
 class Shares(Strict):
@@ -661,4 +786,5 @@ EVENTS: dict[str, type[BaseModel]] = {
     'target': Target,
     'queue': QueueChanged,
     'response': Response,
+    'stakeholder': StakeholderChanged,
 }

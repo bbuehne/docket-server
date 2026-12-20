@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "b2e2b3c875615e28",
+  "x-formats": "461bdccaa40aa048",
   "x-endpoints": [
     {
       "method": "POST",
@@ -176,6 +176,36 @@
     },
     {
       "method": "GET",
+      "path": "/v1/stakeholder-questions",
+      "request": null,
+      "response": "#/$defs/StakeholderQuestions"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/answer",
+      "request": "#/$defs/StakeholderAnswerIn",
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/decide",
+      "request": "#/$defs/StakeholderDecideIn",
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/send",
+      "request": "#/$defs/StakeholderEditIn",
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/withdraw",
+      "request": null,
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "GET",
       "path": "/v1/targets",
       "request": null,
       "response": "#/$defs/Targets"
@@ -223,6 +253,24 @@
       "response": "#/$defs/OutcomeTaken"
     },
     {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/stakeholder-questions",
+      "request": "#/$defs/StakeholderQuestionIn",
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/targets/{target_id}/stakeholder-settings",
+      "request": null,
+      "response": "#/$defs/StakeholderSettings"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/targets/{target_id}/stakeholder-settings",
+      "request": "#/$defs/StakeholderSettingsIn",
+      "response": "#/$defs/StakeholderSettings"
+    },
+    {
       "method": "GET",
       "path": "/v1/teams",
       "request": null,
@@ -251,7 +299,8 @@
     "hello": "#/$defs/Hello",
     "target": "#/$defs/Target",
     "queue": "#/$defs/QueueChanged",
-    "response": "#/$defs/Response"
+    "response": "#/$defs/Response",
+    "stakeholder": "#/$defs/StakeholderChanged"
   },
   "$defs": {
     "ApnsDeviceIn": {
@@ -444,6 +493,13 @@
           ],
           "default": null,
           "title": "Devicesat"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "title": "Decisions",
+          "type": "array"
         }
       },
       "required": [
@@ -451,6 +507,61 @@
         "target"
       ],
       "title": "Connected",
+      "type": "object"
+    },
+    "Decision": {
+      "additionalProperties": false,
+      "description": "A project's decision on a stakeholder question, for its sessions: the\nquestion, and what its owner decided. `answeredBy` names the stakeholder\nwhose answer the owner accepted as given; null when it is the owner's\nown words.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "context": {
+          "title": "Context",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "decision": {
+          "title": "Decision",
+          "type": "string"
+        },
+        "answeredBy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Answeredby"
+        },
+        "decidedAt": {
+          "title": "Decidedat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "context",
+        "options",
+        "decision",
+        "answeredBy",
+        "decidedAt"
+      ],
+      "title": "Decision",
       "type": "object"
     },
     "Device": {
@@ -1973,6 +2084,13 @@
           ],
           "default": null,
           "title": "Devicesat"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/Decision"
+          },
+          "title": "Decisions",
+          "type": "array"
         }
       },
       "required": [
@@ -2106,6 +2224,11 @@
         "createdAt": {
           "title": "Createdat",
           "type": "number"
+        },
+        "stakeholder": {
+          "default": false,
+          "title": "Stakeholder",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2176,6 +2299,11 @@
         "straightThrough": {
           "default": false,
           "title": "Straightthrough",
+          "type": "boolean"
+        },
+        "stakeholder": {
+          "default": false,
+          "title": "Stakeholder",
           "type": "boolean"
         }
       },
@@ -2351,6 +2479,477 @@
         "publicKey"
       ],
       "title": "SigningKeyIn",
+      "type": "object"
+    },
+    "StakeholderAnswer": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "choice": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Choice"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "answeredAt": {
+          "title": "Answeredat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "person",
+        "choice",
+        "text",
+        "answeredAt"
+      ],
+      "title": "StakeholderAnswer",
+      "type": "object"
+    },
+    "StakeholderAnswerIn": {
+      "additionalProperties": false,
+      "description": "A stakeholder's answer: one of the options, some words, or both.",
+      "properties": {
+        "choice": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Choice"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 4000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "title": "StakeholderAnswerIn",
+      "type": "object"
+    },
+    "StakeholderChanged": {
+      "additionalProperties": false,
+      "description": "A stakeholder question changed: read it again.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "StakeholderChanged",
+      "type": "object"
+    },
+    "StakeholderDecideIn": {
+      "additionalProperties": false,
+      "description": "The owner's decision: a stakeholder's answer as given (`answer`), and\nor the owner's own words (`text`), which then are the decision.",
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answer"
+        },
+        "text": {
+          "default": "",
+          "maxLength": 4000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "title": "StakeholderDecideIn",
+      "type": "object"
+    },
+    "StakeholderEditIn": {
+      "additionalProperties": false,
+      "description": "The owner's edits to a draft as they send it; what is left out stays.",
+      "properties": {
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+                "type": "string"
+              },
+              "maxItems": 10,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
+        },
+        "recommend": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recommend"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To"
+        }
+      },
+      "title": "StakeholderEditIn",
+      "type": "object"
+    },
+    "StakeholderQuestion": {
+      "additionalProperties": false,
+      "description": "A stakeholder question, as its owner or one of its stakeholders sees\nit. A stakeholder sees the project's name and owner, not its machine or\nroot, and only their own answer.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "project": {
+          "title": "Project",
+          "type": "string"
+        },
+        "owner": {
+          "title": "Owner",
+          "type": "string"
+        },
+        "machine": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Machine"
+        },
+        "root": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Root"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "context": {
+          "title": "Context",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "recommend": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Recommend"
+        },
+        "to": {
+          "items": {
+            "type": "string"
+          },
+          "title": "To",
+          "type": "array"
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "out",
+            "decided",
+            "withdrawn"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "createdAt": {
+          "title": "Createdat",
+          "type": "number"
+        },
+        "sentAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sentat"
+        },
+        "decidedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decidedat"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decision"
+        },
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/StakeholderAnswer"
+          },
+          "title": "Answers",
+          "type": "array"
+        },
+        "mine": {
+          "title": "Mine",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "project",
+        "owner",
+        "machine",
+        "root",
+        "title",
+        "context",
+        "options",
+        "recommend",
+        "to",
+        "state",
+        "createdAt",
+        "sentAt",
+        "decidedAt",
+        "decision",
+        "answers",
+        "mine"
+      ],
+      "title": "StakeholderQuestion",
+      "type": "object"
+    },
+    "StakeholderQuestionIn": {
+      "additionalProperties": false,
+      "description": "A question a session proposes for its project's stakeholders. `to`\nnames the stakeholders it is for; empty means all of them.",
+      "properties": {
+        "title": {
+          "maxLength": 300,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Title",
+          "type": "string"
+        },
+        "context": {
+          "default": "",
+          "maxLength": 4000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Context",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "maxLength": 300,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+            "type": "string"
+          },
+          "maxItems": 10,
+          "title": "Options",
+          "type": "array"
+        },
+        "recommend": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "minLength": 0,
+              "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recommend"
+        },
+        "to": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "To",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "title": "StakeholderQuestionIn",
+      "type": "object"
+    },
+    "StakeholderQuestions": {
+      "additionalProperties": false,
+      "properties": {
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/StakeholderQuestion"
+          },
+          "title": "Questions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "questions"
+      ],
+      "title": "StakeholderQuestions",
+      "type": "object"
+    },
+    "StakeholderSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "approveEach": {
+          "title": "Approveeach",
+          "type": "boolean"
+        },
+        "stakeholders": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Stakeholders",
+          "type": "array"
+        }
+      },
+      "required": [
+        "approveEach",
+        "stakeholders"
+      ],
+      "title": "StakeholderSettings",
+      "type": "object"
+    },
+    "StakeholderSettingsIn": {
+      "additionalProperties": false,
+      "description": "Whether a project's stakeholder questions wait for its owner to send\neach (`approveEach`, the default) or go out at once.",
+      "properties": {
+        "approveEach": {
+          "title": "Approveeach",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "approveEach"
+      ],
+      "title": "StakeholderSettingsIn",
       "type": "object"
     },
     "Target": {

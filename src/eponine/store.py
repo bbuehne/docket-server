@@ -95,6 +95,46 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   origin TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS stakeholder_questions (
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES people(id),
+  machine TEXT NOT NULL,
+  root TEXT NOT NULL,
+  target_id TEXT,
+  title TEXT NOT NULL,
+  context TEXT NOT NULL,
+  options TEXT NOT NULL,
+  recommend TEXT,
+  addressees TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('draft', 'out', 'decided', 'withdrawn')),
+  created_at REAL NOT NULL,
+  sent_at REAL,
+  decided_at REAL,
+  decision TEXT,
+  decided_from INTEGER
+);
+CREATE TABLE IF NOT EXISTS stakeholder_answers (
+  id INTEGER PRIMARY KEY,
+  question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  key_id INTEGER NOT NULL,
+  choice TEXT,
+  text TEXT NOT NULL,
+  answered_at REAL NOT NULL,
+  UNIQUE (question_id, person_id)
+);
+CREATE TABLE IF NOT EXISTS decision_deliveries (
+  target_id TEXT NOT NULL,
+  question_id INTEGER NOT NULL,
+  PRIMARY KEY (target_id, question_id)
+);
+CREATE TABLE IF NOT EXISTS project_settings (
+  owner_id INTEGER NOT NULL REFERENCES people(id),
+  machine TEXT NOT NULL,
+  root TEXT NOT NULL,
+  approve_each INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (owner_id, machine, root)
+);
 CREATE TABLE IF NOT EXISTS project_mutes (
   person_id INTEGER NOT NULL REFERENCES people(id),
   owner_id INTEGER NOT NULL REFERENCES people(id),
@@ -198,6 +238,7 @@ ADDED_COLUMNS = {
     'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
                   'waiting': 'TEXT'},
     'apns_devices': {'notify_at': 'TEXT'},
+    'shares': {'stakeholder': 'INTEGER NOT NULL DEFAULT 0'},
     'push_subscriptions': {'notify_at': 'TEXT'},
     'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
 }
@@ -449,7 +490,8 @@ class Store:
         """Whose answers may reach an owner's sessions: the owner's own, and
         those of anyone a share lets answer, directly or through a team."""
         people = {owner_id}
-        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND can_answer = 1', (owner_id,)):
+        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND can_answer = 1 AND stakeholder = 0',
+                               (owner_id,)):
             if share['person_id'] is not None:
                 people.add(share['person_id'])
             else:
@@ -484,7 +526,8 @@ class Store:
         row = self._one(
             'SELECT MAX(MAX(s.created_at, COALESCE(k.revoked_at, 0))) AS at FROM signing_keys s'
             f' JOIN keys k ON k.id = s.key_id WHERE k.person_id IN ({",".join("?" * len(people))})', tuple(people))
-        shared = self._one('SELECT MAX(created_at) AS at FROM shares WHERE owner_id = ? AND can_answer = 1',
+        shared = self._one('SELECT MAX(created_at) AS at FROM shares WHERE owner_id = ? AND can_answer = 1'
+                           ' AND stakeholder = 0',
                            (owner_id,))
         times = [float(found['at']) for found in (row, shared) if found is not None and found['at'] is not None]
         return max(times) if times else None
@@ -545,16 +588,22 @@ class Store:
     # answers, its end) stay its owner's.
 
     def add_share(self, owner_id: int, machine: str, root: str, *, person_id: int | None = None,
-                  team_id: int | None = None, can_answer: bool = False, straight_through: bool = False) -> int:
+                  team_id: int | None = None, can_answer: bool = False, straight_through: bool = False,
+                  stakeholder: bool = False) -> int:
+        """A share of a project's sessions; or, with `stakeholder`, of its
+        stakeholder questions alone, granting nothing over its sessions."""
+        if stakeholder:
+            can_answer = straight_through = False
         cursor = self._run(
-            'INSERT INTO shares (owner_id, machine, root, person_id, team_id, can_answer, straight_through, created_at)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO shares (owner_id, machine, root, person_id, team_id, can_answer, straight_through, created_at,'
+            ' stakeholder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (owner_id, machine, root, person_id, team_id, int(can_answer), int(can_answer and straight_through),
-             self.now()))
+             self.now(), int(stakeholder)))
         share_id = int(cursor.lastrowid or 0)
         self.audit('share.add', person_id=owner_id, detail={'share': share_id, 'machine': machine, 'root': root,
                                                             'person': person_id, 'team': team_id,
-                                                            'answer': can_answer, 'through': straight_through})
+                                                            'answer': can_answer, 'through': straight_through,
+                                                            'stakeholder': stakeholder})
         return share_id
 
     def share(self, share_id: int) -> sqlite3.Row | None:
@@ -569,11 +618,14 @@ class Store:
                          ' LEFT JOIN people p ON p.id = s.person_id LEFT JOIN teams t ON t.id = s.team_id'
                          ' WHERE s.owner_id = ? ORDER BY s.root, s.id', (owner_id,))
 
-    def shares_reaching(self, person_id: int) -> list[sqlite3.Row]:
-        """Every share that reaches a person: to them, or to a team they're in."""
+    def shares_reaching(self, person_id: int, stakeholder: bool | None = False) -> list[sqlite3.Row]:
+        """Every share that reaches a person: to them, or to a team they're in.
+        By default only shares of a project's sessions; `stakeholder` True for
+        stakeholder shares alone, None for both."""
+        kind = '' if stakeholder is None else f' AND s.stakeholder = {int(stakeholder)}'
         return self._all('SELECT s.*, o.name AS owner_name FROM shares s JOIN people o ON o.id = s.owner_id'
-                         ' WHERE s.person_id = ? OR s.team_id IN (SELECT team_id FROM team_members WHERE person_id = ?)',
-                         (person_id, person_id))
+                         ' WHERE (s.person_id = ? OR s.team_id IN (SELECT team_id FROM team_members WHERE person_id = ?))'
+                         + kind, (person_id, person_id))
 
     def access_to(self, target: sqlite3.Row, person_id: int) -> dict[str, Any] | None:
         """What a person may do with a target: own it, or see it (and perhaps
@@ -641,7 +693,7 @@ class Store:
     def audience_of(self, target: sqlite3.Row) -> list[int]:
         """Everyone who may see a target: its owner, and whoever a share reaches."""
         people = {target['person_id']}
-        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ?',
+        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ? AND stakeholder = 0',
                                (target['person_id'], target['machine'])):
             if not same_project(share['root'], project_of(target)):
                 continue
@@ -651,6 +703,150 @@ class Store:
                 people.update(row['person_id'] for row in self._all(
                     'SELECT person_id FROM team_members WHERE team_id = ?', (share['team_id'],)))
         return sorted(people)
+
+    # -- stakeholder questions: what to build, for the people who decide it -------
+    #
+    # A stakeholder question belongs to a project (its owner, machine and root),
+    # not to a session. Its stakeholders are the people a stakeholder share
+    # reaches; such a share grants nothing over the project's sessions.
+
+    def project_root_of(self, owner_id: int, machine: str, root: str) -> str:
+        """The project's root as first stored for this owner and machine, so
+        one project keeps one key whatever letter case a session reports."""
+        for row in self._all('SELECT DISTINCT root FROM stakeholder_questions WHERE owner_id = ? AND machine = ?'
+                             ' UNION SELECT root FROM project_settings WHERE owner_id = ? AND machine = ?',
+                             (owner_id, machine, owner_id, machine)):
+            if same_project(row['root'], root):
+                return str(row['root'])
+        return root
+
+    def stakeholders_of(self, owner_id: int, machine: str, root: str) -> list[int]:
+        """The people a project's stakeholder shares reach."""
+        people: set[int] = set()
+        for share in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ? AND stakeholder = 1',
+                               (owner_id, machine)):
+            if not same_project(share['root'], root):
+                continue
+            if share['person_id'] is not None:
+                people.add(share['person_id'])
+            else:
+                people.update(row['person_id'] for row in self._all(
+                    'SELECT person_id FROM team_members WHERE team_id = ?', (share['team_id'],)))
+        return sorted(people - {owner_id})
+
+    def approves_each(self, owner_id: int, machine: str, root: str) -> bool:
+        """Whether the project's stakeholder questions wait for its owner to
+        send them (the default), or go out at once under standing approval."""
+        for row in self._all('SELECT root, approve_each FROM project_settings WHERE owner_id = ? AND machine = ?',
+                             (owner_id, machine)):
+            if same_project(row['root'], root):
+                return bool(row['approve_each'])
+        return True
+
+    def set_approves_each(self, owner_id: int, machine: str, root: str, approve_each: bool) -> None:
+        root = self.project_root_of(owner_id, machine, root)
+        self._run('INSERT INTO project_settings (owner_id, machine, root, approve_each) VALUES (?, ?, ?, ?)'
+                  ' ON CONFLICT (owner_id, machine, root) DO UPDATE SET approve_each = excluded.approve_each',
+                  (owner_id, machine, root, int(approve_each)))
+        self.audit('stakeholder.settings', person_id=owner_id, detail={'machine': machine, 'root': root,
+                                                                       'approve_each': approve_each})
+
+    def add_stakeholder_question(self, owner_id: int, machine: str, root: str, target_id: str | None, *,
+                                 title: str, context: str, options: list[str], recommend: str | None,
+                                 addressees: list[int], state: str) -> int:
+        now = self.now()
+        cursor = self._run(
+            'INSERT INTO stakeholder_questions (owner_id, machine, root, target_id, title, context, options, recommend,'
+            ' addressees, state, created_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (owner_id, machine, self.project_root_of(owner_id, machine, root), target_id, title, context,
+             json.dumps(options), recommend, json.dumps(addressees), state, now, now if state == 'out' else None))
+        question_id = int(cursor.lastrowid or 0)
+        self.audit('stakeholder.ask', person_id=owner_id, target_id=target_id,
+                   detail={'question': question_id, 'state': state, 'addressees': addressees})
+        return question_id
+
+    def stakeholder_question(self, question_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM stakeholder_questions WHERE id = ?', (question_id,))
+
+    def edit_stakeholder_question(self, question_id: int, **fields: Any) -> None:
+        """Changes a question's own fields: title, context, options (a list),
+        recommend, addressees (a list of ids), state."""
+        columns = {name: (json.dumps(value) if name in ('options', 'addressees') else value)
+                   for name, value in fields.items()}
+        assignments = ', '.join(f'{name} = ?' for name in columns)
+        self._run(f'UPDATE stakeholder_questions SET {assignments} WHERE id = ?', (*columns.values(), question_id))
+
+    def send_stakeholder_question(self, question_id: int, by: int) -> bool:
+        """A draft goes out. False when it is no longer a draft."""
+        changed = self._run("UPDATE stakeholder_questions SET state = 'out', sent_at = ? WHERE id = ? AND state = 'draft'",
+                            (self.now(), question_id)).rowcount
+        if changed:
+            self.audit('stakeholder.send', person_id=by, detail={'question': question_id})
+        return changed > 0
+
+    def withdraw_stakeholder_question(self, question_id: int, by: int) -> bool:
+        changed = self._run("UPDATE stakeholder_questions SET state = 'withdrawn' WHERE id = ?"
+                            " AND state IN ('draft', 'out')", (question_id,)).rowcount
+        if changed:
+            self.audit('stakeholder.withdraw', person_id=by, detail={'question': question_id})
+        return changed > 0
+
+    def answer_stakeholder_question(self, question_id: int, key: Key, choice: str | None, text: str) -> int:
+        """A stakeholder's answer; a second one from them replaces the first."""
+        self._run('INSERT INTO stakeholder_answers (question_id, person_id, key_id, choice, text, answered_at)'
+                  ' VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (question_id, person_id) DO UPDATE SET'
+                  ' key_id = excluded.key_id, choice = excluded.choice, text = excluded.text,'
+                  ' answered_at = excluded.answered_at',
+                  (question_id, key.person_id, key.id, choice, text, self.now()))
+        row = self._one('SELECT id FROM stakeholder_answers WHERE question_id = ? AND person_id = ?',
+                        (question_id, key.person_id))
+        self.audit('stakeholder.answer', person_id=key.person_id, key_id=key.id, detail={'question': question_id})
+        return int(row['id']) if row else 0
+
+    def stakeholder_answers(self, question_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT a.*, p.name AS person_name FROM stakeholder_answers a JOIN people p ON p.id = a.person_id'
+                         ' WHERE a.question_id = ? ORDER BY a.answered_at', (question_id,))
+
+    def decide_stakeholder_question(self, question_id: int, decision: str, from_answer: int | None, by: int) -> bool:
+        """The owner's decision, in their words or a stakeholder's. Only a
+        question that is out can be decided, once."""
+        changed = self._run("UPDATE stakeholder_questions SET state = 'decided', decided_at = ?, decision = ?,"
+                            " decided_from = ? WHERE id = ? AND state = 'out'",
+                            (self.now(), decision, from_answer, question_id)).rowcount
+        if changed:
+            self.audit('stakeholder.decide', person_id=by, detail={'question': question_id, 'from': from_answer})
+        return changed > 0
+
+    def stakeholder_questions_for(self, person_id: int) -> list[sqlite3.Row]:
+        """A person's own projects' questions, and those sent to them as a
+        stakeholder (while they still are one)."""
+        own = self._all('SELECT * FROM stakeholder_questions WHERE owner_id = ? ORDER BY id DESC LIMIT 500', (person_id,))
+        theirs = [row for row in self._all(
+            "SELECT * FROM stakeholder_questions WHERE owner_id != ? AND state IN ('out', 'decided')"
+            ' ORDER BY id DESC LIMIT 500', (person_id,))
+            if person_id in json.loads(row['addressees'])
+            and person_id in self.stakeholders_of(row['owner_id'], row['machine'], row['root'])]
+        return own + theirs
+
+    def decisions_of(self, owner_id: int, machine: str, root: str, limit: int = 50) -> list[sqlite3.Row]:
+        """A project's decisions, oldest first: the latest `limit` of them."""
+        rows = [row for row in self._all(
+            "SELECT * FROM stakeholder_questions WHERE owner_id = ? AND machine = ? AND state = 'decided'"
+            ' ORDER BY decided_at DESC', (owner_id, machine)) if same_project(row['root'], root)]
+        return list(reversed(rows[:limit]))
+
+    def take_decisions(self, target: sqlite3.Row, everything: bool = False) -> list[sqlite3.Row]:
+        """The project's decisions this session hasn't been given (all of them,
+        with `everything`), recorded as given."""
+        decided = self.decisions_of(target['person_id'], target['machine'], project_of(target))
+        if not everything:
+            given = {row['question_id'] for row in self._all(
+                'SELECT question_id FROM decision_deliveries WHERE target_id = ?', (target['id'],))}
+            decided = [row for row in decided if row['id'] not in given]
+        for row in decided:
+            self._run('INSERT OR IGNORE INTO decision_deliveries (target_id, question_id) VALUES (?, ?)',
+                      (target['id'], row['id']))
+        return decided
 
     # -- the server's own settings ------------------------------------------------
 
