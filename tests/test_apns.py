@@ -235,3 +235,13 @@ def test_a_service_names_itself_when_it_connects_and_its_notifications_carry_tha
     assert apple.sent[-1]['body']['aps']['alert'] == {'title': 'Docket', 'body': 'A question waits for you.'}
     # Kept for later connections that don't say it again; another tool is its own service.
     assert store.service_name(1, 'cc-docket') == 'Docket' and store.service_name(1, 'other-tool') == 'other-tool'
+
+
+def test_one_item_can_be_answered_from_the_notification_several_just_open_the_app(setup) -> None:
+    world, apple, _ = setup
+    world.http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
+    queue_new(world, question('q1'))
+    assert apple.sent[-1]['body']['aps']['category'] == 'docket.item'
+    assert 'mutable-content' not in apple.sent[-1]['body']['aps'], 'nothing of the item travels in it'
+    queue_new(world, question('q1'), question('q2'), question('q3'))
+    assert apple.sent[-1]['body']['items'] == ['q2', 'q3'] and 'category' not in apple.sent[-1]['body']['aps']

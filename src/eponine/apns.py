@@ -76,12 +76,16 @@ class ApnsSender:
             return self._token[1]
 
     def send(self, device_token: str, environment: str, title: str, body: str,
-             extra: dict[str, Any] | None = None) -> str:
+             extra: dict[str, Any] | None = None, category: str | None = None) -> str:
         """Sends one notification. `extra` sits beside `aps` at the top level
-        (the app reads `target` and `items` there to open the item). Returns
-        'sent', 'gone' (drop the device) or 'failed' (keep it; try again next time)."""
-        payload = {'aps': {'alert': {'title': title, 'body': body}, 'sound': 'default', 'thread-id': 'docket'},
-                   'url': '/docket'} | (extra or {})
+        (the app reads `target` and `items` there to open the item).
+        `category` goes in `aps`: the app shows its own controls for a
+        category it registered. Returns 'sent', 'gone' (drop the device) or
+        'failed' (keep it; try again next time)."""
+        aps: dict[str, Any] = {'alert': {'title': title, 'body': body}, 'sound': 'default', 'thread-id': 'docket'}
+        if category is not None:
+            aps['category'] = category
+        payload = {'aps': aps, 'url': '/docket'} | (extra or {})
         headers = {'authorization': f'bearer {self.token()}', 'apns-topic': self.topic, 'apns-push-type': 'alert',
                    'apns-priority': '10', 'apns-expiration': str(int(self.now()) + 12 * 3600)}
         url = f'{HOSTS[environment]}/3/device/{device_token}'

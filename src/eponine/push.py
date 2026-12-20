@@ -103,6 +103,10 @@ def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target:
     return message
 
 
+#: The notification category of one session item, which a native app can
+#: answer from the notification itself (`aps.category`).
+ITEM_CATEGORY = 'docket.item'
+
 #: The scale a device's threshold and an item's priority share.
 LEVELS = ('low', 'medium', 'high', 'blocked')
 
@@ -155,7 +159,13 @@ class Pusher:
                 continue
             message = what_waits(chosen, where, bool(row['show_text']), target, purpose, service)
             opens = {name: message[name] for name in ('target', 'items') if name in message}
-            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens)
+            # About one item of a session: the app can offer its options on
+            # the notification itself, fetching the item and sending the
+            # answer with its own key. Several items, or a stakeholder notice,
+            # just open the app.
+            category = ITEM_CATEGORY if purpose == 'docket' and target is not None and len(chosen) == 1 else None
+            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens,
+                                    category)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
             sent += result == 'sent'

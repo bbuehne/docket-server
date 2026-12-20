@@ -150,7 +150,11 @@ counts as medium. An open item raised past a device's setting notifies it
 then, and no item notifies a device twice. Every item still shows in the
 queue; the setting decides only what notifies. A notification names the
 session and the items it is about (`target`, `items`), so a tap can open the
-item. A native iPhone app is notified through Apple directly; see
+item. One about a single item of a session carries the category
+`docket.item` for a native app (`aps.category`), which can then offer the
+item's options on the notification itself, fetching the item and sending the
+answer with the device's own key: nothing of the item travels in the
+notification. A native iPhone app is notified through Apple directly; see
 [docs/self-hosting.md](docs/self-hosting.md#notifications-to-a-native-iphone-or-ipad-app).
 
 The page signs each answer it sends, so a session can tell it came from one
