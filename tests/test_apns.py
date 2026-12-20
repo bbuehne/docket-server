@@ -29,9 +29,12 @@ class FakeApple:
     def __init__(self) -> None:
         self.answer: tuple[int, str] = (200, '')
         self.sent: list[dict[str, Any]] = []
+        self.badges: list[dict[str, Any]] = []
 
     def post(self, url: str, headers: dict[str, str], body: bytes) -> tuple[int, str]:
-        self.sent.append({'url': url, 'headers': headers, 'body': json.loads(body)})
+        message = {'url': url, 'headers': headers, 'body': json.loads(body)}
+        # Notifications that show something, apart from badge-only updates.
+        (self.sent if 'alert' in message['body']['aps'] else self.badges).append(message)
         return self.answer
 
 
@@ -105,7 +108,7 @@ def test_a_registered_app_is_told_of_new_items_without_their_words(setup) -> Non
     world, apple, _ = setup
     registered = world.http.put('/v1/push/apns', headers=world.as_('iphone'),
                                 json={'deviceToken': TOKEN.upper(), 'environment': 'sandbox'})
-    assert registered.json() == {'subscribed': True, 'showText': False, 'notifyAt': 'medium'}
+    assert registered.json() == {'subscribed': True, 'showText': False, 'notifyAt': 'medium', 'badge': 'all'}
     queue_new(world, question('q1', 'Tabs or spaces?'))
     assert len(apple.sent) == 1
     assert apple.sent[0]['url'].endswith(f'/3/device/{TOKEN}') and 'sandbox' in apple.sent[0]['url']
@@ -245,3 +248,49 @@ def test_one_item_can_be_answered_from_the_notification_several_just_open_the_ap
     assert 'mutable-content' not in apple.sent[-1]['body']['aps'], 'nothing of the item travels in it'
     queue_new(world, question('q1'), question('q2'), question('q3'))
     assert apple.sent[-1]['body']['items'] == ['q2', 'q3'] and 'category' not in apple.sent[-1]['body']['aps']
+
+
+def badges(apple: FakeApple) -> list[int]:
+    return [one['body']['aps']['badge'] for one in apple.badges]
+
+
+def settle(world: World) -> None:
+    """Waits for badge updates made off the request."""
+    world.http.app.state.badge_pool.submit(lambda: None).result()  # type: ignore[attr-defined]
+
+
+def test_the_badge_counts_unanswered_questions_and_tasks(setup) -> None:
+    world, apple, _ = setup
+    world.http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
+    queue_new(world, question('q1'), {**question('t1'), 'kind': 'task'},
+              {**question('q2'), 'status': 'assumed'}, question('q3', isDeferred=True))
+    assert apple.sent[-1]['body']['aps']['badge'] == 2, 'moved on from, or set aside: not counted'
+    target = world.http.get('/v1/targets', headers=world.as_('iphone')).json()['targets'][0]['id']
+    # Answered: one fewer, at once, with nothing shown.
+    world.http.post(f'/v1/targets/{target}/items/q1/responses', headers=world.as_('iphone'),
+                    json={'action': 'answer', 'itemRevision': 1, 'client': 'iPhone', 'choices': ['Tabs']})
+    settle(world)
+    assert badges(apple)[-1] == 1 and 'alert' not in apple.badges[-1]['body']['aps']
+    # Gone from the queue: none left.
+    world.http.put(f'/v1/targets/{target}/items', headers=world.as_('session'), json={'items': []})
+    assert badges(apple)[-1] == 0
+
+
+def test_a_device_chooses_what_its_badge_counts_and_a_change_shows_at_once(setup) -> None:
+    world, apple, store = setup
+    register = lambda **body: world.http.put('/v1/push/apns', headers=world.as_('iphone'),  # noqa: E731
+                                             json={'deviceToken': TOKEN, **body})
+    queue_new(world, question('q1'), question('q2'), {**question('t1'), 'kind': 'task'})
+    assert register().json()['badge'] == 'all'
+    assert badges(apple)[-1] == 3, 'registering brings the badge up to date'
+    assert register(badge='tasks').json()['badge'] == 'tasks'
+    assert badges(apple)[-1] == 1
+    assert register().json()['badge'] == 'tasks', 'a launch keeps the choice'
+    assert len(apple.badges) == 2, 'unchanged: nothing sent'
+    register(badge='questions')
+    assert badges(apple)[-1] == 2
+    register(badge='off')
+    assert badges(apple)[-1] == 0, 'off clears the icon once'
+    queue_new(world, question('q1'), question('q2'), question('q4'))
+    assert apple.sent[-1]['body']['aps']['badge'] == 0
+    assert register(badge='loud').status_code == 422

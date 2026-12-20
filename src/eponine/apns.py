@@ -76,7 +76,7 @@ class ApnsSender:
             return self._token[1]
 
     def send(self, device_token: str, environment: str, title: str, body: str,
-             extra: dict[str, Any] | None = None, category: str | None = None) -> str:
+             extra: dict[str, Any] | None = None, category: str | None = None, badge: int | None = None) -> str:
         """Sends one notification. `extra` sits beside `aps` at the top level
         (the app reads `target` and `items` there to open the item).
         `category` goes in `aps`: the app shows its own controls for a
@@ -85,9 +85,18 @@ class ApnsSender:
         aps: dict[str, Any] = {'alert': {'title': title, 'body': body}, 'sound': 'default', 'thread-id': 'docket'}
         if category is not None:
             aps['category'] = category
+        if badge is not None:
+            aps['badge'] = badge
         payload = {'aps': aps, 'url': '/docket'} | (extra or {})
+        return self._post(device_token, environment, payload, '10')
+
+    def send_badge(self, device_token: str, environment: str, badge: int) -> str:
+        """Only the app icon's badge, with nothing shown or heard."""
+        return self._post(device_token, environment, {'aps': {'badge': badge}}, '5')
+
+    def _post(self, device_token: str, environment: str, payload: dict[str, Any], priority: str) -> str:
         headers = {'authorization': f'bearer {self.token()}', 'apns-topic': self.topic, 'apns-push-type': 'alert',
-                   'apns-priority': '10', 'apns-expiration': str(int(self.now()) + 12 * 3600)}
+                   'apns-priority': priority, 'apns-expiration': str(int(self.now()) + 12 * 3600)}
         url = f'{HOSTS[environment]}/3/device/{device_token}'
         assert self.post is not None
         try:

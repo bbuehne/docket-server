@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "14de73ce8cd2eaac",
+  "x-formats": "66dffbe74f874ad7",
   "x-endpoints": [
     {
       "method": "POST",
@@ -343,6 +343,24 @@
           ],
           "default": null,
           "title": "Notifyat"
+        },
+        "badge": {
+          "anyOf": [
+            {
+              "enum": [
+                "all",
+                "questions",
+                "tasks",
+                "off"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Badge"
         }
       },
       "required": [
@@ -1533,6 +1551,24 @@
           ],
           "default": null,
           "title": "Notifyat"
+        },
+        "badge": {
+          "anyOf": [
+            {
+              "enum": [
+                "all",
+                "questions",
+                "tasks",
+                "off"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Badge"
         }
       },
       "required": [

@@ -348,6 +348,12 @@ class PushKeys(Strict):
 #: unknown priority counts as medium). At `blocked`, only blocking items do.
 NotifyAt = Literal['low', 'medium', 'high', 'blocked']
 
+#: What a native app's icon badge counts: unanswered questions and tasks
+#: (`all`), one kind only, or nothing. Unanswered: open, with no answer on its
+#: way or held, not set aside, in the person's projects or those shared with
+#: them to answer and not muted.
+Badge = Literal['all', 'questions', 'tasks', 'off']
+
 
 class PushSubscribeIn(Strict):
     """A device's push subscription, as its browser gives it, and whether
@@ -371,6 +377,9 @@ class ApnsDeviceIn(Strict):
     #: Which items notify this device (see NotifyAt); left out, it keeps what
     #: it had, and a new device gets medium.
     notifyAt: NotifyAt | None = None
+    #: What the app icon's badge counts (see Badge); left out, it keeps what it
+    #: had, and a new device counts all.
+    badge: Badge | None = None
 
 
 class ApnsDeviceRemoveIn(Strict):
@@ -735,6 +744,8 @@ class PushSubscribed(Strict):
     showText: bool
     #: Which items notify the device, as now stored; null once unsubscribed.
     notifyAt: NotifyAt | None = None
+    #: What a native app's badge counts, as now stored; null for a browser.
+    badge: Badge | None = None
 
 
 class DeviceStarted(Strict):

@@ -12,6 +12,7 @@ reaches another person's targets.
 # parameter types at run time, and several name functions local to create_app.
 import asyncio
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 import functools
 import hashlib
@@ -86,6 +87,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     push = pusher or Pusher(store)
     push.store = store
     hub = Hub()
+    # Badge-only updates to native apps, one at a time, off the request: Apple
+    # may be slow, and a session's call must never wait on it.
+    badge_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='badges')
     spent: dict[int, list[float]] = defaultdict(list)
     failures: dict[str, list[float]] = defaultdict(list)
     knocks: dict[str, list[float]] = defaultdict(list)
@@ -100,12 +104,14 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         task = asyncio.create_task(purge_now_and_then())
         try:
             yield
+            badge_pool.shutdown(wait=True)
         finally:
             task.cancel()
             store.close()
 
     app = FastAPI(title='Eponine', version=VERSION, lifespan=lifespan)
     app.state.store = store
+    app.state.badge_pool = badge_pool
     app.state.hub = hub
 
     @app.middleware('http')
@@ -248,6 +254,12 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         target = None if response is None else store.target(response['target'])
         if response is not None and target is not None:
             broadcast(target, 'response', response)
+            badges_later(store.to_notify(target))
+
+    def badges_later(people: Any) -> None:
+        """Brings these people's app badges up to date, off the request."""
+        if push.apns is not None:
+            badge_pool.submit(push.update_badges, list(people))
 
     # -- open to all ----------------------------------------------------------
 
@@ -298,6 +310,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 where = target['name'] if person_id == target['person_id'] else store_project_name(target)
                 background.add_task(push.notify, person_id, arrived, where or target['name'], target_id,
                                     'docket', service)
+        # Items came, went or changed: badges follow, after any notification
+        # (which carries its own badge).
+        background.add_task(push.update_badges, store.to_notify(target))
         broadcast(target, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
@@ -396,6 +411,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if access['role'] == 'owner':
             raise HTTPException(400, 'this is your own project: choose what notifies each device in its settings')
         store.set_muted(key.person_id, target, body.muted)
+        badges_later([key.person_id])
         # Every session of the project shows the change, in each open client.
         for other in store.targets_of(target['person_id']):
             now = store.access_to(other, key.person_id)
@@ -785,6 +801,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             broadcast(target, 'target', None)
         if body.canAnswer:
             devices_changed(key.person_id)
+            badges_later(store.people_of_share(store.share(share_id)))
         row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
         return share_view(row, True)
 
@@ -794,7 +811,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         # The owner removes any share of theirs; a person may leave one made to them.
         if row is None or (row['owner_id'] != key.person_id and row['person_id'] != key.person_id):
             raise HTTPException(404, 'no such share')
+        reached = store.people_of_share(row)
         store.remove_share(share_id, by=key.person_id)
+        badges_later(reached)
         return {'revoked': True}
 
     # -- stakeholder questions: what to build, for the people who decide it ---------
@@ -1046,12 +1065,15 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         return {'subscribed': True, 'showText': body.showText, 'notifyAt': notify_at}
 
     @app.put('/v1/push/apns', response_model=PushSubscribed)
-    def apns_register(body: ApnsDeviceIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+    def apns_register(body: ApnsDeviceIn, key: Annotated[Key, Depends(seeing)],
+                      background: BackgroundTasks) -> dict[str, Any]:
         """A native app registering its device token with Apple's push service."""
         if push.apns is None:
             raise HTTPException(404, 'this server sends no native notifications: it has no Apple push key')
         notify_at = store.add_apns_device(key, body.deviceToken, body.environment, body.showText, body.notifyAt)
-        return {'subscribed': True, 'showText': body.showText, 'notifyAt': notify_at}
+        badge = store.set_apns_badge(body.deviceToken, body.badge)
+        background.add_task(push.update_badges, [key.person_id])
+        return {'subscribed': True, 'showText': body.showText, 'notifyAt': notify_at, 'badge': badge}
 
     @app.post('/v1/push/apns/remove', response_model=PushSubscribed)
     def apns_remove(body: ApnsDeviceRemoveIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:

@@ -154,7 +154,15 @@ item. One about a single item of a session carries the category
 `docket.item` for a native app (`aps.category`), which can then offer the
 item's options on the notification itself, fetching the item and sending the
 answer with the device's own key: nothing of the item travels in the
-notification. A native iPhone app is notified through Apple directly; see
+notification.
+
+A native app's icon badge counts what waits for its person to answer: open
+questions and tasks in their own projects and in those shared with them to
+answer (not muted), with no answer on its way or held, not set aside, and not
+moved on from. Each device chooses (`badge`, when it registers): `all`,
+`questions`, `tasks`, or `off`. The badge rides on each notification, and
+when the count changes otherwise (an answer sent, an item gone, a setting
+changed) the device gets a badge-only update, with nothing shown or heard. A native iPhone app is notified through Apple directly; see
 [docs/self-hosting.md](docs/self-hosting.md#notifications-to-a-native-iphone-or-ipad-app).
 
 The page signs each answer it sends, so a session can tell it came from one
@@ -266,7 +274,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Machine | `POST /v1/device/token` | Poll: `pending`, `denied`, `expired`, or `approved` with the session key, once. |
 | Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only; `showText`, `notifyAt`), unsubscribe. Needs `see`. |
 | Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |
-| Client | `PUT /v1/push/apns`, `POST /v1/push/apns/remove` | A native app's device token from Apple (hex; `environment` production or sandbox; `showText`; `notifyAt`, kept when left out). 404 when the server has no Apple push key. Needs `see`. |
+| Client | `PUT /v1/push/apns`, `POST /v1/push/apns/remove` | A native app's device token from Apple (hex; `environment` production or sandbox; `showText`; `notifyAt` and `badge`, each kept when left out). 404 when the server has no Apple push key. Needs `see`. |
 | Client | `GET /v1/keys`, `POST /v1/keys`, `POST /v1/keys/{id}/revoke` | List the person's keys, issue one (shown once), revoke one. Needs `see` and `answer`. |
 | Client | `GET /v1/device/{code}`, `POST /v1/device/decide` | See which machine asks, and approve or refuse it. Needs `answer`. |
 

@@ -128,6 +128,16 @@ def notifies(item: dict[str, Any], notify_at: str | None) -> bool:
     return level_of(item) >= LEVELS.index(threshold)
 
 
+def badge_for(row: Any, counts: dict[str, int]) -> int | None:
+    """What a device's badge shows, by its setting; None when it shows none.
+    A device that turned it off is set to 0 once, which clears the icon."""
+    setting = (row['badge'] if 'badge' in row.keys() else None) or 'all'
+    if setting == 'off':
+        return 0
+    return {'all': counts['question'] + counts['task'], 'questions': counts['question'],
+            'tasks': counts['task']}[setting]
+
+
 class Pusher:
     """Sends a person's notifications. `send` is pywebpush's webpush, or a
     stand-in for tests."""
@@ -164,8 +174,11 @@ class Pusher:
             # answer with its own key. Several items, or a stakeholder notice,
             # just open the app.
             category = ITEM_CATEGORY if purpose == 'docket' and target is not None and len(chosen) == 1 else None
+            badge = badge_for(row, self.store.unanswered(person_id))
             result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens,
-                                    category)
+                                    category, badge)
+            if result == 'sent' and badge is not None:
+                self.store.note_badge(row['token'], badge)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
             sent += result == 'sent'
@@ -180,6 +193,29 @@ class Pusher:
         if target is None:
             return chosen
         return [item for item in chosen if self.store.first_notice(device, target, str(item['id']))]
+
+    def update_badges(self, person_ids: Iterable[int]) -> int:
+        """Brings each native app's badge up to date, for each person: only
+        where the count changed since the device was last told, and with
+        nothing shown or heard. Returns how many were sent."""
+        if self.apns is None:
+            return 0
+        sent = 0
+        for person_id in set(person_ids):
+            counts = None
+            for row in self.store.apns_devices_of(person_id):
+                counts = counts or self.store.unanswered(person_id)
+                badge = badge_for(row, counts)
+                last = row['last_badge'] if 'last_badge' in row.keys() else None
+                if badge is None or badge == last:
+                    continue
+                result = self.apns.send_badge(row['token'], row['environment'], badge)
+                if result == 'gone':
+                    self.store.drop_apns_device(row['token'])
+                elif result == 'sent':
+                    self.store.note_badge(row['token'], badge)
+                    sent += 1
+        return sent
 
     def private_key(self) -> str:
         return self.store.setting('vapid_private_key', _new_vapid_key)

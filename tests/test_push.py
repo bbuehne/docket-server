@@ -103,7 +103,7 @@ def test_a_new_question_reaches_a_subscribed_device_without_its_words(setup) -> 
     device = Device()
     key = world.http.get('/v1/push/key', headers=world.as_('phone')).json()['publicKey']
     assert len(base64.urlsafe_b64decode(key + '==')) == 65, 'an uncompressed P-256 point'
-    assert subscribe(world, device).json() == {'subscribed': True, 'showText': False, 'notifyAt': 'medium'}
+    assert subscribe(world, device).json() == {'subscribed': True, 'showText': False, 'notifyAt': 'medium', 'badge': None}
 
     connect_and_queue(world, question('q1', 'Tabs or spaces?'))
     assert len(service.posts) == 1

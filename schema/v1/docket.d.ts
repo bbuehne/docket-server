@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "14de73ce8cd2eaac"
+export declare const FORMATS: "66dffbe74f874ad7"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -17,6 +17,7 @@ export interface ApnsDeviceIn {
   environment?: "production" | "sandbox"
   showText?: boolean
   notifyAt?: "low" | "medium" | "high" | "blocked" | null
+  badge?: "all" | "questions" | "tasks" | "off" | null
 }
 
 export interface ApnsDeviceRemoveIn {
@@ -399,6 +400,7 @@ export interface PushSubscribed {
   subscribed: boolean
   showText: boolean
   notifyAt?: "low" | "medium" | "high" | "blocked" | null
+  badge?: "all" | "questions" | "tasks" | "off" | null
 }
 
 export interface PushUnsubscribeIn {

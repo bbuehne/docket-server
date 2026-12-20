@@ -244,7 +244,7 @@ ADDED_COLUMNS = {
     'targets': {'project': 'TEXT'},
     'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
                   'waiting': 'TEXT'},
-    'apns_devices': {'notify_at': 'TEXT'},
+    'apns_devices': {'notify_at': 'TEXT', 'badge': 'TEXT', 'last_badge': 'INTEGER'},
     'shares': {'stakeholder': 'INTEGER NOT NULL DEFAULT 0'},
     'push_subscriptions': {'notify_at': 'TEXT'},
     'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
@@ -613,6 +613,13 @@ class Store:
                                                             'stakeholder': stakeholder})
         return share_id
 
+    def people_of_share(self, share: sqlite3.Row) -> list[int]:
+        """Whom a share reaches: its person, or its team's members."""
+        if share['person_id'] is not None:
+            return [share['person_id']]
+        return [row['person_id'] for row in self._all('SELECT person_id FROM team_members WHERE team_id = ?',
+                                                      (share['team_id'],))]
+
     def share(self, share_id: int) -> sqlite3.Row | None:
         return self._one('SELECT * FROM shares WHERE id = ?', (share_id,))
 
@@ -923,6 +930,33 @@ class Store:
                    detail={'environment': environment, 'notify_at': notify_at})
         row = self._one('SELECT notify_at FROM apns_devices WHERE token = ?', (token.lower(),))
         return (row['notify_at'] if row else None) or DEFAULT_NOTIFY_AT
+
+    def set_apns_badge(self, token: str, badge: str | None) -> str:
+        """A device's badge setting; None keeps what it had (all for a new one)."""
+        if badge is not None:
+            self._run('UPDATE apns_devices SET badge = ? WHERE token = ?', (badge, token.lower()))
+        row = self._one('SELECT badge FROM apns_devices WHERE token = ?', (token.lower(),))
+        return (row['badge'] if row else None) or 'all'
+
+    def note_badge(self, token: str, count: int) -> None:
+        self._run('UPDATE apns_devices SET last_badge = ? WHERE token = ?', (count, token.lower()))
+
+    def unanswered(self, person_id: int) -> dict[str, int]:
+        """What waits for a person to answer, by kind: open questions and tasks
+        in their own projects and in those shared with them to answer (not
+        muted), with no answer on its way or held, and not set aside. What
+        Claude moved on from doesn't count, nor does anything they may only see."""
+        counts = {'question': 0, 'task': 0}
+        for target, access in self.visible_targets(person_id):
+            if not access['answer'] or access.get('muted'):
+                continue
+            for item in self.items_of(target['id']):
+                meta = item.get('meta') or {}
+                if item.get('status') != 'open' or meta.get('isDeferred') is True or item.get('kind') not in counts:
+                    continue
+                if self.unsettled_response_for(target['id'], item['id']) is None:
+                    counts[item['kind']] += 1
+        return counts
 
     def first_notice(self, device: str, target_id: str, item_id: str) -> bool:
         """Records that a device was told of an item. True only the first
