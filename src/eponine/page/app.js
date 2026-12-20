@@ -631,7 +631,7 @@ function projectOf(target) {
   const name = root.split(/[\\/]+/).filter(Boolean).pop() || asText(target.name) || 'Unnamed';
   const owner = target.owner ? asText(target.owner) : null;
   return { key: `${asText(target.machine)}\u0001${root}`, root, name, machine: asText(target.machine), owner,
-    access: asText(target.access || 'owner') };
+    access: asText(target.access || 'owner'), muted: target.muted === true };
 }
 
 function groupByProject(targets) {
@@ -757,18 +757,41 @@ function drawFilters(projects) {
   );
   const current = projects.find(project => project.key === view.project);
   $('project-head').hidden = !current;
-  const head = current ? `${current.key}|${current.label}|${current.access}` : null;
+  const head = current ? `${current.key}|${current.label}|${current.access}|${current.muted}` : null;
   if (head === state.headFor) return;
   state.headFor = head;
   if (current) {
     $('project-head').replaceChildren(el('div', { class: `project-banner pc-${colorOf(current.key)}` }, [
       el('h2', { text: current.label }),
       el('p', { class: 'muted', text: current.owner
-        ? `Shared with you by ${current.owner}${current.access === 'answer' ? ': you can answer' : ': to see, not to answer'}`
+        ? `Shared with you by ${current.owner}${current.access === 'answer'
+          ? `: you can answer${current.muted ? '. Its notifications are muted' : ''}` : ': to see, not to answer'}`
         : [current.root, current.machine].filter(Boolean).join(' · ') }),
+      // Only a project you may answer notifies you, so only it can be muted.
+      current.owner && current.access === 'answer'
+        ? el('button', { type: 'button', class: 'quiet', 'aria-pressed': String(current.muted),
+          text: current.muted ? 'Unmute notifications' : 'Mute notifications', onclick: () => toggleMute(current) })
+        : null,
       el('button', { type: 'button', class: 'quiet', text: 'All projects', onclick: () => showProject(null) }),
     ]), drawSharing(current));
   }
+}
+
+// Mutes a project shared with you: its items still show here, but notify none
+// of your devices. The server applies it to every session of the project.
+async function toggleMute(project) {
+  const session = project.sessions && project.sessions[0];
+  if (!session) return;
+  try {
+    const { muted } = await call('PUT', `/v1/targets/${encodeURIComponent(session.id)}/mute`, { muted: !project.muted });
+    for (const target of project.sessions) {
+      const known = state.targets.get(target.id);
+      if (known) state.targets.set(target.id, { ...known, muted });
+    }
+  } catch (error) {
+    window.alert(`Could not change the notifications: ${asText(error.message)}`);
+  }
+  render();
 }
 
 // -- sharing a project ------------------------------------------------------------

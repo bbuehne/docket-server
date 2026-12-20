@@ -95,6 +95,14 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   origin TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_mutes (
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  owner_id INTEGER NOT NULL REFERENCES people(id),
+  machine TEXT NOT NULL,
+  root TEXT NOT NULL,
+  created_at REAL NOT NULL,
+  PRIMARY KEY (person_id, owner_id, machine, root)
+);
 CREATE TABLE IF NOT EXISTS push_notified (
   device TEXT NOT NULL,
   target_id TEXT NOT NULL,
@@ -580,7 +588,8 @@ class Store:
                 continue
             if not same_project(share['root'], root):
                 continue
-            found = found or {'role': 'shared', 'answer': False, 'through': False, 'owner': share['owner_name']}
+            found = found or {'role': 'shared', 'answer': False, 'through': False, 'owner': share['owner_name'],
+                              'muted': self.is_muted(person_id, target)}
             found['answer'] = found['answer'] or bool(share['can_answer'])
             found['through'] = found['through'] or bool(share['straight_through'])
         return found
@@ -595,6 +604,39 @@ class Store:
                 if access is not None:
                     seen.append((target, access))
         return seen
+
+    def is_muted(self, person_id: int, target: sqlite3.Row) -> bool:
+        """Whether a person muted notifications from the shared project a
+        target belongs to."""
+        root = project_of(target)
+        return any(same_project(row['root'], root) for row in self._all(
+            'SELECT root FROM project_mutes WHERE person_id = ? AND owner_id = ? AND machine = ?',
+            (person_id, target['person_id'], target['machine'])))
+
+    def set_muted(self, person_id: int, target: sqlite3.Row, muted: bool) -> None:
+        """Mutes, or unmutes, the shared project a target belongs to, for one
+        person: its items still show, but notify none of their devices."""
+        root = project_of(target)
+        for row in self._all('SELECT root FROM project_mutes WHERE person_id = ? AND owner_id = ? AND machine = ?',
+                             (person_id, target['person_id'], target['machine'])):
+            if same_project(row['root'], root):
+                self._run('DELETE FROM project_mutes WHERE person_id = ? AND owner_id = ? AND machine = ? AND root = ?',
+                          (person_id, target['person_id'], target['machine'], row['root']))
+        if muted:
+            self._run('INSERT INTO project_mutes (person_id, owner_id, machine, root, created_at) VALUES (?, ?, ?, ?, ?)',
+                      (person_id, target['person_id'], target['machine'], root, self.now()))
+        self.audit('project.mute' if muted else 'project.unmute', person_id=person_id, target_id=target['id'])
+
+    def to_notify(self, target: sqlite3.Row) -> list[int]:
+        """Whose devices are told of a target's new items: its owner, and
+        everyone a share lets answer who hasn't muted the project. Someone who
+        may only see it is not notified: there is nothing for them to do."""
+        people = []
+        for person_id in self.audience_of(target):
+            access = self.access_to(target, person_id)
+            if access is not None and access['answer'] and not access.get('muted'):
+                people.append(person_id)
+        return people
 
     def audience_of(self, target: sqlite3.Row) -> list[int]:
         """Everyone who may see a target: its owner, and whoever a share reaches."""

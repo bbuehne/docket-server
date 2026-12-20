@@ -129,6 +129,11 @@ what, since it shows on a locked screen. A device's notifications end with
 its key. The push services contact address is the server's own https address,
 or `EPONINE_PUSH_CONTACT` (a `mailto:` or `https:` address).
 
+A project's new items notify its owner's devices, and those of everyone a
+share lets answer; someone who may only see it is not notified. A person
+can mute one project shared with them (on its page): its items still show,
+but notify none of their devices.
+
 Each device chooses which items notify it (`notifyAt`): everything (`low`),
 `medium` priority and up (the default), `high` and up, or only what blocks
 Claude (`blocked`). An item that blocks always notifies; one with no priority
@@ -208,6 +213,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
 | Client | `PUT /v1/settings` | Moved-on answers: `review` (default) or `correction`. |
 | Browser | `POST /v1/signin`, `POST /v1/signout` | Name and password; the key goes in a cookie. Sign-out revokes it. |
+| Client | `PUT /v1/targets/{id}/mute` | Mute (`muted: true`) or unmute notifications from the project a shared target belongs to, every session of it. A shared target says `muted`. Needs `see`. |
 | Client | `GET /v1/shares`, `POST /v1/shares`, `POST /v1/shares/{id}/remove` | Shares made and shares received; share a project (by machine and root) with a person or a team, to see or to answer, optionally straight through; remove one, or leave one made to you. Needs `see` and `answer`. |
 | Client | `GET /v1/teams`, `PUT /v1/teams/{id}/members`, `POST /v1/teams/{id}/members/remove`, `PUT /v1/teams/{id}/retention` | The person's teams; an admin adds, removes and promotes members and sets the default retention; anyone may leave. Needs `see` and `answer`. |
 | Browser | `GET /v1/signin/methods` | Which sign-ins this server offers: password, Cloudflare Access, an OpenID Connect provider by name. |

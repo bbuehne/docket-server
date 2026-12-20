@@ -109,6 +109,16 @@ class QueueIn(Strict):
     items: Annotated[list[ItemIn], Field(max_length=500)]
 
 
+class MuteIn(Strict):
+    """Mute, or unmute, notifications from a project shared with you."""
+
+    muted: bool
+
+
+class Muted(Strict):
+    muted: bool
+
+
 class OutcomeIn(Strict):
     """What a target made of a response it was given."""
 
@@ -350,6 +360,9 @@ class Target(Strict):
     #: its owner's name, never the owner's machine or paths.
     owner: str | None = None
     access: Literal['owner', 'see', 'answer'] = 'owner'
+    #: For a target shared with this person: whether they muted its project's
+    #: notifications. Null for their own.
+    muted: bool | None = None
 
 
 class Item(Strict):

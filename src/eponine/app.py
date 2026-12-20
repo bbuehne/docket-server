@@ -35,7 +35,7 @@ from .push import Pusher, is_push_service, level_of
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .store import project_of, same_project
 from .models import Response as ResponseOut
-from .models import (API, Connected, ConnectIn, DeviceDecided, Devices, DeviceDecideIn, DeviceRequest, DeviceStarted,
+from .models import (API, Connected, ConnectIn, DeviceDecided, Devices, Muted, MuteIn, DeviceDecideIn, DeviceRequest, DeviceStarted,
                      DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
                      ApnsDeviceIn, ApnsDeviceRemoveIn, Keys, Me, OutcomeIn, OutcomeTaken, SigningKey, SigningKeyIn, PushKey, PushSubscribed, PushSubscribeIn, PushUnsubscribeIn,
                      QueueIn, QueueTaken, RespondIn, ResolveIn, Responses, Settings, SettingsIn, SignedIn, SignInIn,
@@ -206,7 +206,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             return view
         name = (store_project_name(target) or target['name'])
         return {**view, 'cwd': name, 'root': name, 'repoRoot': None, 'project': name, 'machine': access['owner'],
-                'owner': access['owner'], 'access': 'answer' if access['answer'] else 'see'}
+                'owner': access['owner'], 'access': 'answer' if access['answer'] else 'see',
+                'muted': bool(access.get('muted'))}
 
     def store_project_name(target: Any) -> str:
         root = project_of(target)
@@ -284,7 +285,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             return old is None or old['status'] != 'open' or level_of(item) > level_of(old)
         arrived = [item for item in items if item['status'] == 'open' and raised(item)]
         if arrived:
-            background.add_task(push.notify, key.person_id, arrived, target['name'], target_id)
+            # The owner, and whoever a share lets answer and hasn't muted it;
+            # they see the project's name, not the owner's session.
+            for person_id in store.to_notify(target):
+                where = target['name'] if person_id == target['person_id'] else store_project_name(target)
+                background.add_task(push.notify, person_id, arrived, where or target['name'], target_id)
         broadcast(target, 'queue', {'target': target_id, 'items': items_with_answers(target_id)})
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
@@ -369,6 +374,22 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 
         return StreamingResponse(stream(), media_type='text/event-stream',
                                  headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    @app.put('/v1/targets/{target_id}/mute', response_model=Muted)
+    def mute(target_id: str, body: MuteIn, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        """Mutes or unmutes notifications from a project shared with this
+        person: every session of that project, now and later. Its items still
+        show; only the notifications stop."""
+        target, access = visible_target(target_id, key)
+        if access['role'] == 'owner':
+            raise HTTPException(400, 'this is your own project: choose what notifies each device in its settings')
+        store.set_muted(key.person_id, target, body.muted)
+        # Every session of the project shows the change, in each open client.
+        for other in store.targets_of(target['person_id']):
+            now = store.access_to(other, key.person_id)
+            if now is not None and other['machine'] == target['machine'] and same_project(project_of(other), project_of(target)):
+                hub.publish(key.person_id, 'target', view_for(other, now))
+        return {'muted': body.muted}
 
     @app.post('/v1/targets/{target_id}/items/{item_id}/responses', response_model=ResponseOut)
     def respond(target_id: str, item_id: str, body: RespondIn,

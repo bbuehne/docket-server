@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "8bd85985dc6d4096"
+export declare const FORMATS: "b2e2b3c875615e28"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -302,6 +302,15 @@ export interface Me {
   kind: "session" | "client"
   scopes: Array<string>
   expiresAt: number | null
+}
+
+/** Mute, or unmute, notifications from a project shared with you. */
+export interface MuteIn {
+  muted: boolean
+}
+
+export interface Muted {
+  muted: boolean
 }
 
 /** What a target made of a response it was given. */
@@ -635,6 +644,7 @@ export interface Target {
   endedAt: number | null
   owner?: string | null
   access?: "owner" | "see" | "answer"
+  muted?: boolean | null
 }
 
 export interface TargetWithItems {
@@ -651,6 +661,7 @@ export interface TargetWithItems {
   endedAt: number | null
   owner?: string | null
   access?: "owner" | "see" | "answer"
+  muted?: boolean | null
   items: Array<Item>
 }
 

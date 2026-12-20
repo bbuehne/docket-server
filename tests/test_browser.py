@@ -267,3 +267,18 @@ def test_sharing_a_project_from_its_page(page, live: Live) -> None:
     page.get_by_text('answers, with your OK').wait_for()
     [made] = [one for one in live.store.shares_given(1)]
     assert made['person_name'] == 'dana' and made['can_answer'] == 1 and made['straight_through'] == 0
+
+    # Dana, whom it is shared with, mutes its notifications on its page.
+    page.context.clear_cookies()
+    page.goto(live.url + '/docket')
+    page.get_by_label('Name', exact=True).fill('dana')
+    page.get_by_label('Password', exact=True).fill(PASSWORD + ' 2')
+    page.get_by_role('button', name='Sign in').click()
+    page.get_by_role('button', name='Filters', exact=False).click()
+    page.locator('.project-chip').nth(1).click()
+    page.get_by_text('Shared with you by barry: you can answer').wait_for()
+    page.get_by_role('button', name='Mute notifications').click()
+    page.get_by_role('button', name='Unmute notifications').wait_for()
+    page.get_by_text('Its notifications are muted').wait_for()
+    target = live.store.targets_of(1)[0]
+    assert live.store.is_muted(2, target)

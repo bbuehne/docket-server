@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "8bd85985dc6d4096",
+  "x-formats": "b2e2b3c875615e28",
   "x-endpoints": [
     {
       "method": "POST",
@@ -203,6 +203,12 @@
       "path": "/v1/targets/{target_id}/items/{item_id}/responses",
       "request": "#/$defs/RespondIn",
       "response": "#/$defs/Response"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/targets/{target_id}/mute",
+      "request": "#/$defs/MuteIn",
+      "response": "#/$defs/Muted"
     },
     {
       "method": "GET",
@@ -1160,6 +1166,35 @@
         "expiresAt"
       ],
       "title": "Me",
+      "type": "object"
+    },
+    "MuteIn": {
+      "additionalProperties": false,
+      "description": "Mute, or unmute, notifications from a project shared with you.",
+      "properties": {
+        "muted": {
+          "title": "Muted",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "muted"
+      ],
+      "title": "MuteIn",
+      "type": "object"
+    },
+    "Muted": {
+      "additionalProperties": false,
+      "properties": {
+        "muted": {
+          "title": "Muted",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "muted"
+      ],
+      "title": "Muted",
       "type": "object"
     },
     "OutcomeIn": {
@@ -2407,6 +2442,18 @@
           ],
           "title": "Access",
           "type": "string"
+        },
+        "muted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Muted"
         }
       },
       "required": [
@@ -2514,6 +2561,18 @@
           ],
           "title": "Access",
           "type": "string"
+        },
+        "muted": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Muted"
         },
         "items": {
           "items": {
