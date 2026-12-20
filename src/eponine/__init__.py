@@ -125,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument('--apns-key-id', default=None)
     serve.add_argument('--apns-team-id', default=None)
     serve.add_argument('--apns-topic', default=None, help="the app's bundle id")
+    serve.add_argument('--apns-title', default=None,
+                       help="the title the app's notifications show, such as the app's name "
+                            "(or EPONINE_APNS_TITLE); default Eponine")
     serve.add_argument('--oidc-issuer', default=None,
                        help='sign in through an OpenID Connect provider: its issuer, https://... (or EPONINE_OIDC_ISSUER); '
                             'the client secret comes from EPONINE_OIDC_SECRET only')
@@ -363,7 +366,8 @@ def apns_sender(args: argparse.Namespace) -> Any:
     from .apns import ApnsSender
 
     try:
-        return ApnsSender.from_file(given['key file'], given['key id'], given['team id'], given['topic'])
+        return ApnsSender.from_file(given['key file'], given['key id'], given['team id'], given['topic'],
+                                    title=args.apns_title or env('APNS_TITLE') or None)
     except (OSError, ValueError) as error:
         print(f'Apple push: {error}.', file=sys.stderr)
         return False

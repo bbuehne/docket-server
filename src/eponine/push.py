@@ -132,7 +132,8 @@ class Pusher:
                 continue
             message = what_waits(chosen, where, bool(row['show_text']), target)
             opens = {name: message[name] for name in ('target', 'items') if name in message}
-            result = self.apns.send(row['token'], row['environment'], message['title'], message['body'], opens)
+            title = getattr(self.apns, 'title', None) or message['title']
+            result = self.apns.send(row['token'], row['environment'], title, message['body'], opens)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
             sent += result == 'sent'

@@ -198,3 +198,37 @@ def test_an_item_raised_past_the_threshold_notifies_once_then(setup) -> None:
     queue_new(world, question('q2', priority='low'))
     queue_new(world, question('q1', priority='high'), question('q2', priority='low'))
     assert told(apple) == [['q1'], ['q1']]
+
+
+def test_an_app_can_title_its_notifications_with_its_own_name(tmp_path) -> None:
+    apple = FakeApple()
+    titled = ApnsSender(KEY_PEM, 'ABC123DEFG', 'DEF123GHIJ', 'com.example.docket', post=apple.post, now=Clock(),
+                        title='Docket')
+    app = create_app(tmp_path / 't.sqlite3', now=Clock(), pusher=Pusher(Store(':memory:'), send=lambda **_: None,
+                                                                         apns=titled))
+    store: Store = app.state.store
+    barry = store.add_person('barry')
+    keys = {'session': make_key(store, barry, 'session', set(), 'desktop'),
+            'iphone': make_key(store, barry, 'client', {'see', 'answer'}, 'iPhone app')}
+    with TestClient(app) as http:
+        world = World(http=http, clock=Clock(), keys=keys)
+        http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
+        queue_new(world, question('q1'))
+    assert apple.sent[0]['body']['aps']['alert']['title'] == 'Docket'
+    assert apple.sent[0]['body']['items'] == ['q1'], 'the rest as before'
+
+
+def test_the_title_comes_from_the_command_or_the_environment(tmp_path, monkeypatch) -> None:
+    import argparse
+
+    from eponine import apns_sender
+
+    key = tmp_path / 'AuthKey.p8'
+    key.write_text(KEY_PEM, encoding='utf-8')
+    base = dict(apns_key=str(key), apns_key_id='ABC123DEFG', apns_team_id='DEF123GHIJ', apns_topic='com.example.docket')
+    monkeypatch.delenv('EPONINE_APNS_TITLE', raising=False)
+    monkeypatch.delenv('DOCKET_APNS_TITLE', raising=False)
+    assert apns_sender(argparse.Namespace(**base, apns_title=None)).title is None
+    monkeypatch.setenv('EPONINE_APNS_TITLE', 'Docket')
+    assert apns_sender(argparse.Namespace(**base, apns_title=None)).title == 'Docket'
+    assert apns_sender(argparse.Namespace(**base, apns_title='Other')).title == 'Other'
