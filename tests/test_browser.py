@@ -321,3 +321,22 @@ def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None
     with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
         [told] = http.get(f'/v1/targets/{target}/responses', params={'wait': 0}).json()['decisions']
     assert told['decision'] == 'No: Players like exact numbers.' and told['answeredBy'] == 'dana'
+
+
+def test_a_projects_discord_channel_is_set_on_its_page_and_never_shown_back(page, live: Live) -> None:
+    hook = 'https://discord.com/api/webhooks/123456789012345678/' + 'a' * 68
+    queue(live, question('q1', 'Tabs or spaces?'))
+    sign_in(page, live)
+    page.get_by_role('button', name='Filters', exact=False).click()
+    page.locator('.project-chip').nth(1).click()
+    page.get_by_text('paste its webhook').wait_for()
+    page.get_by_label('Discord channel webhook').fill('https://example.com/not-discord')
+    page.get_by_role('button', name='Save', exact=True).click()
+    page.get_by_text('not a Discord channel webhook').wait_for()
+    page.get_by_label('Discord channel webhook').fill(hook)
+    page.get_by_role('button', name='Save', exact=True).click()
+    page.get_by_text('A Discord channel is told').wait_for()
+    assert page.get_by_label('Discord channel webhook').input_value() == '', 'never shown back'
+    assert hook not in page.content()
+    page.get_by_role('button', name='Stop telling Discord').click()
+    page.get_by_text('paste its webhook').wait_for()

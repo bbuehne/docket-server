@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "66dffbe74f874ad7"
+export declare const FORMATS: "a56a12644be8baa1"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -798,14 +798,23 @@ export interface StakeholderQuestions {
 export interface StakeholderSettings {
   approveEach: boolean
   stakeholders: Array<string>
+  discord?: boolean
+  unmentioned?: Array<string>
 }
 
 /**
  * Whether a project's stakeholder questions wait for its owner to send
- * each (`approveEach`, the default) or go out at once.
+ * each (`approveEach`, the default) or go out at once; and the Discord
+ * channel webhook its notices go to (`discordWebhook`; empty to remove).
+ * What is left out stays.
  */
 export interface StakeholderSettingsIn {
-  approveEach: boolean
+  approveEach?: boolean | null
+  /**
+   * @maxLength 300
+   * @pattern ^(https://[^\s]+)?$
+   */
+  discordWebhook?: string | null
 }
 
 export interface Target {

@@ -4,6 +4,7 @@ queue for people, to wherever those people answer them, and back.
     eponine serve [--host 127.0.0.1] [--port 7390] [--behind-proxy] [--access-team TEAM --access-aud TAG]
     eponine person add NAME
     eponine person email NAME EMAIL   (the email Cloudflare Access signs them in as)
+    eponine person discord NAME ID|none (their Discord user id, to mention them in a project's channel)
     eponine password NAME         (asks for it; or reads one line from a pipe)
     eponine key add NAME --kind session|client [--scopes see,answer] --label LABEL
     eponine key list NAME
@@ -136,6 +137,9 @@ def main(argv: list[str] | None = None) -> int:
     person_email = person.add_parser('email')
     person_email.add_argument('name')
     person_email.add_argument('email')
+    person_discord = person.add_parser('discord')
+    person_discord.add_argument('name')
+    person_discord.add_argument('discord_id')
 
     commands.add_parser('password', help="set a person's password, for signing in from a browser").add_argument('name')
 
@@ -184,6 +188,26 @@ def main(argv: list[str] | None = None) -> int:
 def admin(store: Store, args: argparse.Namespace) -> int:
     if args.command == 'team':
         return team_command(store, args)
+
+    if args.command == 'person' and args.action == 'discord':
+        from .discord import USER_ID
+
+        found = store.person_by_name(args.name)
+        if found is None:
+            print(f'No person named {args.name}. Add one with: eponine person add {args.name}', file=sys.stderr)
+            return 1
+        value = args.discord_id.strip()
+        if value.lower() == 'none':
+            store.set_discord_id(found['id'], None)
+            print(f"{args.name} won't be mentioned in Discord notices.")
+            return 0
+        if not USER_ID.fullmatch(value):
+            print(f"{value!r} is not a Discord user id: in Discord, turn on Developer Mode, then right-click "
+                  'the person and Copy User ID (a long number).', file=sys.stderr)
+            return 1
+        store.set_discord_id(found['id'], value)
+        print(f'{args.name} is mentioned as Discord user {value} in stakeholder notices.')
+        return 0
 
     if args.command == 'person' and args.action == 'email':
         found = store.person_by_name(args.name)

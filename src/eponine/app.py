@@ -33,6 +33,7 @@ from .access import HEADER as ACCESS_HEADER
 from .access import AccessGate, AccessUnavailable
 from .hub import Hub
 from .oidc import OidcProvider, OidcUnavailable
+from .discord import DiscordNotices, is_webhook
 from .push import Pusher, is_push_service, level_of
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .store import project_of, same_project
@@ -78,13 +79,15 @@ DEVICE_INTERVAL = 5
 
 
 def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access: AccessGate | None = None,
-               behind_proxy: bool = False, pusher: Pusher | None = None, oidc: OidcProvider | None = None) -> FastAPI:
+               behind_proxy: bool = False, pusher: Pusher | None = None, oidc: OidcProvider | None = None,
+               discord: DiscordNotices | None = None) -> FastAPI:
     """`behind_proxy`: every request comes through a proxy or tunnel that
     names the real caller in a header, so that header is trusted for the
     caller's address (the limits on attempts are per caller)."""
     store = Store(db_path, now=now)
     store.rename_browser_keys(browser_name)
     push = pusher or Pusher(store)
+    notices = discord or DiscordNotices()
     push.store = store
     hub = Hub()
     # Badge-only updates to native apps, one at a time, off the request: Apple
@@ -884,14 +887,25 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(404, 'no such stakeholder question of yours')
         return row
 
-    def send_out(row: Any, background: BackgroundTasks) -> None:
-        for person_id in json.loads(row['addressees']):
+    def send_out(row: Any, background: BackgroundTasks, request: Request) -> None:
+        """A question goes out: its stakeholders' devices are notified, and the
+        project's Discord channel, if it has one, is told: link only."""
+        addressees = json.loads(row['addressees'])
+        for person_id in addressees:
             tell(background, person_id, row, row['title'], 'stakeholder-question')
+        webhook = store.discord_webhook(row['owner_id'], row['machine'], row['root'])
+        if webhook:
+            people = [store.person(one) for one in addressees]
+            mentions = [person['discord_id'] for person in people if person and person['discord_id']]
+            owner = store.person(row['owner_id'])
+            link = f"{public_base(request)}/docket#s{row['id']}"
+            background.add_task(notices.send, webhook, project_name_of(row['root']),
+                                owner['name'] if owner else '', mentions, link)
 
     @app.post('/v1/targets/{target_id}/stakeholder-questions', response_model=StakeholderQuestion)
     def propose_stakeholder_question(target_id: str, body: StakeholderQuestionIn,
                                      key: Annotated[Key, Depends(as_target)],
-                                     background: BackgroundTasks) -> dict[str, Any]:
+                                     background: BackgroundTasks, request: Request) -> dict[str, Any]:
         """A session's question for its project's stakeholders. It waits for
         the owner to send it, unless the project has standing approval; with no
         stakeholders yet, it waits as a draft either way."""
@@ -907,7 +921,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if goes:
             store.edit_stakeholder_question(question_id, addressees=addressees)
             row = store.stakeholder_question(question_id)
-            send_out(row, background)
+            send_out(row, background, request)
         else:
             tell(background, key.person_id, row, body.title, 'stakeholder-draft')
         stakeholder_changed(row)
@@ -919,7 +933,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 
     @app.post('/v1/stakeholder-questions/{question_id}/send', response_model=StakeholderQuestion)
     def send_stakeholder_question(question_id: int, body: StakeholderEditIn, key: Annotated[Key, Depends(managing)],
-                                  background: BackgroundTasks) -> dict[str, Any]:
+                                  background: BackgroundTasks, request: Request) -> dict[str, Any]:
         """The owner sends a draft, with any edits."""
         row = owned_question(question_id, key)
         if row['state'] != 'draft':
@@ -935,7 +949,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if not store.send_stakeholder_question(question_id, key.person_id):
             raise HTTPException(409, 'this question is no longer a draft')
         row = store.stakeholder_question(question_id)
-        send_out(row, background)
+        send_out(row, background, request)
         stakeholder_changed(row)
         return question_view(row, key.person_id)
 
@@ -1005,8 +1019,12 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if access['role'] != 'owner':
             raise HTTPException(403, "only the project's owner sets how its stakeholder questions go out")
         root = project_of(target)
+        stakeholders = store.stakeholders_of(key.person_id, target['machine'], root)
+        people = [store.person(one) for one in stakeholders]
         return {'approveEach': store.approves_each(key.person_id, target['machine'], root),
-                'stakeholders': names_of(store.stakeholders_of(key.person_id, target['machine'], root))}
+                'stakeholders': names_of(stakeholders),
+                'discord': store.discord_webhook(key.person_id, target['machine'], root) is not None,
+                'unmentioned': [person['name'] for person in people if person and not person['discord_id']]}
 
     @app.put('/v1/targets/{target_id}/stakeholder-settings', response_model=StakeholderSettings)
     def put_stakeholder_settings(target_id: str, body: StakeholderSettingsIn,
@@ -1014,7 +1032,15 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         target, access = visible_target(target_id, key)
         if access['role'] != 'owner':
             raise HTTPException(403, "only the project's owner sets how its stakeholder questions go out")
-        store.set_approves_each(key.person_id, target['machine'], project_of(target), body.approveEach)
+        root = project_of(target)
+        if body.discordWebhook is not None:
+            webhook = body.discordWebhook.strip()
+            if webhook and not is_webhook(webhook):
+                raise HTTPException(400, "that is not a Discord channel webhook: in the channel's settings,"
+                                         ' Integrations, Webhooks, copy its URL (https://discord.com/api/webhooks/...)')
+            store.set_discord_webhook(key.person_id, target['machine'], root, webhook or None)
+        if body.approveEach is not None:
+            store.set_approves_each(key.person_id, target['machine'], root, body.approveEach)
         return get_stakeholder_settings(target_id, key)
 
     # -- a device's signing key -----------------------------------------------------

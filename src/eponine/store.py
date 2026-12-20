@@ -239,7 +239,8 @@ DEFAULT_RETENTION_DAYS = 30
 #: Columns added after a table was first made, with their definitions: an
 #: older database gets them when it is opened.
 ADDED_COLUMNS = {
-    'people': {'password_hash': 'TEXT', 'email': 'TEXT'},
+    'people': {'password_hash': 'TEXT', 'email': 'TEXT', 'discord_id': 'TEXT'},
+    'project_settings': {'discord_webhook': 'TEXT'},
     'keys': {'expires_at': 'REAL'},
     'targets': {'project': 'TEXT'},
     'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
@@ -420,6 +421,11 @@ class Store:
         """The email a person signs in with through Cloudflare Access."""
         self._run('UPDATE people SET email = ? WHERE id = ?', (email.strip(), person_id))
         self.audit('person.email', person_id=person_id, detail={'email': email.strip()})
+
+    def set_discord_id(self, person_id: int, discord_id: str | None) -> None:
+        """A person's Discord user id, for mentioning them in a project's channel."""
+        self._run('UPDATE people SET discord_id = ? WHERE id = ?', (discord_id, person_id))
+        self.audit('person.discord', person_id=person_id, detail={'set': discord_id is not None})
 
     def person_by_email(self, email: str) -> sqlite3.Row | None:
         return self._one('SELECT * FROM people WHERE email = ? COLLATE NOCASE', (email.strip(),))
@@ -771,6 +777,22 @@ class Store:
             if same_project(row['root'], root):
                 return bool(row['approve_each'])
         return True
+
+    def discord_webhook(self, owner_id: int, machine: str, root: str) -> str | None:
+        """The channel webhook a project's stakeholder notices go to, if any."""
+        for row in self._all('SELECT root, discord_webhook FROM project_settings WHERE owner_id = ? AND machine = ?',
+                             (owner_id, machine)):
+            if same_project(row['root'], root):
+                return row['discord_webhook'] or None
+        return None
+
+    def set_discord_webhook(self, owner_id: int, machine: str, root: str, webhook: str | None) -> None:
+        root = self.project_root_of(owner_id, machine, root)
+        self._run('INSERT INTO project_settings (owner_id, machine, root, discord_webhook) VALUES (?, ?, ?, ?)'
+                  ' ON CONFLICT (owner_id, machine, root) DO UPDATE SET discord_webhook = excluded.discord_webhook',
+                  (owner_id, machine, root, webhook))
+        self.audit('stakeholder.discord', person_id=owner_id, detail={'machine': machine, 'root': root,
+                                                                      'set': webhook is not None})
 
     def set_approves_each(self, owner_id: int, machine: str, root: str, approve_each: bool) -> None:
         root = self.project_root_of(owner_id, machine, root)

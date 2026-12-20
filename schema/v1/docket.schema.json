@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "66dffbe74f874ad7",
+  "x-formats": "a56a12644be8baa1",
   "x-endpoints": [
     {
       "method": "POST",
@@ -2993,6 +2993,18 @@
           },
           "title": "Stakeholders",
           "type": "array"
+        },
+        "discord": {
+          "default": false,
+          "title": "Discord",
+          "type": "boolean"
+        },
+        "unmentioned": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unmentioned",
+          "type": "array"
         }
       },
       "required": [
@@ -3004,16 +3016,35 @@
     },
     "StakeholderSettingsIn": {
       "additionalProperties": false,
-      "description": "Whether a project's stakeholder questions wait for its owner to send\neach (`approveEach`, the default) or go out at once.",
+      "description": "Whether a project's stakeholder questions wait for its owner to send\neach (`approveEach`, the default) or go out at once; and the Discord\nchannel webhook its notices go to (`discordWebhook`; empty to remove).\nWhat is left out stays.",
       "properties": {
         "approveEach": {
-          "title": "Approveeach",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Approveeach"
+        },
+        "discordWebhook": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "pattern": "^(https://[^\\s]+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discordwebhook"
         }
       },
-      "required": [
-        "approveEach"
-      ],
       "title": "StakeholderSettingsIn",
       "type": "object"
     },

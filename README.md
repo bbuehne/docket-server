@@ -238,6 +238,16 @@ items.
    (`decisions` in its next reply), and each one that connects later
    (`decisions` in `Connected`, the latest 50). Decisions are kept.
 
+**A Discord channel can be told,** link only. On the project's page, paste a
+channel webhook (in Discord: the channel's settings, Integrations, Webhooks,
+New Webhook, Copy Webhook URL). When a question goes out, the server posts to
+that channel that a stakeholder question about the project waits, mentions
+whom it is for, and links to it on the page. It carries no word of the
+question, nothing is read back from Discord, and only Discord's own webhook
+addresses are taken. The webhook is never shown back. To mention someone,
+give them their Discord user id: `eponine person discord NAME ID` (in
+Discord, with Developer Mode on, right-click them and Copy User ID).
+
 ## The API, in brief
 
 Every call but `GET /v1/health`, signing in, and a machine's device-code calls
@@ -262,7 +272,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Client | `GET /v1/stakeholder-questions` | The person's own projects' stakeholder questions (with every answer), and those sent to them (with their own answer). Needs `see`. |
 | Client | `POST /v1/stakeholder-questions/{id}/send`, `/withdraw`, `/decide` | The owner sends a draft (with edits), withdraws one, or decides one (`answer`, an answer's id, and or `text`). Needs `see` and `answer`. |
 | Client | `POST /v1/stakeholder-questions/{id}/answer` | A stakeholder answers (`choice` and or `text`); a second answer replaces the first. Needs `answer`. |
-| Client | `GET`, `PUT /v1/targets/{id}/stakeholder-settings` | The owner's standing approval for the project (`approveEach`), and its stakeholders. Needs `see` and `answer`. |
+| Client | `GET`, `PUT /v1/targets/{id}/stakeholder-settings` | The owner's standing approval for the project (`approveEach`), its Discord channel webhook (`discordWebhook`, empty to remove; never sent back, only whether one is set), and its stakeholders, with those a notice can't mention. Needs `see` and `answer`. |
 | Client | `PUT /v1/targets/{id}/mute` | Mute (`muted: true`) or unmute notifications from the project a shared target belongs to, every session of it. A shared target says `muted`. Needs `see`. |
 | Client | `GET /v1/shares`, `POST /v1/shares`, `POST /v1/shares/{id}/remove` | Shares made and shares received; share a project (by machine and root) with a person or a team, to see or to answer, optionally straight through; remove one, or leave one made to you. Needs `see` and `answer`. |
 | Client | `GET /v1/teams`, `PUT /v1/teams/{id}/members`, `POST /v1/teams/{id}/members/remove`, `PUT /v1/teams/{id}/retention` | The person's teams; an admin adds, removes and promotes members and sets the default retention; anyone may leave. Needs `see` and `answer`. |
@@ -320,8 +330,6 @@ Deprecation warnings fail the tests.
   passwords, Cloudflare Access and OpenID Connect providers so far. OpenID
   Connect is tested against a stand-in provider, not yet a real one.
 - Stakeholder questions: CC-Docket's side (marking a question for
-  stakeholders, approving it in the pane, telling Claude the decision), and a
-  notice with a link posted to a Discord channel. Answers are given only on
-  the page; nothing is read back from Discord.
+  stakeholders, approving it in the pane, telling Claude the decision).
 - The Tailscale, Caddy and local-network recipes are written but not yet run
   end to end; the Cloudflare Tunnel and Access one is in use.

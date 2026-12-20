@@ -333,9 +333,21 @@ function drawStakeholder() {
     decided.length ? el('details', {}, [el('summary', { text: `Decided (${decided.length})` }),
       ...decided.map(drawDecided)]) : null,
   );
+  scrollToLinked();
 }
 
 const sq = question => `s${question.id}`;
+
+// A link from a notice (#s12) opens that question, once it is drawn.
+function scrollToLinked() {
+  const wanted = /^#s\d+$/.test(location.hash) ? location.hash.slice(1) : null;
+  if (!wanted || state.scrolledTo === wanted) return;
+  const found = document.getElementById(wanted);
+  if (found) {
+    state.scrolledTo = wanted;
+    found.scrollIntoView({ block: 'start' });
+  }
+}
 
 function stakeholderHead(question) {
   return [
@@ -374,7 +386,7 @@ function drawOwnQuestion(question) {
       options: options.value.split('\n').map(line => line.trim()).filter(Boolean),
       to: to.value.split(',').map(name => name.trim()).filter(Boolean),
     }, error);
-    return el('article', { class: 'held stakeholder-q' }, [
+    return el('article', { class: 'held stakeholder-q', id: sq(question) }, [
       ...stakeholderHead(question),
       el('label', { class: 'field' }, ['Question', title]),
       el('label', { class: 'field' }, ['What they need to know', context]),
@@ -385,7 +397,7 @@ function drawOwnQuestion(question) {
     ]);
   }
   const own = el('textarea', { 'aria-label': 'Your decision, in your own words' });
-  return el('article', { class: 'held stakeholder-q' }, [
+  return el('article', { class: 'held stakeholder-q', id: sq(question) }, [
     ...stakeholderHead(question),
     question.options.length ? el('ul', { class: 'options' }, question.options.map(option => el('li', {
       text: option === question.recommend ? `${option} (the session's lean)` : option }))) : null,
@@ -421,7 +433,7 @@ function drawTheirQuestion(question) {
     },
   }));
   if (question.state === 'decided') return drawDecided(question);
-  return el('article', { class: 'held stakeholder-q' }, [
+  return el('article', { class: 'held stakeholder-q', id: sq(question) }, [
     ...stakeholderHead(question),
     buttons.length ? el('div', { class: 'row' }, buttons) : null,
     el('label', { class: 'field' }, ['In words (optional with a choice)', words]),
@@ -434,10 +446,33 @@ function drawTheirQuestion(question) {
 }
 
 function drawDecided(question) {
-  return el('article', { class: 'held stakeholder-q' }, [
+  return el('article', { class: 'held stakeholder-q', id: sq(question) }, [
     ...stakeholderHead(question),
     el('p', { class: 'note good', text: `Decided: ${asText(question.decision)}` }),
   ]);
+}
+
+// The project's Discord channel: told, link only, when a stakeholder question
+// goes out. The webhook is set here and never shown back.
+function drawDiscord(box, path, settings, error) {
+  const input = el('input', { type: 'url', 'aria-label': 'Discord channel webhook', autocomplete: 'off',
+    placeholder: settings.discord ? 'Set: paste a new one to change it' : 'https://discord.com/api/webhooks/...' });
+  const save = webhook => call('PUT', path, { discordWebhook: webhook })
+    .then(next => drawDiscord(box, path, next, error))
+    .catch(failure => { error.textContent = asText(failure.message); });
+  box.replaceChildren(
+    el('p', { class: 'hint', text: settings.discord
+      ? 'A Discord channel is told when a stakeholder question goes out: a link only, never the question.'
+      : 'Tell a Discord channel when a stakeholder question goes out (a link only, never the question): paste its webhook.' }),
+    el('div', { class: 'row' }, [
+      input,
+      el('button', { type: 'button', text: 'Save', onclick: () => input.value.trim() && save(input.value.trim()) }),
+      settings.discord ? el('button', { type: 'button', class: 'quiet', text: 'Stop telling Discord', onclick: () => save('') }) : null,
+    ]),
+    settings.discord && settings.unmentioned.length
+      ? el('p', { class: 'hint', text: `Not mentioned there, having no Discord id here: ${settings.unmentioned.join(', ')}.` })
+      : null,
+  );
 }
 
 // -- what the person does -------------------------------------------------------
@@ -1029,17 +1064,21 @@ async function fillSharing(box, project) {
   const approval = el('label', { class: 'check' }, [el('input', { type: 'checkbox', 'aria-label': 'Standing approval' }),
     ' Send this project\'s stakeholder questions without asking me first']);
   const session = project.sessions && project.sessions[0];
+  const discord = el('div', { class: 'discord' });
   if (session) {
     const path = `/v1/targets/${encodeURIComponent(session.id)}/stakeholder-settings`;
     const box2 = approval.querySelector('input');
-    call('GET', path, undefined, true).then(settings => { box2.checked = !settings.approveEach; }).catch(() => { approval.hidden = true; });
+    call('GET', path, undefined, true).then(settings => {
+      box2.checked = !settings.approveEach;
+      drawDiscord(discord, path, settings, error);
+    }).catch(() => { approval.hidden = true; });
     box2.addEventListener('change', () => call('PUT', path, { approveEach: !box2.checked }).catch(failure => {
       error.textContent = asText(failure.message);
       box2.checked = !box2.checked;
     }));
   }
   box.replaceChildren(
-    el('h3', { text: 'Shared with' }), list, form, error, session ? approval : null,
+    el('h3', { text: 'Shared with' }), list, form, error, session ? approval : null, session ? discord : null,
     el('p', { class: 'hint', text: 'They see this project\'s questions and tasks, not your machine or folders. An answer from them is a prompt to your Claude: it waits for your OK unless you let it straight through.' }),
   );
 }

@@ -133,7 +133,8 @@ def test_standing_approval_sends_at_once_to_the_named_stakeholders(world: World)
     make_stakeholder(world, 'dana')
     make_stakeholder(world, 'erin')
     settings = world.http.get(f'/v1/targets/{target}/stakeholder-settings', headers=world.as_('phone')).json()
-    assert settings == {'approveEach': True, 'stakeholders': ['dana', 'erin']}
+    assert settings == {'approveEach': True, 'stakeholders': ['dana', 'erin'], 'discord': False,
+                        'unmentioned': ['dana', 'erin']}
     assert world.http.put(f'/v1/targets/{target}/stakeholder-settings', headers=world.as_('phone'),
                           json={'approveEach': False}).json()['approveEach'] is False
     out = propose(world, target, to=['erin']).json()

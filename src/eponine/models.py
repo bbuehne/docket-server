@@ -314,9 +314,12 @@ class StakeholderDecideIn(Strict):
 
 class StakeholderSettingsIn(Strict):
     """Whether a project's stakeholder questions wait for its owner to send
-    each (`approveEach`, the default) or go out at once."""
+    each (`approveEach`, the default) or go out at once; and the Discord
+    channel webhook its notices go to (`discordWebhook`; empty to remove).
+    What is left out stays."""
 
-    approveEach: bool
+    approveEach: bool | None = None
+    discordWebhook: Annotated[str, Field(max_length=300, pattern=r'^(https://[^\s]+)?$')] | None = None
 
 
 class SigningKeyIn(Strict):
@@ -462,6 +465,11 @@ class StakeholderSettings(Strict):
     approveEach: bool
     #: The project's stakeholders, by name.
     stakeholders: list[str]
+    #: Whether a Discord channel is told when a question goes out. The
+    #: webhook itself is never sent back.
+    discord: bool = False
+    #: The stakeholders a notice can't mention, having no Discord id here.
+    unmentioned: list[str] = Field(default_factory=list)
 
 
 class StakeholderChanged(Strict):
