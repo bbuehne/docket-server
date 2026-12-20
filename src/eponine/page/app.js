@@ -1229,7 +1229,7 @@ function signOut(why) {
   $('forget').hidden = true;
   $('nav').hidden = true;
   $('who').textContent = '';
-  document.title = 'Eponine';
+  document.title = 'Docket';
   $('connect').hidden = true;
   $('keys').hidden = true;
   $('notify').hidden = true;
@@ -1286,7 +1286,7 @@ async function showWho() {
     state.me = asText(me.person);
     render();
     $('who').textContent = `${asText(me.person)} · ${location.host}`;
-    document.title = `Eponine · ${asText(me.person)} · ${location.host}`;
+    document.title = `Docket · ${asText(me.person)} · ${location.host}`;
   } catch {
     $('who').textContent = location.host;
   }

@@ -87,7 +87,8 @@ For hosting it where your phone and other machines can reach it (Cloudflare Tunn
 The server serves a page at `/docket` (and `/` leads there) for a phone or
 any browser: every session's items, grouped by project, each project with a
 colour of its own, and the list of what is held for review. It updates live,
-and can be added to a phone's home screen.
+and can be added to a phone's home screen. It is titled **Docket**, for what
+it shows: Eponine only carries it.
 
 - **Compact rows.** Each item is one line with its id (searchable) until
   opened; open, it has the pane's controls: option buttons, a text box, a

@@ -1,6 +1,6 @@
 {
-  "name": "Eponine",
-  "short_name": "Eponine",
+  "name": "Docket",
+  "short_name": "Docket",
   "description": "The questions and tasks your Claude sessions queue for you.",
   "start_url": "/docket",
   "scope": "/docket",
