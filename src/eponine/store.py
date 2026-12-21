@@ -993,17 +993,20 @@ class Store:
         row = self._one('SELECT badge FROM apns_devices WHERE token = ?', (token.lower(),))
         return (row['badge'] if row else None) or 'all'
 
+    def people_with_apps(self) -> list[int]:
+        return [row['person_id'] for row in self._all('SELECT DISTINCT person_id FROM apns_devices')]
+
     def note_badge(self, token: str, count: int) -> None:
         self._run('UPDATE apns_devices SET last_badge = ? WHERE token = ?', (count, token.lower()))
 
     def unanswered(self, person_id: int) -> dict[str, int]:
         """What waits for a person to answer, by kind: open questions and tasks
-        in their own projects and in those shared with them to answer (not
-        muted), with no answer on its way or held, and not set aside. What
+        in sessions still running, in their own projects and in those shared
+        with them to answer (not muted), with no answer on its way or held, and not set aside. What
         Claude moved on from doesn't count, nor does anything they may only see."""
         counts = {'question': 0, 'task': 0}
         for target, access in self.visible_targets(person_id):
-            if not access['answer'] or access.get('muted'):
+            if target['ended_at'] is not None or not access['answer'] or access.get('muted'):
                 continue
             for item in self.items_of(target['id']):
                 meta = item.get('meta') or {}

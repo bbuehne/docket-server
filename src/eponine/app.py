@@ -111,6 +111,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 # left: the next round tries again.
                 try:
                     store.purge()
+                    badges_later(store.people_with_apps())  # Sessions taken for ended no longer count.
                 except Exception:
                     log.exception('cleaning up failed')
                 try:
@@ -390,6 +391,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
         target = owned_target(target_id, key)
         store.end_target(target_id, key)
+        badges_later(store.to_notify(target))
         broadcast(store.target(target_id) or target, 'target', None)
         return {'ended': True}
 

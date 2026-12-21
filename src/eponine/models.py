@@ -364,7 +364,7 @@ NotifyAt = Literal['low', 'medium', 'high', 'blocked']
 
 #: What a native app's icon badge counts: unanswered questions and tasks
 #: (`all`), one kind only, or nothing. Unanswered: open, with no answer on its
-#: way or held, not set aside, in the person's projects or those shared with
+#: way or held, not set aside, in a session still running, in the person's projects or those shared with
 #: them to answer and not muted.
 Badge = Literal['all', 'questions', 'tasks', 'off']
 

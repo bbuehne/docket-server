@@ -294,3 +294,17 @@ def test_a_device_chooses_what_its_badge_counts_and_a_change_shows_at_once(setup
     queue_new(world, question('q1'), question('q2'), question('q4'))
     assert apple.sent[-1]['body']['aps']['badge'] == 0
     assert register(badge='loud').status_code == 422
+
+
+def test_the_badge_counts_only_sessions_still_running(setup) -> None:
+    world, apple, store = setup
+    world.http.put('/v1/push/apns', headers=world.as_('iphone'), json={'deviceToken': TOKEN})
+    queue_new(world, question('q1'), question('q2'))
+    target = store.targets_of(1)[0]['id']
+    world.http.post(f'/v1/targets/{target}/end', headers=world.as_('session'))
+    settle(world)
+    assert badges(apple)[-1] == 0, 'at once, when it ends'
+    # Its questions still show, and count again if it is resumed.
+    assert len(world.http.get('/v1/targets', headers=world.as_('iphone')).json()['targets'][0]['items']) == 2
+    queue_new(world, question('q1'), question('q2'))
+    assert badges(apple)[-1] == 2
