@@ -43,7 +43,10 @@ def test_a_request_that_hides_its_size_is_stopped_at_the_limit(tmp_path: Path) -
              'path': '/v1/signin', 'raw_path': b'/v1/signin', 'query_string': b'', 'client': ('192.0.2.1', 1),
              'server': ('h', 80), 'headers': [(b'host', b'h'), (b'content-type', b'application/json'),
                                                (b'transfer-encoding', b'chunked')]}
-    asyncio.run(app(scope, receive, send))
+    # In a thread of its own: Playwright leaves a loop running in this one.
+    asking = threading.Thread(target=lambda: asyncio.run(app(scope, receive, send)))
+    asking.start()
+    asking.join(timeout=10)
     assert sent[0]['status'] == 413
     assert read * 65536 <= MAX_BODY + 2 * 65536, 'not read to the end first'
 

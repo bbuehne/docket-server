@@ -85,7 +85,7 @@ def is_free(host: str, port: int) -> bool:
         # Windows lets a second program bind a port another already holds
         # unless the first asks for it alone; asking for it alone here makes
         # the check see the clash.
-        if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
+        if sys.platform == 'win32':
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         else:
             # Elsewhere, a port lately released by closed connections
