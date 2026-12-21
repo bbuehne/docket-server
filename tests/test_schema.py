@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from eponine import models, schema
-from test_server import World, connect, poll, question, respond, send_queue, world  # noqa: F401
+from test_server import World, connect, overhear, poll, question, respond, send_queue, world  # noqa: F401
 
 EXAMPLES = schema.SCHEMA_DIR / 'examples'
 
@@ -104,8 +104,7 @@ def test_every_example_file_names_a_message_in_the_schema() -> None:
 def test_what_the_server_really_sends_fits_the_exported_schema(world: World) -> None:  # noqa: F811
     """A whole exchange, with every reply and every event checked against the
     exported file rather than the models, so a gap in the export shows."""
-    hub = world.http.app.state.hub  # type: ignore[attr-defined]
-    stream = hub.subscribe(1)
+    stream = overhear(world, 1)
 
     def fits(name: str, value: Any) -> None:
         errors = [error.message for error in checker(name).iter_errors(value)]
@@ -134,8 +133,8 @@ def test_what_the_server_really_sends_fits_the_exported_schema(world: World) -> 
 
     events = exported()['x-events']
     seen = set()
-    while not stream.empty():
-        event, data = stream.get_nowait().removesuffix('\n\n').split('\n')
+    for message in stream:
+        event, data = message.removesuffix('\n\n').split('\n')
         name = event.removeprefix('event: ')
         fits(events[name].rsplit('/', 1)[1], json.loads(data.removeprefix('data: ')))
         seen.add(name)

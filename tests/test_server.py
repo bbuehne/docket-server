@@ -14,6 +14,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
+from eponine.hub import as_sent
 from eponine.app import REDELIVER_AFTER, create_app
 from eponine.store import Store
 
@@ -98,6 +99,21 @@ def poll(world: World, target: str, wait: float = 0) -> list[dict]:
     answer = world.http.get(f'/v1/targets/{target}/responses', params={'wait': wait}, headers=world.as_('session'))
     assert answer.status_code == 200, answer.text
     return answer.json()['responses']
+
+
+def overhear(world: World, person_id: int) -> list[str]:
+    """What a person's streams are sent from now on, as it is sent."""
+    hub = world.http.app.state.hub  # type: ignore[attr-defined]
+    heard: list[str] = []
+    publish = hub.publish
+
+    def listening(who: int, event: str, data: dict) -> None:
+        if who == person_id:
+            heard.append(as_sent(event, data))
+        publish(who, event, data)
+
+    hub.publish = listening
+    return heard
 
 
 def outcome(world: World, target: str, response: str, accepted: bool, **extra: object):

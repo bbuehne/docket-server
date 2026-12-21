@@ -33,6 +33,7 @@ const state = {
     project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false, openAll: false,
   },
   opened: new Set(),    // "target/item" opened from its compact row
+  linked: null,         // what a notification or link asked to see, until it is shown
 };
 
 // -- small helpers ---------------------------------------------------------
@@ -343,20 +344,44 @@ function drawStakeholder() {
     decided.length ? el('details', {}, [el('summary', { text: `Decided (${decided.length})` }),
       ...decided.map(drawDecided)]) : null,
   );
-  scrollToLinked();
 }
 
 const sq = question => `s${question.id}`;
 
-// A link from a notice (#s12) opens that question, once it is drawn.
-function scrollToLinked() {
-  const wanted = /^#s\d+$/.test(location.hash) ? location.hash.slice(1) : null;
-  if (!wanted || state.scrolledTo === wanted) return;
-  const found = document.getElementById(wanted);
-  if (found) {
-    state.scrolledTo = wanted;
-    found.scrollIntoView({ block: 'start' });
+// A notification or a notice names what it is about in the address: #s12 for a
+// stakeholder question, #i/<session>/<item> for an item. That opens it, once it
+// has been read from the server, and past any filter that would hide it.
+function openLinked(hash) {
+  state.linked = /^#(s\d+|i\/[\w-]+\/[\w:.-]+)$/.test(hash) ? hash.slice(1) : null;
+}
+
+function showLinked() {
+  if (!state.linked) return;
+  const [kind, session, id] = state.linked.split('/');
+  if (kind !== 'i') {
+    const question = document.getElementById(kind);
+    if (!question) return;
+    state.linked = null;
+    question.scrollIntoView({ block: 'start' });
+    return;
   }
+  const target = state.targets.get(session);
+  const item = target && (target.items || []).find(one => one.id === id);
+  if (!item) return;
+  state.linked = null;
+  const hidden = !passes(target, item) || (state.view.project && projectOf(target).key !== state.view.project);
+  if (hidden) {
+    // For now only: what the person chose to see is not forgotten.
+    state.view = { ...state.view, project: null, kind: 'all', search: '', hideMoved: false, hideDeferred: false };
+    $('search').value = '';
+    $('hide-moved').checked = false;
+    $('hide-deferred').checked = false;
+  }
+  const key = keyOf(session, id);
+  state.opened.add(key);
+  render();
+  const card = document.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  if (card) card.scrollIntoView({ block: 'start' });
 }
 
 function stakeholderHead(question) {
@@ -1233,6 +1258,7 @@ function render() {
     const again = document.querySelector(`[data-focus="${CSS.escape(focused)}"]`);
     if (again && again !== document.activeElement) again.focus();
   }
+  showLinked();
 }
 
 // -- signing in -----------------------------------------------------------------
@@ -1943,6 +1969,17 @@ document.addEventListener('DOMContentLoaded', () => {
   $('notify-toggle').addEventListener('click', () => toggleNotify());
   loadView();
   readProjectFromAddress();
+  openLinked(location.hash);
+  window.addEventListener('hashchange', () => { openLinked(location.hash); render(); });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', event => {
+      if (event.data && typeof event.data.open === 'string') {
+        openLinked(event.data.open);
+        render();
+      }
+    });
+    navigator.serviceWorker.startMessages();
+  }
   window.addEventListener('popstate', () => { readProjectFromAddress(); render(); });
   let typing = null;
   $('search').addEventListener('input', event => {

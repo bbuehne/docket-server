@@ -96,6 +96,9 @@ over HTTPS.
 2. Create a tunnel in the Cloudflare dashboard (Zero Trust > Networks >
    Tunnels), install `cloudflared` as it shows, and add a public hostname,
    say `docket.example.com`, pointing to `http://127.0.0.1:7390`.
+   Tell the server it is behind Cloudflare, so its limits on sign-in attempts
+   count each caller and not the tunnel: `serve --cloudflare`, or
+   `EPONINE_CLOUDFLARE=1`. (With Access, below, it knows.)
 3. Open `https://docket.example.com/docket` and sign in.
 
 **With Access**, Cloudflare signs people in (with Google, GitHub, a one-time
@@ -165,9 +168,9 @@ docket.example.com {
 Run the server on `127.0.0.1:7390`. If the proxy runs elsewhere than the
 server (another container, another machine), run the server with
 `--behind-proxy` and make sure nothing but the proxy can reach its port: with
-it, the server takes the proxy's `X-Forwarded-For` as each caller's address,
-for its limits on sign-in attempts, so a caller who could reach the server
-directly could name any address.
+it, the server takes the last address in `X-Forwarded-For`, the one the proxy
+added, as each caller's, for its limits on sign-in attempts. A caller who
+could reach the server directly could name any address.
 
 *Not yet checked.*
 

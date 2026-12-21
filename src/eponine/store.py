@@ -624,6 +624,16 @@ class Store:
         stakeholder questions alone, granting nothing over its sessions."""
         if stakeholder:
             can_answer = straight_through = False
+        # Shared again with the same person or team: the share changes to what
+        # is asked now. (Being a stakeholder is another share of its own.)
+        for known in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ? AND person_id IS ? AND team_id IS ?'
+                               ' AND stakeholder = ?', (owner_id, machine, person_id, team_id, int(stakeholder))):
+            if same_project(known['root'], root):
+                self._run('UPDATE shares SET can_answer = ?, straight_through = ? WHERE id = ?',
+                          (int(can_answer), int(can_answer and straight_through), known['id']))
+                self.audit('share.change', person_id=owner_id, detail={'share': known['id'], 'answer': can_answer,
+                                                                       'through': straight_through})
+                return int(known['id'])
         cursor = self._run(
             'INSERT INTO shares (owner_id, machine, root, person_id, team_id, can_answer, straight_through, created_at,'
             ' stakeholder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

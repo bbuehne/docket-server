@@ -337,3 +337,6 @@ button.project-banner { cursor: pointer; }
 .stakeholder-q .answers li { display: flex; gap: 0.6rem; align-items: baseline; justify-content: space-between; margin: 0.25rem 0; }
 .stakeholder-q button.option[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 .stakeholder details { margin-top: 0.5rem; }
+
+/* What a link opened stops below the pinned header and filters. */
+.item, .stakeholder-q { scroll-margin-top: 7.5rem; }

@@ -12,7 +12,7 @@ from eponine.app import SIGN_IN_FAILURES, create_app
 
 def sign_in_from(http: TestClient, address: str, name: str):
     return http.post('/v1/signin', json={'name': name, 'password': 'wrong password'},
-                     headers={'X-Forwarded-For': f'{address}, 10.0.0.2'})
+                     headers={'X-Forwarded-For': f'192.0.2.1, {address}'})
 
 
 @pytest.mark.parametrize('behind_proxy', [True, False])

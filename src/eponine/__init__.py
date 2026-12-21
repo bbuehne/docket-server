@@ -122,6 +122,9 @@ def main(argv: list[str] | None = None) -> int:
     serve.add_argument('--behind-proxy', action='store_true', default=None,
                        help='plain HTTP on any address, because only a proxy or tunnel that encrypts can reach it '
                             '(as in a container whose port is published to 127.0.0.1); or EPONINE_BEHIND_PROXY=1')
+    serve.add_argument('--cloudflare', action='store_true',
+                       help="requests come through Cloudflare, so its header names each caller; or EPONINE_CLOUDFLARE=1 "
+                            '(implied by Cloudflare Access)')
     serve.add_argument('--access-team', default=None,
                        help='sign in through Cloudflare Access: the Cloudflare One team name (or EPONINE_ACCESS_TEAM)')
     serve.add_argument('--access-aud', default=None,
@@ -483,7 +486,8 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
 
     pusher = Pusher(_Store(':memory:'), apns=apple or None)
     uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None, pusher=pusher,
-                           backups=env('BACKUPS') or None),
+                           backups=env('BACKUPS') or None,
+                           cloudflare=bool(args.cloudflare) or env('CLOUDFLARE') in ('1', 'true', 'yes')),
                 timeout_graceful_shutdown=STOP_WITHIN, host=args.host, port=port,
                 ssl_certfile=args.tls_cert, ssl_keyfile=args.tls_key, log_level='info')
     return 0

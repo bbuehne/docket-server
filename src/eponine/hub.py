@@ -4,59 +4,109 @@ A target holds one request open for its responses; a client holds one stream
 open for its person's events. Both wait here, and are woken the moment there
 is something for them. Nothing here is stored: the database is the record,
 and a woken waiter reads it.
+
+Those who wait do so on the server's event loop; those who wake them are
+mostly in worker threads, where calls are handled. What a waiter waits on may
+be touched only from its own loop, so a waker hands the loop the touch to make.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from collections import defaultdict
+import threading
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from .models import EVENTS
 
 
+def as_sent(event: str, data: dict[str, Any]) -> str:
+    """An event as the stream carries it. Its data is checked against the
+    event's model first: one whose shape has drifted from what is described
+    fails here, not in a client."""
+    checked = EVENTS[event].model_validate(data).model_dump(mode='json')
+    return f'event: {event}\ndata: {json.dumps(checked, ensure_ascii=False)}\n\n'
+
+
 class Hub:
+    #: How many events wait for a stream that reads slowly, or not at all.
+    BACKLOG = 1000
+
     def __init__(self) -> None:
-        self._targets: dict[str, set[asyncio.Event]] = defaultdict(set)
-        self._streams: dict[int, set[asyncio.Queue[str]]] = defaultdict(set)
+        self._lock = threading.Lock()
+        self._targets: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
+        self._streams: dict[int, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[str | None]]]] = {}
+
+    def _add(self, where: dict[Any, set[Any]], who: Any, waiter: Any) -> None:
+        with self._lock:
+            where.setdefault(who, set()).add(waiter)
+
+    def _discard(self, where: dict[Any, set[Any]], who: Any, waiter: Any) -> None:
+        with self._lock:
+            waiters = where.get(who, set())
+            waiters.discard(waiter)
+            if not waiters:
+                where.pop(who, None)
+
+    def _tell(self, where: dict[Any, set[Any]], who: Any, touch: Callable[[Any], None]) -> None:
+        with self._lock:
+            waiters = list(where.get(who, ()))
+        for loop, waiter in waiters:
+            try:
+                loop.call_soon_threadsafe(touch, waiter)
+            except RuntimeError:
+                pass  # Its loop has closed: nobody waits there any more.
 
     # -- targets waiting for responses -----------------------------------------------
 
-    async def wait_for_target(self, target_id: str, seconds: float) -> None:
-        event = asyncio.Event()
-        self._targets[target_id].add(event)
+    @contextmanager
+    def listening(self, target_id: str) -> Iterator[Callable[[float], Awaitable[None]]]:
+        """Listens for a target from now on, and gives a way to wait for it to
+        be woken. Look for what there is inside this, then wait: something
+        that comes between the two still ends the wait."""
+        waiter = (asyncio.get_running_loop(), asyncio.Event())
+        self._add(self._targets, target_id, waiter)
+
+        async def woken(seconds: float) -> None:
+            try:
+                await asyncio.wait_for(waiter[1].wait(), timeout=seconds)
+            except TimeoutError:
+                pass
+
         try:
-            await asyncio.wait_for(event.wait(), timeout=seconds)
-        except TimeoutError:
-            pass
+            yield woken
         finally:
-            self._targets[target_id].discard(event)
+            self._discard(self._targets, target_id, waiter)
 
     def wake_target(self, target_id: str) -> None:
-        for event in list(self._targets.get(target_id, ())):
-            event.set()
+        self._tell(self._targets, target_id, asyncio.Event.set)
 
     # -- clients streaming a person's events -------------------------------------
 
-    def subscribe(self, person_id: int) -> asyncio.Queue[str]:
-        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=1000)
-        self._streams[person_id].add(queue)
+    def subscribe(self, person_id: int) -> asyncio.Queue[str | None]:
+        """A person's events from now on. None ends them: see publish."""
+        queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=self.BACKLOG)
+        self._add(self._streams, person_id, (asyncio.get_running_loop(), queue))
         return queue
 
-    def unsubscribe(self, person_id: int, queue: asyncio.Queue[str]) -> None:
-        self._streams[person_id].discard(queue)
+    def unsubscribe(self, person_id: int, queue: asyncio.Queue[str | None]) -> None:
+        self._discard(self._streams, person_id, (asyncio.get_running_loop(), queue))
 
     def publish(self, person_id: int, event: str, data: dict[str, Any]) -> None:
         """One Server-Sent Event to every stream the person has open. A stream
-        too far behind loses the event; it will be told to read again.
+        too far behind to hold it is ended instead: its client connects again
+        and reads everything afresh, rather than go on with something missing."""
+        message = as_sent(event, data)
 
-        The data is checked against the event's model first: an event whose
-        shape has drifted from what is described fails here, not in a client."""
-        checked = EVENTS[event].model_validate(data).model_dump(mode='json')
-        message = f'event: {event}\ndata: {json.dumps(checked, ensure_ascii=False)}\n\n'
-        for queue in list(self._streams.get(person_id, ())):
-            try:
+        def put(queue: asyncio.Queue[str | None]) -> None:
+            if queue.full():
+                self.unsubscribe(person_id, queue)
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait(None)
+            else:
                 queue.put_nowait(message)
-            except asyncio.QueueFull:
-                pass
+
+        self._tell(self._streams, person_id, put)

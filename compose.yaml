@@ -26,6 +26,8 @@ services:
     volumes:
       - eponine-data:/data
     environment:
+      # Set to 1 behind a Cloudflare Tunnel without Access (Access implies it).
+      EPONINE_CLOUDFLARE: ${EPONINE_CLOUDFLARE:-}
       EPONINE_ACCESS_TEAM: ${EPONINE_ACCESS_TEAM:-${DOCKET_ACCESS_TEAM:-}}
       EPONINE_ACCESS_AUD: ${EPONINE_ACCESS_AUD:-${DOCKET_ACCESS_AUD:-}}
 

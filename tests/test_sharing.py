@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 
 from eponine.store import Store
-from test_server import World, make_key, poll, question, send_queue, world  # noqa: F401
+from test_server import World, make_key, overhear, poll, question, send_queue, world  # noqa: F401
 
 ROOT = 'C:\\work\\bookshelf'
 
@@ -133,17 +133,16 @@ def test_a_session_key_of_someone_shared_with_cannot_act_as_the_session(world: W
 
 
 def test_events_reach_whoever_a_project_is_shared_with(world: World) -> None:  # noqa: F811
-    hub = world.http.app.state.hub  # type: ignore[attr-defined]
     store: Store = world.http.app.state.store  # type: ignore[attr-defined]
-    danas = hub.subscribe(store.person_by_name('dana')['id'])
+    danas = overhear(world, store.person_by_name('dana')['id'])
     target = connect(world)
     send_queue(world, target, question())
-    assert danas.empty(), 'nothing before a share'
+    assert danas == [], 'nothing before a share'
     share(world, person='dana')
     send_queue(world, target, question(), question('q2'))
     names = []
-    while not danas.empty():
-        event, data = danas.get_nowait().removesuffix('\n\n').split('\n')
+    for message in danas:
+        event, data = message.removesuffix('\n\n').split('\n')
         names.append(event.removeprefix('event: '))
         assert 'DESKTOP-1' not in data
     assert 'queue' in names and 'target' in names

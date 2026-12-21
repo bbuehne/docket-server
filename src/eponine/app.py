@@ -19,6 +19,7 @@ import hashlib
 import ipaddress
 import logging
 import secrets
+import threading
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
@@ -72,8 +73,11 @@ PURGE_EVERY = 3600.0
 COOKIE = 'docket_key'
 #: How long a browser stays signed in.
 BROWSER_DAYS = 30
-#: Failed sign-ins allowed per name, and per address, in SIGN_IN_WINDOW seconds.
+#: Failed sign-ins allowed per address in SIGN_IN_WINDOW seconds; and per name,
+#: from every address together. The second is much higher, and doesn't stop an
+#: address its person has signed in from: else anyone could lock anyone out.
 SIGN_IN_FAILURES = 10
+SIGN_IN_FAILURES_PER_NAME = 100
 SIGN_IN_WINDOW = 15 * 60
 #: Calls allowed per address per minute to what needs no key: signing in,
 #: and a machine starting or polling a device code.
@@ -85,11 +89,14 @@ DEVICE_INTERVAL = 5
 
 def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access: AccessGate | None = None,
                behind_proxy: bool = False, pusher: Pusher | None = None, oidc: OidcProvider | None = None,
-               discord: DiscordNotices | None = None, backups: str | Path | None = None) -> FastAPI:
+               discord: DiscordNotices | None = None, backups: str | Path | None = None,
+               cloudflare: bool = False) -> FastAPI:
     """`behind_proxy`: every request comes through a proxy or tunnel that
     names the real caller in a header, so that header is trusted for the
     caller's address (the limits on attempts are per caller). `backups`: a
-    folder to copy the database into once a day."""
+    folder to copy the database into once a day. `cloudflare`: requests come
+    through Cloudflare, whose own header then names the caller; with `access`
+    they always do."""
     store = Store(db_path, now=now)
     store.rename_browser_keys(browser_name)
     push = pusher or Pusher(store)
@@ -102,6 +109,14 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     spent: dict[int, list[float]] = defaultdict(list)
     failures: dict[str, list[float]] = defaultdict(list)
     knocks: dict[str, list[float]] = defaultdict(list)
+    signed_in_from: set[tuple[str, str]] = set()
+    through_cloudflare = cloudflare or access is not None
+    # Held from looking at an item to acting on what was seen, so that two
+    # answers, or an answer and a new queue, can't each miss the other.
+    deciding = threading.RLock()
+
+    def caller_address(request: Request) -> str:
+        return address_of(request, behind_proxy, through_cloudflare)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -130,7 +145,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             push.close()
             store.close()
 
-    app = FastAPI(title='Eponine', version=VERSION, lifespan=lifespan)
+    app = FastAPI(title='Eponine', version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
     app.state.badge_pool = badge_pool
     app.state.hub = hub
@@ -179,7 +194,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
 
     def knock(request: Request) -> None:
         """A limit on calls that need no key, per address."""
-        who = address_of(request, behind_proxy)
+        who = caller_address(request)
         recent = [at for at in knocks[who] if at > time.monotonic() - 60]
         if len(recent) >= OPEN_PER_MINUTE:
             raise HTTPException(429, 'too many requests: slow down')
@@ -311,7 +326,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                    background: BackgroundTasks) -> dict[str, Any]:
         target = owned_target(target_id, key)
         before = {item['id']: item for item in store.items_of(target_id)}
-        store.replace_items(target_id, [item.model_dump() for item in body.items])
+        with deciding:
+            store.replace_items(target_id, [item.model_dump() for item in body.items])
         items = store.items_of(target_id)
         store.forget_notices(target_id, [str(item['id']) for item in items])
         # A notification for what is new and open, or open and raised (to a
@@ -344,15 +360,16 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     ) -> dict[str, Any]:
         target = owned_target(target_id, key)
         store.touch_target(target_id)
-        waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
-        decided = store.take_decisions(target, REDELIVER_AFTER)
-        if not waiting and not decided and wait > 0:
-            await hub.wait_for_target(target_id, wait)
-            if not store.key_works(key.id):
-                # Revoked while it waited: what came since is not for it.
-                raise HTTPException(401, 'unknown, revoked or expired key')
+        with hub.listening(target_id) as woken:
             waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
             decided = store.take_decisions(target, REDELIVER_AFTER)
+            if not waiting and not decided and wait > 0:
+                await woken(wait)
+                if not store.key_works(key.id):
+                    # Revoked while it waited: what came since is not for it.
+                    raise HTTPException(401, 'unknown, revoked or expired key')
+                waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
+                decided = store.take_decisions(target, REDELIVER_AFTER)
         for response in waiting:
             announce_response(key.person_id, response['id'])
         return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id),
@@ -424,6 +441,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                         if await request.is_disconnected():
                             return
                         message = ': still here\n\n'
+                    if message is None:
+                        return  # Too far behind: the client connects again.
                     # The key was checked when the stream opened. Checked again
                     # before anything more goes out, so revoking it (here or by
                     # command) or its expiry ends the stream too.
@@ -480,21 +499,22 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             if not verifies(registered['public_key'], signed, body.signature.value):
                 raise HTTPException(400, 'the signature does not match the response')
             signature, signer, signer_key = body.signature.value, body.signature.key, registered['public_key']
-        state, conflict, reason = check(store, target_id, item_id, body, person['moved_on'] if person else 'review')
-        if state == 'pending' and access['role'] == 'shared' and not access['through']:
-            # Someone else's answer is a prompt to the owner's Claude: it waits
-            # for the owner's OK unless the share lets it through.
-            answerer = store.person(key.person_id)
-            state, conflict = 'review', 'shared'
-            reason = f"{answerer['name'] if answerer else 'Someone'} answered: waiting for {access['owner']}'s OK."
-        response_id = store.add_response(
-            target_id=target_id, item_id=item_id, item_revision=body.itemRevision, key=key, client=body.client,
-            action=body.action,
-            body=body.model_dump(exclude={'action', 'itemRevision', 'client', 'asCorrection', 'sentAt', 'nonce',
-                                          'signature'}),
-            signed=signed, signature=signature, signer=signer, signer_key=signer_key,
-            as_correction=body.asCorrection, sent_at=body.sentAt, state=state, conflict=conflict, reason=reason,
-        )
+        with deciding:
+            state, conflict, reason = check(store, target_id, item_id, body, person['moved_on'] if person else 'review')
+            if state == 'pending' and access['role'] == 'shared' and not access['through']:
+                # Someone else's answer is a prompt to the owner's Claude: it waits
+                # for the owner's OK unless the share lets it through.
+                answerer = store.person(key.person_id)
+                state, conflict = 'review', 'shared'
+                reason = f"{answerer['name'] if answerer else 'Someone'} answered: waiting for {access['owner']}'s OK."
+            response_id = store.add_response(
+                target_id=target_id, item_id=item_id, item_revision=body.itemRevision, key=key, client=body.client,
+                action=body.action,
+                body=body.model_dump(exclude={'action', 'itemRevision', 'client', 'asCorrection', 'sentAt', 'nonce',
+                                              'signature'}),
+                signed=signed, signature=signature, signer=signer, signer_key=signer_key,
+                as_correction=body.asCorrection, sent_at=body.sentAt, state=state, conflict=conflict, reason=reason,
+            )
         if state == 'pending':
             hub.wake_target(target_id)
         announce_response(key.person_id, response_id)
@@ -530,7 +550,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 current = store.response(response_id) or {}
                 raise HTTPException(409, f'this response is {current.get("state")} now: too late to withdraw')
         else:
-            resend(response, key, body)
+            with deciding:
+                resend(response, key, body)
             hub.wake_target(response['target'])
         announce_response(key.person_id, response_id)
         return store.response(response_id) or {}
@@ -563,7 +584,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if other is not None and other['id'] != response['id']:
             if other['state'] == 'delivered':
                 raise HTTPException(409, 'another answer to this item is already with the session')
-            store.settle(other['id'], 'superseded', reason='The person chose another answer.', key=key)
+            if not store.settle(other['id'], 'superseded', reason='The person chose another answer.', key=key,
+                                only_from=('pending',)):
+                raise HTTPException(409, 'another answer to this item is already with the session')
             announce_response(key.person_id, other['id'])
         if action == 'followup':
             # Nothing left to answer: it goes as a message, for Claude to weigh.
@@ -584,18 +607,20 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         knock(request)
         if not same_origin(request):
             raise HTTPException(403, 'sign in from this server\'s own page')
-        name, address = f'name:{body.name.casefold()}', f'address:{address_of(request, behind_proxy)}'
+        name, address = f'name:{body.name.casefold()}', f'address:{caller_address(request)}'
         cutoff = time.monotonic() - SIGN_IN_WINDOW
-        for who in (name, address):
-            failures[who] = [at for at in failures[who] if at > cutoff]
-            if len(failures[who]) >= SIGN_IN_FAILURES:
+        for who in [who for who, ats in list(failures.items()) if not ats or ats[-1] <= cutoff]:
+            failures.pop(who, None)  # Names and addresses tried long ago aren't kept.
+        for who, most in ((name, SIGN_IN_FAILURES_PER_NAME), (address, SIGN_IN_FAILURES)):
+            recent = [at for at in failures.get(who, ()) if at > cutoff]
+            if len(recent) >= most and not (who == name and (name, address) in signed_in_from):
                 raise HTTPException(429, 'too many failed sign-ins: wait a while and try again')
         person = store.person_for_password(body.name, body.password)
         if person is None:
             for who in (name, address):
                 failures[who].append(time.monotonic())
             raise HTTPException(401, 'that name and password do not match')
-        failures.pop(name, None)
+        signed_in_from.add((name, address))
         return open_browser(person, request, response, 'browser')
 
     @app.get('/v1/signin/methods', response_model=SignInMethods)
@@ -836,8 +861,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         if body.canAnswer:
             devices_changed(key.person_id)
         row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
-        if body.canAnswer:
-            badges_later(store.people_of_share(row))
+        badges_later(store.people_of_share(row))
         return share_view(row, True)
 
     @app.post('/v1/shares/{share_id}/remove', response_model=KeyRevoked)
@@ -1258,21 +1282,34 @@ def browser_name(agent: str, brands: str = '') -> str:
     return browser or (f'A browser on {system}' if system else 'A browser')
 
 
-def address_of(request: Request, behind_proxy: bool = False) -> str:
+def address_of(request: Request, behind_proxy: bool = False, cloudflare: bool = False) -> str:
     """Who is calling, by address. Behind a tunnel or proxy every connection
-    comes from it, so its header names the caller: Cloudflare's own, which a
-    caller can't set through Cloudflare, else the first address a proxy
-    such as Caddy put in X-Forwarded-For. Those headers are believed only
-    from this machine, or when the server is told it is behind a proxy;
-    otherwise anyone could name themselves anyone."""
+    comes from it, so a header names the caller, and only one that the caller
+    can't write is believed: Cloudflare's own when requests come through
+    Cloudflare; else the last address in X-Forwarded-For, which the proxy
+    itself added after whatever the caller sent. Either only from this machine,
+    or when the server is told it is behind a proxy."""
     direct = request.client.host if request.client is not None else 'unknown'
-    if behind_proxy or is_loopback_address(direct):
-        forwarded = request.headers.get('cf-connecting-ip')
-        if not forwarded and behind_proxy:
-            forwarded = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
-        if forwarded:
-            return forwarded
-    return direct
+    named = None
+    if cloudflare and (behind_proxy or is_loopback_address(direct)):
+        named = request.headers.get('cf-connecting-ip')
+    if not named and behind_proxy:
+        named = (request.headers.get('x-forwarded-for') or '').split(',')[-1].strip()
+    return one_caller(named or direct)
+
+
+def one_caller(address: str) -> str:
+    """An address as the limits count it: a household or a machine is given a
+    whole /64 of IPv6 addresses to use as it likes, so that is one caller."""
+    try:
+        found = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(found, ipaddress.IPv6Address):
+        if found.ipv4_mapped is not None:
+            return str(found.ipv4_mapped)
+        return str(ipaddress.ip_network((found, 64), strict=False))
+    return str(found)
 
 
 def is_loopback_address(host: str) -> bool:

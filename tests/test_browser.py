@@ -22,6 +22,7 @@ import pytest
 pytest.importorskip('playwright')
 
 import uvicorn  # noqa: E402
+from playwright.sync_api import expect  # noqa: E402
 
 from eponine.app import create_app  # noqa: E402
 from eponine.signing import verifies  # noqa: E402
@@ -375,3 +376,23 @@ def test_an_answer_given_at_once_waits_to_be_signed(page, live: Live) -> None:
     page.get_by_text('You: Spaces').wait_for()
     [given] = take(live, target)
     assert given['signature'] is not None
+
+
+def test_a_link_to_an_item_opens_it_past_the_filters(page, live: Live) -> None:
+    target = queue(live, *[question(f'q{n}', f'Question number {n}') for n in range(1, 30)],
+                   {**question('t1', 'A task apart'), 'kind': 'task', 'content': {}})
+    sign_in(page, live)
+    page.locator('.item-row', has_text='Question number 1').first.wait_for()
+    # An open page is told by the service worker which one a click was about.
+    page.get_by_role('button', name='Questions', exact=True).click()
+    page.evaluate("""hash => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: hash } }))""",
+                  f'#i/{target}/t1')
+    task = page.locator(f'[data-key="{target}/t1"]')
+    task.get_by_role('button', name='Done').wait_for()
+    expect(task).to_be_in_viewport()
+    # A page opened by the click has it in its address.
+    page.goto('about:blank')
+    page.goto(f'{live.url}/docket#i/{target}/q29')
+    asked = page.locator(f'[data-key="{target}/q29"]')
+    asked.get_by_role('button', name='Spaces').wait_for()
+    expect(asked).to_be_in_viewport()

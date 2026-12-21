@@ -98,7 +98,11 @@ def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target:
         body = 'A task waits for you.' if items[0].get('kind') == 'task' else 'A question waits for you.'
     else:
         body = f'{count} things wait for you.'
-    message: dict[str, Any] = {'title': title, 'body': body[:300], 'url': '/docket', 'tag': 'docket'}
+    # What a click opens: the one thing it is about, else the docket.
+    opens = ''
+    if count == 1:
+        opens = f"#i/{target}/{items[0]['id']}" if target is not None else f"#{items[0]['id']}"
+    message: dict[str, Any] = {'title': title, 'body': body[:300], 'url': f'/docket{opens}', 'tag': 'docket'}
     if target is not None:
         message |= {'target': target, 'items': [str(item['id']) for item in items]}
     return message
