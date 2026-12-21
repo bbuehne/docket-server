@@ -130,6 +130,17 @@ class Muted(Strict):
     muted: bool
 
 
+class DecisionsSeenIn(Strict):
+    """The stakeholder decisions a session has, by id. Until it says so, a
+    decision is offered to it again, since a reply can be lost on the way."""
+
+    ids: Annotated[list[int], Field(min_length=1, max_length=50)]
+
+
+class DecisionsSeen(Strict):
+    seen: int
+
+
 class OutcomeIn(Strict):
     """What a target made of a response it was given."""
 
@@ -601,7 +612,8 @@ class Responses(Strict):
     #: For a session: when the devices that may answer it last changed. When it
     #: is newer than the time the session last saw, it asks /v1/devices again.
     devicesAt: float | None = None
-    #: Stakeholder decisions on this session's project not yet given to it.
+    #: Stakeholder decisions on this session's project that it hasn't said it
+    #: has (POST .../decisions/seen). One may come more than once: go by its id.
     decisions: list[Decision] = Field(default_factory=list)
 
 

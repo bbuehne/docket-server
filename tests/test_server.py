@@ -463,3 +463,19 @@ def test_an_item_claude_moved_on_from_can_be_cleared(world: World) -> None:
     refused = world.http.post(f'/v1/targets/{target}/items/q2/responses', headers=world.as_('phone'),
                               json={'action': 'keep', 'itemRevision': 1, 'client': 'phone'})
     assert refused.status_code == 400
+
+
+def test_an_id_used_again_never_takes_an_answer_meant_for_the_old_question(world: World) -> None:
+    target = connect(world)
+    send_queue(world, target, question('q1', 'Delete the logs?'))
+    send_queue(world, target)
+    send_queue(world, target, question('q1', 'Delete the database?'))
+    late = respond(world, target, revision=1).json()
+    assert (late['state'], late['conflict']) == ('review', 'changed')
+    # The very same question coming back is the same question: its answer stands.
+    send_queue(world, target)
+    send_queue(world, target, question('q1', 'Delete the database?'))
+    assert world.http.get('/v1/targets', headers=world.as_('phone')).json()['targets'][0]['items'][0]['revision'] == 2
+    send_queue(world, target)
+    send_queue(world, target, question('q1', 'Delete the logs?'))
+    assert world.http.get('/v1/targets', headers=world.as_('phone')).json()['targets'][0]['items'][0]['revision'] == 3

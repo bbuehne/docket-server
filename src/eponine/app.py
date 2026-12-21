@@ -38,7 +38,8 @@ from .push import Pusher, is_push_service, level_of
 from .signing import fingerprint_of, public_key_of, signed_text, verifies
 from .store import project_of, same_project
 from .models import Response as ResponseOut
-from .models import (API, Connected, ConnectIn, DeviceDecided, Devices, Muted, MuteIn, StakeholderAnswerIn,
+from .models import (API, Connected, ConnectIn, DeviceDecided, DecisionsSeen, DecisionsSeenIn, Devices, Muted, MuteIn,
+                     StakeholderAnswerIn,
                      StakeholderDecideIn, StakeholderEditIn, StakeholderQuestion, StakeholderQuestionIn,
                      StakeholderQuestions, StakeholderSettings, StakeholderSettingsIn, DeviceDecideIn, DeviceRequest, DeviceStarted,
                      DeviceStartIn, DeviceToken, DeviceTokenIn, Ended, Health, Hello, KeyIssued, KeyNewIn, KeyRevoked,
@@ -285,9 +286,13 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         target = store.target(target_id)
         broadcast(target, 'target', None)
         owner = store.person(key.person_id)
+        # All of them, each time: a session that didn't get this reply connects
+        # again, so what it lists needs no word back.
+        decided = store.decisions_of(key.person_id, target['machine'], project_of(target))
+        store.decisions_seen(target, [row['id'] for row in decided])
         return {'api': API, 'target': target_id, 'person': owner['name'] if owner else None,
                 'devicesAt': store.devices_at(key.person_id),
-                'decisions': [decision_view(row) for row in store.take_decisions(target, everything=True)]}
+                'decisions': [decision_view(row) for row in decided]}
 
     @app.put('/v1/targets/{target_id}/items', response_model=QueueTaken)
     def send_queue(target_id: str, body: QueueIn, key: Annotated[Key, Depends(as_target)],
@@ -329,11 +334,14 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         store.touch_target(target_id)
         target = store.target(target_id)
         waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
-        decided = store.take_decisions(target)
+        decided = store.take_decisions(target, REDELIVER_AFTER)
         if not waiting and not decided and wait > 0:
             await hub.wait_for_target(target_id, wait)
+            if not store.key_works(key.id):
+                # Revoked while it waited: what came since is not for it.
+                raise HTTPException(401, 'unknown, revoked or expired key')
             waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
-            decided = store.take_decisions(target)
+            decided = store.take_decisions(target, REDELIVER_AFTER)
         for response in waiting:
             announce_response(key.person_id, response['id'])
         return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id),
@@ -362,6 +370,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                          reason=body.reason or 'The session did not apply it.', key=key, only_from=OPEN)
         announce_response(key.person_id, response_id)
         return {'state': store.response(response_id)['state']}  # type: ignore[index]
+
+    @app.post('/v1/targets/{target_id}/decisions/seen', response_model=DecisionsSeen)
+    def decisions_seen(target_id: str, body: DecisionsSeenIn, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        """A session has these decisions: don't offer them to it again."""
+        return {'seen': store.decisions_seen(owned_target(target_id, key), body.ids)}
 
     @app.post('/v1/targets/{target_id}/end', response_model=Ended)
     def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
@@ -394,11 +407,17 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                     if left is not None and left <= 0:
                         return
                     try:
-                        yield await asyncio.wait_for(queue.get(), timeout=min(HEARTBEAT, left or HEARTBEAT))
+                        message = await asyncio.wait_for(queue.get(), timeout=min(HEARTBEAT, left or HEARTBEAT))
                     except TimeoutError:
                         if await request.is_disconnected():
                             return
-                        yield ': still here\n\n'
+                        message = ': still here\n\n'
+                    # The key was checked when the stream opened. Checked again
+                    # before anything more goes out, so revoking it (here or by
+                    # command) or its expiry ends the stream too.
+                    if not store.key_works(key.id):
+                        return
+                    yield message
             finally:
                 hub.unsubscribe(key.person_id, queue)
 

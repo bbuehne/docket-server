@@ -194,6 +194,13 @@ CREATE TABLE IF NOT EXISTS items (
   updated_at REAL NOT NULL,
   PRIMARY KEY (target_id, id)
 );
+CREATE TABLE IF NOT EXISTS retired_items (
+  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  PRIMARY KEY (target_id, id)
+);
 CREATE TABLE IF NOT EXISTS responses (
   id TEXT PRIMARY KEY,
   target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
@@ -241,6 +248,7 @@ DEFAULT_RETENTION_DAYS = 30
 ADDED_COLUMNS = {
     'people': {'password_hash': 'TEXT', 'email': 'TEXT', 'discord_id': 'TEXT'},
     'project_settings': {'discord_webhook': 'TEXT'},
+    'decision_deliveries': {'offered_at': 'REAL', 'seen_at': 'REAL'},
     'keys': {'expires_at': 'REAL'},
     'targets': {'project': 'TEXT'},
     'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
@@ -481,6 +489,12 @@ class Store:
         scopes = frozenset(scope for scope in row['scopes'].split(',') if scope)
         return Key(id=row['id'], person_id=row['person_id'], label=row['label'], kind=row['kind'], scopes=scopes,
                    expires_at=row['expires_at'])
+
+    def key_works(self, key_id: int) -> bool:
+        """Whether a key let in earlier would still be let in now: for a request
+        that stays open, which was only checked when it began."""
+        return self._one('SELECT 1 FROM keys WHERE id = ? AND revoked_at IS NULL'
+                         ' AND (expires_at IS NULL OR expires_at > ?)', (key_id, self.now())) is not None
 
     def revoke_key_secret(self, secret: str) -> bool:
         """Revokes the key a secret belongs to: how a browser signs out."""
@@ -886,18 +900,34 @@ class Store:
             ' ORDER BY decided_at DESC', (owner_id, machine)) if same_project(row['root'], root)]
         return list(reversed(rows[:limit]))
 
-    def take_decisions(self, target: sqlite3.Row, everything: bool = False) -> list[sqlite3.Row]:
-        """The project's decisions this session hasn't been given (all of them,
-        with `everything`), recorded as given."""
-        decided = self.decisions_of(target['person_id'], target['machine'], project_of(target))
-        if not everything:
-            given = {row['question_id'] for row in self._all(
-                'SELECT question_id FROM decision_deliveries WHERE target_id = ?', (target['id'],))}
-            decided = [row for row in decided if row['id'] not in given]
-        for row in decided:
-            self._run('INSERT OR IGNORE INTO decision_deliveries (target_id, question_id) VALUES (?, ?)',
-                      (target['id'], row['id']))
-        return decided
+    def take_decisions(self, target: sqlite3.Row, reoffer_after: float) -> list[sqlite3.Row]:
+        """The project's decisions this session hasn't said it has, except any
+        offered so lately that its word may still be on the way. A reply can
+        be lost on a dropped connection, so being offered is not being told:
+        only decisions_seen settles it."""
+        now = self.now()
+        settled = {row['question_id'] for row in self._all(
+            'SELECT question_id FROM decision_deliveries WHERE target_id = ? AND (seen_at IS NOT NULL OR offered_at > ?)',
+            (target['id'], now - reoffer_after))}
+        due = [row for row in self.decisions_of(target['person_id'], target['machine'], project_of(target))
+               if row['id'] not in settled]
+        for row in due:
+            self._run('INSERT INTO decision_deliveries (target_id, question_id, offered_at) VALUES (?, ?, ?)'
+                      ' ON CONFLICT (target_id, question_id) DO UPDATE SET offered_at = excluded.offered_at',
+                      (target['id'], row['id'], now))
+        return due
+
+    def decisions_seen(self, target: sqlite3.Row, question_ids: Iterable[int]) -> int:
+        """The session has these decisions of its project: they aren't offered
+        to it again. Returns how many it named that are its project's."""
+        now = self.now()
+        theirs = {row['id'] for row in self.decisions_of(target['person_id'], target['machine'], project_of(target))}
+        named = theirs & set(question_ids)
+        for question_id in named:
+            self._run('INSERT INTO decision_deliveries (target_id, question_id, offered_at, seen_at) VALUES (?, ?, ?, ?)'
+                      ' ON CONFLICT (target_id, question_id) DO UPDATE SET seen_at = excluded.seen_at',
+                      (target['id'], question_id, now, now))
+        return len(named)
 
     # -- the server's own settings ------------------------------------------------
 
@@ -1120,13 +1150,25 @@ class Store:
 
     def replace_items(self, target_id: str, items: list[dict[str, Any]]) -> None:
         """Takes a target's whole queue. An item's revision counts up when what
-        an answer depends on changes; an item no longer sent is gone."""
+        an answer depends on changes; an item no longer sent is gone. Its last
+        revision is remembered, so if its id is used again for something else
+        the count goes on from there, and an answer to what it was before is
+        never taken for an answer to what it is now."""
         now = self.now()
         with self._lock:
             known = {row['id']: row for row in self._db.execute(
-                'SELECT id, revision, fingerprint FROM items WHERE target_id = ?', (target_id,))}
+                'SELECT id, revision, fingerprint FROM retired_items WHERE target_id = ?'
+                ' UNION ALL SELECT id, revision, fingerprint FROM items WHERE target_id = ?', (target_id, target_id))}
             self._db.execute('BEGIN')
             try:
+                staying = {item['id'] for item in items}
+                self._db.executemany(
+                    'INSERT INTO retired_items (target_id, id, revision, fingerprint) VALUES (?, ?, ?, ?)'
+                    ' ON CONFLICT (target_id, id) DO UPDATE SET revision = excluded.revision,'
+                    ' fingerprint = excluded.fingerprint',
+                    [(target_id, row['id'], row['revision'], row['fingerprint']) for row in self._db.execute(
+                        'SELECT id, revision, fingerprint FROM items WHERE target_id = ?', (target_id,)).fetchall()
+                     if row['id'] not in staying])
                 self._db.execute('DELETE FROM items WHERE target_id = ?', (target_id,))
                 for position, item in enumerate(items):
                     fingerprint = fingerprint_of(item)

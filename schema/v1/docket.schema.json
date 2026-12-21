@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON Schema cannot say it: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down.",
   "x-api": 1,
-  "x-formats": "a56a12644be8baa1",
+  "x-formats": "46e2f51781efa3c3",
   "x-endpoints": [
     {
       "method": "POST",
@@ -215,6 +215,12 @@
       "path": "/v1/targets",
       "request": "#/$defs/ConnectIn",
       "response": "#/$defs/Connected"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/decisions/seen",
+      "request": "#/$defs/DecisionsSeenIn",
+      "response": "#/$defs/DecisionsSeen"
     },
     {
       "method": "POST",
@@ -591,6 +597,40 @@
         "decidedAt"
       ],
       "title": "Decision",
+      "type": "object"
+    },
+    "DecisionsSeen": {
+      "additionalProperties": false,
+      "properties": {
+        "seen": {
+          "title": "Seen",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seen"
+      ],
+      "title": "DecisionsSeen",
+      "type": "object"
+    },
+    "DecisionsSeenIn": {
+      "additionalProperties": false,
+      "description": "The stakeholder decisions a session has, by id. Until it says so, a\ndecision is offered to it again, since a reply can be lost on the way.",
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "title": "DecisionsSeenIn",
       "type": "object"
     },
     "Device": {

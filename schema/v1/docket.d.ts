@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "a56a12644be8baa1"
+export declare const FORMATS: "46e2f51781efa3c3"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -98,6 +98,19 @@ export interface Decision {
   decision: string
   answeredBy: string | null
   decidedAt: number
+}
+
+export interface DecisionsSeen {
+  seen: number
+}
+
+/**
+ * The stakeholder decisions a session has, by id. Until it says so, a
+ * decision is offered to it again, since a reply can be lost on the way.
+ */
+export interface DecisionsSeenIn {
+  /** @maxItems 50 */
+  ids: Array<number>
 }
 
 /**

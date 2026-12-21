@@ -235,8 +235,9 @@ items.
 4. **Every answer comes to the owner,** named, and to no session. The owner
    accepts one as given, or decides in their own words.
 5. **The decision goes to the project's sessions:** each open one at once
-   (`decisions` in its next reply), and each one that connects later
-   (`decisions` in `Connected`, the latest 50). Decisions are kept.
+   (`decisions` in its next reply, offered again until the session says it
+   has it), and each one that connects later (`decisions` in `Connected`, the
+   latest 50). Decisions are kept.
 
 **A Discord channel can be told,** link only. On the project's page, paste a
 channel webhook (in Discord: the channel's settings, Integrations, Webhooks,
@@ -259,10 +260,11 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Target | `PUT /v1/targets/{id}/items` | The whole queue. An item's revision counts up when its title, kind or `content` changes. |
 | Target | `GET /v1/targets/{id}/responses?wait=60` | Responses waiting for it, held open until one arrives, and `devicesAt`: when the devices that may answer it last changed. |
 | Target | `POST /v1/targets/{id}/responses/{rid}/outcome` | Accepted, or rejected with a reason; or `waiting: trust`: the session holds it until its person trusts the device that signed it. A held response stays open, is offered again when the session reconnects, and can be withdrawn. |
+| Target | `POST /v1/targets/{id}/decisions/seen` | The session has these stakeholder decisions (`ids`). Until it says so, each is offered again after two minutes, so a dropped connection can't lose one; go by its id. |
 | Target | `POST /v1/targets/{id}/end` | The session ended. |
 | Target | `GET /v1/devices` | The signing devices whose answers may reach the key's sessions (its person's, and those of anyone a share lets answer), so a session can trust one before any answer comes. |
 | Client | `GET /v1/targets` | The person's targets, each with its items. |
-| Client | `GET /v1/events` | A stream of `target`, `queue` and `response` events. |
+| Client | `GET /v1/events` | A stream of `target`, `queue`, `response` and `stakeholder` events. It ends when its key is revoked or expires. |
 | Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read: `answer`, `finish`, `defer`, `discuss`, `send` (a group's held answers), or `keep` (let a moved-on item go, keeping what Claude chose). Needs `answer`. |
 | Client | `GET /v1/review` | What is held for the person's review. |
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
