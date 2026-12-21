@@ -360,3 +360,18 @@ def test_signing_out_leaves_nothing_of_the_person_on_screen(page, live: Live) ->
     for section in ('#stakeholder', '#filters', '#project-head', '#review', '#sessions'):
         assert page.locator(section).inner_text().strip() == '' or page.locator(section).is_hidden(), section
     assert 'A private' not in page.content()
+
+
+def test_an_answer_given_at_once_waits_to_be_signed(page, live: Live) -> None:
+    held: list = []
+    page.route('**/v1/signing-key', held.append)
+    target = queue(live, question())
+    sign_in(page, live)
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
+    page.get_by_role('button', name='Spaces').click()
+    page.wait_for_timeout(500)
+    assert held and take(live, target) == [], 'not sent unsigned while the key is on its way'
+    held[0].continue_()
+    page.get_by_text('You: Spaces').wait_for()
+    [given] = take(live, target)
+    assert given['signature'] is not None

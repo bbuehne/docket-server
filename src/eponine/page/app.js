@@ -1483,7 +1483,17 @@ function signedText(target, item, fields) {
   return JSON.stringify(sorted);
 }
 
+// An answer given the moment the page opens waits for this device's key to be
+// registered, or it would go unsigned and the session couldn't tell whose it
+// is. Not for ever: a server that doesn't say goes on without.
+async function settleSigning() {
+  let timer;
+  await Promise.race([state.signingReady, new Promise(resolve => { timer = setTimeout(resolve, 8000); })]);
+  clearTimeout(timer);
+}
+
 async function signed(target, item, fields) {
+  await settleSigning();
   if (!state.signing) return fields;
   const nonce = base64Url(crypto.getRandomValues(new Uint8Array(18)));
   const body = { ...SIGNED_DEFAULTS, ...fields, nonce };
@@ -1498,6 +1508,7 @@ async function signed(target, item, fields) {
 // item's revision now, as a correction. If that has changed by the time it
 // arrives, the server says so, and the person looks again.
 async function signedResend(response) {
+  await settleSigning();
   const target = state.targets.get(response.target);
   const item = target && Array.isArray(target.items) ? target.items.find(one => one.id === response.item) : null;
   const body = response.body || {};
