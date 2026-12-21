@@ -28,6 +28,7 @@ build-backend = "uv_build"
 dev = [
     "httpx2>=2.0.0",
     "jsonschema>=4.26.0",
+    "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-playwright>=0.10.0",
@@ -44,3 +45,7 @@ filterwarnings = [
     "error::DeprecationWarning",
     "ignore:Session-scoped fixtures defined as instance methods are deprecated:pytest.PytestRemovedIn10Warning",
 ]
+
+[tool.pyright]
+include = ["src"]
+pythonVersion = "3.13"
