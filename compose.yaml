@@ -16,6 +16,11 @@ services:
     build: .
     image: eponine
     restart: unless-stopped
+    # Room to spare for normal use, and a bound on what trouble can take.
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
     ports:
       - "127.0.0.1:7390:7390"
     volumes:

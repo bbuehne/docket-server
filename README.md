@@ -47,6 +47,8 @@ docket page, and a native iPhone app as its clients.
 - **Retention per project,** 30 days by default: settled responses and ended
   sessions are deleted after it, checked hourly.
 - **An audit log** of who did what, with which key.
+- **Backups:** a daily copy of the database, where it is told to keep them
+  (the container does so by default).
 - **Limits:** 240 requests a minute per key, 1 MiB a request, and strict caps
   and character rules on every field.
 
@@ -320,11 +322,13 @@ a tool's `content` and `meta` nest at most 8 levels deep.
 ```
 uv run playwright install chromium   # once, for the browser tests
 uv run pytest
+uv run pyright                       # types
 ```
 
 The browser tests drive the docket page in Playwright's Chromium against a
 real server on a free port; without the browser installed they are skipped.
-Deprecation warnings fail the tests.
+Deprecation warnings fail the tests. All of it, and a check of the
+dependencies for known vulnerabilities, runs on GitHub for every push.
 
 ## Not done yet
 

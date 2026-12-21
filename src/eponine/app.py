@@ -17,6 +17,7 @@ import json
 import functools
 import hashlib
 import ipaddress
+import logging
 import secrets
 import time
 from collections import defaultdict
@@ -31,6 +32,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 
 from .access import HEADER as ACCESS_HEADER
 from .access import AccessGate, AccessUnavailable
+from .backup import backup, is_due
 from .hub import Hub
 from .oidc import OidcProvider, OidcUnavailable
 from .discord import DiscordNotices, is_webhook
@@ -50,6 +52,8 @@ from .models import (API, Connected, ConnectIn, DeviceDecided, DecisionsSeen, De
 from .store import Key, Store
 
 VERSION = '0.1.0'
+
+log = logging.getLogger(__name__)
 
 #: The longest a target's request is held. Cloudflare ends a request after
 #: about 100 seconds, so a target asks again well before that.
@@ -81,10 +85,11 @@ DEVICE_INTERVAL = 5
 
 def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access: AccessGate | None = None,
                behind_proxy: bool = False, pusher: Pusher | None = None, oidc: OidcProvider | None = None,
-               discord: DiscordNotices | None = None) -> FastAPI:
+               discord: DiscordNotices | None = None, backups: str | Path | None = None) -> FastAPI:
     """`behind_proxy`: every request comes through a proxy or tunnel that
     names the real caller in a header, so that header is trusted for the
-    caller's address (the limits on attempts are per caller)."""
+    caller's address (the limits on attempts are per caller). `backups`: a
+    folder to copy the database into once a day."""
     store = Store(db_path, now=now)
     store.rename_browser_keys(browser_name)
     push = pusher or Pusher(store)
@@ -102,7 +107,17 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         async def purge_now_and_then() -> None:
             while True:
-                store.purge()
+                # One failure (a locked database, a full disk) is said and
+                # left: the next round tries again.
+                try:
+                    store.purge()
+                except Exception:
+                    log.exception('cleaning up failed')
+                try:
+                    if backups is not None and is_due(backups):
+                        await asyncio.to_thread(backup, db_path, backups)
+                except Exception:
+                    log.exception('backing up to %s failed', backups)
                 await asyncio.sleep(PURGE_EVERY)
 
         task = asyncio.create_task(purge_now_and_then())
@@ -111,6 +126,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             badge_pool.shutdown(wait=True)
         finally:
             task.cancel()
+            push.close()
             store.close()
 
     app = FastAPI(title='Eponine', version=VERSION, lifespan=lifespan)
@@ -118,12 +134,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     app.state.badge_pool = badge_pool
     app.state.hub = hub
 
-    @app.middleware('http')
-    async def cap_body(request: Request, call_next: Any) -> Any:
-        length = request.headers.get('content-length')
-        if length is not None and length.isdigit() and int(length) > MAX_BODY:
-            return JSONResponse({'detail': 'request too large'}, status_code=413)
-        return await call_next(request)
+    app.add_middleware(BodyCap)
 
     # -- who is calling -------------------------------------------------------
 
@@ -283,7 +294,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                                          body.repoRoot, body.machine, body.project)
         if body.service is not None:
             store.register_service(key.person_id, body.tool, body.service.name)
-        target = store.target(target_id)
+        target = owned_target(target_id, key)
         broadcast(target, 'target', None)
         owner = store.person(key.person_id)
         # All of them, each time: a session that didn't get this reply connects
@@ -330,9 +341,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         key: Annotated[Key, Depends(as_target)],
         wait: Annotated[float, Query(ge=0, le=MAX_WAIT)] = 60.0,
     ) -> dict[str, Any]:
-        owned_target(target_id, key)
+        target = owned_target(target_id, key)
         store.touch_target(target_id)
-        target = store.target(target_id)
         waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
         decided = store.take_decisions(target, REDELIVER_AFTER)
         if not waiting and not decided and wait > 0:
@@ -823,8 +833,9 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             broadcast(target, 'target', None)
         if body.canAnswer:
             devices_changed(key.person_id)
-            badges_later(store.people_of_share(store.share(share_id)))
         row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
+        if body.canAnswer:
+            badges_later(store.people_of_share(row))
         return share_view(row, True)
 
     @app.post('/v1/shares/{share_id}/remove', response_model=KeyRevoked)
@@ -1024,7 +1035,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
             raise HTTPException(400, 'a decision needs an answer to accept or some words')
         if not store.decide_stakeholder_question(question_id, decision, body.answer, key.person_id):
             raise HTTPException(409, 'this question was decided or withdrawn meanwhile')
-        row = store.stakeholder_question(question_id)
+        row = owned_question(question_id, key)
         for target in store.targets_of(key.person_id):
             if (target['ended_at'] is None and target['machine'] == row['machine']
                     and same_project(project_of(target), row['root'])):
@@ -1191,6 +1202,35 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         return page_file(name)
 
     return app
+
+
+class BodyCap:
+    """Refuses a request larger than MAX_BODY: at once when it says so, else
+    as soon as it has sent that much. It comes before anything reads the
+    request, so before its key is checked: anyone can send one."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        length = dict(scope['headers']).get(b'content-length', b'')
+        if length.isdigit() and int(length) > MAX_BODY:
+            await JSONResponse({'detail': 'request too large'}, status_code=413)(scope, receive, send)
+            return
+        read = 0
+
+        async def counted() -> Any:
+            nonlocal read
+            message = await receive()
+            read += len(message.get('body', b''))
+            if read > MAX_BODY:
+                raise HTTPException(413, 'request too large')
+            return message
+
+        await self.app(scope, counted, send)
 
 
 #: A browser's name, by a mark in its user-agent, first match wins: Edge and

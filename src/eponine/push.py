@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import threading
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -138,13 +139,22 @@ def badge_for(row: Any, counts: dict[str, int]) -> int | None:
             'tasks': counts['task']}[setting]
 
 
+#: How long after a notification fails it is tried again, in seconds: a push
+#: service's trouble is usually over in moments, else in minutes.
+RETRY_AFTER = (30.0, 300.0, 1800.0)
+
+
 class Pusher:
     """Sends a person's notifications. `send` is pywebpush's webpush, or a
     stand-in for tests."""
 
     def __init__(self, store: Store, send: Callable[..., Any] | None = None, contact: str | None = None,
-                 apns: Any = None) -> None:
+                 apns: Any = None, later: Callable[[float, Callable[[], Any]], Any] | None = None) -> None:
         self.store = store
+        #: Does something after so many seconds; replaceable in tests.
+        self.later = later or self._later
+        self._waiting: set[threading.Timer] = set()
+        self._closed = False
         #: An ApnsSender when this server notifies a native app; None otherwise.
         self.apns = apns
         #: Who the push services may contact about this server's messages
@@ -157,14 +167,45 @@ class Pusher:
             send = webpush
         self.send = send
 
+    def _later(self, seconds: float, do: Callable[[], Any]) -> None:
+        def run() -> None:
+            self._waiting.discard(timer)
+            if not self._closed:
+                try:
+                    do()
+                except Exception:
+                    log.exception('trying a notification again failed')
+
+        timer = threading.Timer(seconds, run)
+        timer.daemon = True
+        self._waiting.add(timer)
+        timer.start()
+
+    def close(self) -> None:
+        """The server is stopping: what waits to be tried again is let go."""
+        self._closed = True
+        for timer in list(self._waiting):
+            timer.cancel()
+
+    def still_waiting(self, items: list[dict[str, Any]], target: str | None) -> list[dict[str, Any]]:
+        """Those of a target's items that still wait for an answer, as they are
+        now: what is worth telling of when a notification is tried again."""
+        if target is None:
+            return items
+        now = {item['id']: item for item in self.store.items_of(target)}
+        return [now[item['id']] for item in items if item['id'] in now and now[item['id']]['status'] == 'open'
+                and self.store.unsettled_response_for(target, item['id']) is None]
+
     def notify_apps(self, person_id: int, waiting: list[dict[str, Any]], where: str,
-                    target: str | None = None, purpose: str = 'docket', service: str | None = None) -> int:
+                    target: str | None = None, purpose: str = 'docket', service: str | None = None,
+                    only: set[str] | None = None, failed: set[str] | None = None) -> int:
         """The same notification to the person's native apps, through Apple."""
         if self.apns is None:
             return 0
         sent = 0
         for row in self.store.apns_devices_of(person_id):
-            chosen = self.for_device(f"apns:{row['token']}", row, waiting, target)
+            device = f"apns:{row['token']}"
+            chosen = self.for_device(device, row, waiting, target) if only is None or device in only else []
             if not chosen:
                 continue
             message = what_waits(chosen, where, bool(row['show_text']), target, purpose, service)
@@ -181,6 +222,8 @@ class Pusher:
                 self.store.note_badge(row['token'], badge)
             if result == 'gone':
                 self.store.drop_apns_device(row['token'])
+            if result == 'failed':
+                self.not_told(device, target, chosen, failed)
             sent += result == 'sent'
         return sent
 
@@ -193,6 +236,14 @@ class Pusher:
         if target is None:
             return chosen
         return [item for item in chosen if self.store.first_notice(device, target, str(item['id']))]
+
+    def not_told(self, device: str, target: str | None, items: list[dict[str, Any]], failed: set[str] | None) -> None:
+        """A notification that failed told the device nothing: noted, to be
+        tried again."""
+        if target is not None:
+            self.store.unnotice(device, target, [str(item['id']) for item in items])
+        if failed is not None:
+            failed.add(device)
 
     def update_badges(self, person_ids: Iterable[int]) -> int:
         """Brings each native app's badge up to date, for each person: only
@@ -229,19 +280,32 @@ class Pusher:
                                                   serialization.PublicFormat.UncompressedPoint))
 
     def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str, target: str | None = None,
-               purpose: str = 'docket', service: str | None = None) -> int:
+               purpose: str = 'docket', service: str | None = None, only: set[str] | None = None, tries: int = 0) -> int:
         """Tells each of the person's subscribed devices that items wait.
-        A subscription the push service says is gone is dropped. Returns how
-        many were sent."""
+        A subscription the push service says is gone is dropped. Devices it
+        failed to reach (`only` those, the next time) are tried again after
+        each of RETRY_AFTER, of what still waits then. Returns how many were
+        sent."""
+        waiting = list(items)
+        if not waiting:
+            return 0
+        failed: set[str] = set()
+        sent = self.notify_apps(person_id, waiting, where, target, purpose, service, only, failed)
+        sent += self._notify_browsers(person_id, waiting, where, target, purpose, service, only, failed)
+        if failed and tries < len(RETRY_AFTER):
+            self.later(RETRY_AFTER[tries], lambda: self.notify(
+                person_id, self.still_waiting(waiting, target), where, target, purpose, service, failed, tries + 1))
+        return sent
+
+    def _notify_browsers(self, person_id: int, waiting: list[dict[str, Any]], where: str, target: str | None,
+                         purpose: str, service: str | None, only: set[str] | None, failed: set[str]) -> int:
+        """The same notification to the person's browsers, by Web Push."""
         # Vapid02 signs as RFC 8292 says (Authorization: vapid t=..., k=...),
         # which every current push service takes; Vapid01 is an older draft.
         from py_vapid import Vapid02
         from pywebpush import WebPushException
 
-        waiting = list(items)
-        if not waiting:
-            return 0
-        sent = self.notify_apps(person_id, waiting, where, target, purpose, service)
+        sent = 0
         if not self.store.subscriptions_of(person_id):
             return sent
         vapid = Vapid02.from_der(self.private_key().encode('ascii'))
@@ -249,7 +313,8 @@ class Pusher:
             if not is_push_service(row['endpoint']):
                 self.store.drop_subscription(row['endpoint'])
                 continue
-            chosen = self.for_device(f"web:{row['endpoint']}", row, waiting, target)
+            device = f"web:{row['endpoint']}"
+            chosen = self.for_device(device, row, waiting, target) if only is None or device in only else []
             if not chosen:
                 continue
             message = what_waits(chosen, where, bool(row['show_text']), target, purpose, service)
@@ -266,7 +331,9 @@ class Pusher:
                 if error.status_code in (404, 410):
                     self.store.drop_subscription(row['endpoint'])
                 else:
+                    self.not_told(device, target, chosen, failed)
                     log.warning('push to %s failed: %s', urlsplit(row['endpoint']).hostname, error.status_code)
             except Exception as error:  # noqa: BLE001 - a push service's trouble must not reach the session
+                self.not_told(device, target, chosen, failed)
                 log.warning('push to %s failed: %s', urlsplit(row['endpoint']).hostname, type(error).__name__)
         return sent

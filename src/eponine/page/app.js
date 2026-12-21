@@ -53,6 +53,12 @@ function el(tag, props, children) {
   return node;
 }
 
+// Replaces what a node holds, leaving out what isn't there: the browser's own
+// replaceChildren would write a missing one as the word "null".
+function fill(node, ...children) {
+  node.replaceChildren(...children.filter(child => child !== null && child !== undefined && child !== false));
+}
+
 const $ = id => document.getElementById(id);
 const keyOf = (target, item) => `${target}/${item}`;
 const asText = value => (value === undefined || value === null ? '' : String(value));
@@ -158,6 +164,7 @@ async function call(method, path, body, quiet) {
 async function loadAll() {
   const [listed, held] = await Promise.all([call('GET', '/v1/targets'), call('GET', '/v1/review')]);
   await loadStakeholder(false);
+  if (!connected()) return;  // Signed out while it was on its way.
   state.targets = new Map(listed.targets.map(target => [target.id, target]));
   state.review = held.responses;
   for (const response of held.responses) note(response);
@@ -306,11 +313,14 @@ function handle(name, data) {
 // page's other live updates.
 
 async function loadStakeholder(draw) {
+  let questions = [];
   try {
-    state.stakeholder = (await call('GET', '/v1/stakeholder-questions')).questions;
+    ({ questions } = await call('GET', '/v1/stakeholder-questions'));
   } catch {
-    state.stakeholder = [];
+    questions = [];
   }
+  if (!connected()) return;  // Signed out while it was on its way.
+  state.stakeholder = questions;
   if (draw) render();
 }
 
@@ -328,7 +338,7 @@ function drawStakeholder() {
   const open = shown.filter(one => one.state !== 'decided');
   const decided = shown.filter(one => one.state === 'decided');
   $('stakeholder').hidden = shown.length === 0;
-  $('stakeholder-list').replaceChildren(
+  fill($('stakeholder-list'),
     ...open.map(one => (one.mine ? drawOwnQuestion(one) : drawTheirQuestion(one))),
     decided.length ? el('details', {}, [el('summary', { text: `Decided (${decided.length})` }),
       ...decided.map(drawDecided)]) : null,
@@ -460,7 +470,7 @@ function drawDiscord(box, path, settings, error) {
   const save = webhook => call('PUT', path, { discordWebhook: webhook })
     .then(next => drawDiscord(box, path, next, error))
     .catch(failure => { error.textContent = asText(failure.message); });
-  box.replaceChildren(
+  fill(box,
     el('p', { class: 'hint', text: settings.discord
       ? 'A Discord channel is told when a stakeholder question goes out: a link only, never the question.'
       : 'Tell a Discord channel when a stakeholder question goes out (a link only, never the question): paste its webhook.' }),
@@ -1077,7 +1087,7 @@ async function fillSharing(box, project) {
       box2.checked = !box2.checked;
     }));
   }
-  box.replaceChildren(
+  fill(box,
     el('h3', { text: 'Shared with' }), list, form, error, session ? approval : null, session ? discord : null,
     el('p', { class: 'hint', text: 'They see this project\'s questions and tasks, not your machine or folders. An answer from them is a prompt to your Claude: it waits for your OK unless you let it straight through.' }),
   );
@@ -1259,12 +1269,22 @@ function signOut(why) {
   } catch {
     // Storage may be off; nothing was kept then.
   }
-  state.targets.clear();
+  // Nothing of the person's stays, on screen or behind it: the next to use
+  // this browser may be someone else.
+  for (const kept of [state.targets, state.latest, state.drafts, state.busy, state.errors, state.cards, state.opened]) {
+    kept.clear();
+  }
   state.review = [];
-  state.cards.clear();
-  $('sessions').replaceChildren();
-  $('review').hidden = true;
-  $('empty').hidden = true;
+  state.stakeholder = [];
+  state.stakeholderDrawn = null;
+  state.headFor = null;
+  state.signing = null;
+  state.signingReady = null;
+  state.me = null;
+  state.view.search = '';
+  $('search').value = '';
+  for (const id of ['sessions', 'review-list', 'stakeholder-list', 'project-head', 'project-chips']) $(id).replaceChildren();
+  for (const id of ['review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty']) $(id).hidden = true;
   $('forget').hidden = true;
   $('nav').hidden = true;
   $('who').textContent = '';

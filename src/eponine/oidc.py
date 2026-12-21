@@ -16,7 +16,7 @@ believing a word of it:
   nonce sent with this sign-in;
 - an email the provider says it verified. That email is the person.
 
-The client secret is read from DOCKET_OIDC_SECRET only, never from a command
+The client secret is read from EPONINE_OIDC_SECRET only, never from a command
 line, where the shell's history would keep it.
 """
 

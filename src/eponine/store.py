@@ -242,6 +242,9 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 DEFAULT_RETENTION_DAYS = 30
+#: A session not heard from for this long is taken to have ended without
+#: saying so. Long enough for a computer left closed over a holiday week.
+VANISHED_AFTER = 7 * 86400
 
 #: Columns added after a table was first made, with their definitions: an
 #: older database gets them when it is opened.
@@ -1016,6 +1019,12 @@ class Store:
         return self._run('INSERT OR IGNORE INTO push_notified (device, target_id, item_id) VALUES (?, ?, ?)',
                          (device, target_id, item_id)).rowcount > 0
 
+    def unnotice(self, device: str, target_id: str, item_ids: Iterable[str]) -> None:
+        """The notification didn't arrive after all: the device wasn't told."""
+        for item_id in item_ids:
+            self._run('DELETE FROM push_notified WHERE device = ? AND target_id = ? AND item_id = ?',
+                      (device, target_id, item_id))
+
     def forget_notices(self, target_id: str, keep: Iterable[str]) -> None:
         """Items no longer queued need no record of who was told of them."""
         kept = list(keep)
@@ -1133,7 +1142,11 @@ class Store:
         return self._all('SELECT * FROM targets WHERE person_id = ? ORDER BY last_seen DESC', (person_id,))
 
     def touch_target(self, target_id: str) -> None:
-        self._run('UPDATE targets SET last_seen = ? WHERE id = ?', (self.now(), target_id))
+        # One taken for ended (see purge) that asks again was only away. One
+        # that said goodbye may have a request still open: that ends nothing.
+        now = self.now()
+        self._run('UPDATE targets SET last_seen = ?, ended_at = CASE WHEN ended_at < ? THEN NULL ELSE ended_at END'
+                  ' WHERE id = ?', (now, now - 86400, target_id))
 
     def end_target(self, target_id: str, key: Key) -> None:
         """Marks a target ended. What waits for it stays: a resumed session
@@ -1325,9 +1338,13 @@ class Store:
 
     def purge(self) -> int:
         """Deletes what is older than its project keeps: settled responses, and
-        targets that ended, with their items. Returns how many rows went."""
+        targets that ended, with their items. A target not heard from for
+        VANISHED_AFTER has ended too, when it was last seen: a session that
+        crashed never says so. Returns how many rows went."""
         now = self.now()
         removed = 0
+        self._run('UPDATE targets SET ended_at = last_seen WHERE ended_at IS NULL AND last_seen < ?',
+                  (now - VANISHED_AFTER,))
         for target in self._all('SELECT id, person_id, root, repo_root, project, ended_at FROM targets'):
             days = self.retention_for(target['person_id'], project_of(target))
             cutoff = now - days * 86400
@@ -1339,6 +1356,8 @@ class Store:
                                       (target['id'], 'pending', 'delivered', 'review'))
                 if open_left is None:
                     removed += self._run('DELETE FROM targets WHERE id = ?', (target['id'],)).rowcount
+        for table in ('decision_deliveries', 'push_notified'):
+            removed += self._run(f'DELETE FROM {table} WHERE target_id NOT IN (SELECT id FROM targets)').rowcount
         removed += self._run('DELETE FROM audit WHERE at < ?', (now - self._longest_retention() * 86400,)).rowcount
         removed += self._run('DELETE FROM device_codes WHERE expires_at < ?', (now - 86400,)).rowcount
         return removed

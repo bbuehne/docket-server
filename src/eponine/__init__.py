@@ -10,6 +10,7 @@ queue for people, to wherever those people answer them, and back.
     eponine key list NAME
     eponine key revoke ID
     eponine retention NAME ROOT DAYS
+    eponine backup FOLDER [--keep 14]
     eponine team add TEAM | list
     eponine team member TEAM PERSON [--admin] | remove TEAM PERSON
     eponine team retention TEAM DAYS|default
@@ -18,18 +19,20 @@ Every command takes --db PATH first; the default is
 ~/.eponine/eponine.sqlite3 (or ~/.docket-server/docket.sqlite3 where one
 was made before the rename), or EPONINE_DB. serve's port is EPONINE_PORT
 when it is set; its Cloudflare Access team and AUD tag are
-EPONINE_ACCESS_TEAM and EPONINE_ACCESS_AUD. Each setting's former name,
+EPONINE_ACCESS_TEAM and EPONINE_ACCESS_AUD. With EPONINE_BACKUPS set to a
+folder, it copies its database there once a day. Each setting's former name,
 DOCKET_..., is still read when the new one isn't set.
 """
 
 from __future__ import annotations
 
 import argparse
-from typing import Any
+from typing import Any, Literal
 import getpass
 import ipaddress
 import secrets
 import socket
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -44,6 +47,9 @@ MIN_PASSWORD = 12
 #: Away from 8765 and the ports common tools default to, which are often taken.
 DEFAULT_PORT = 7390
 SCOPES = {'see', 'answer'}
+#: How long a stopping server gives open requests to end, in seconds. A page
+#: holds one open for as long as it is shown, and Docker allows ten in all.
+STOP_WITHIN = 3
 
 
 def default_db() -> Path:
@@ -166,6 +172,10 @@ def main(argv: list[str] | None = None) -> int:
     team_days.add_argument('team')
     team_days.add_argument('days')
 
+    copy = commands.add_parser('backup', help='copy the database, safely while the server runs')
+    copy.add_argument('folder', type=Path)
+    copy.add_argument('--keep', type=int, default=14, help='how many copies to keep there (default: 14)')
+
     retention = commands.add_parser('retention', help='how long a project keeps what is settled')
     retention.add_argument('name')
     retention.add_argument('root', help="the project's root, as its sessions report it (or, for a session that "
@@ -178,11 +188,28 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == 'serve':
         return serve_command(args, db)
 
+    if args.command == 'backup':
+        return backup_command(args, db)
+
     store = Store(db)
     try:
         return admin(store, args)
     finally:
         store.close()
+
+
+def backup_command(args: argparse.Namespace, db: Path) -> int:
+    from .backup import backup
+
+    if args.keep < 1:
+        print('Keep at least one copy.', file=sys.stderr)
+        return 1
+    try:
+        print(f'Copied to {backup(db, args.folder, args.keep)}')
+    except (OSError, sqlite3.Error) as error:
+        print(f'Could not back up {db}: {error}', file=sys.stderr)
+        return 1
+    return 0
 
 
 def admin(store: Store, args: argparse.Namespace) -> int:
@@ -352,7 +379,7 @@ def read_password() -> str | None:
     return password
 
 
-def access_gate(args: argparse.Namespace) -> AccessGate | None | bool:
+def access_gate(args: argparse.Namespace) -> AccessGate | Literal[False] | None:
     """The Cloudflare Access check, when both its settings are given; None
     when neither is; False, having said why, when only one is or one is bad."""
     team = args.access_team or env('ACCESS_TEAM') or None
@@ -393,7 +420,7 @@ def apns_sender(args: argparse.Namespace) -> Any:
         return False
 
 
-def oidc_provider(args: argparse.Namespace) -> OidcProvider | None | bool:
+def oidc_provider(args: argparse.Namespace) -> OidcProvider | Literal[False] | None:
     """The OpenID Connect provider, when its issuer is given; None when not;
     False, having said why, when the rest is missing."""
     issuer = args.oidc_issuer or env('OIDC_ISSUER') or None
@@ -455,7 +482,8 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
     from .store import Store as _Store
 
     pusher = Pusher(_Store(':memory:'), apns=apple or None)
-    uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None, pusher=pusher),
-                host=args.host, port=port,
+    uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None, pusher=pusher,
+                           backups=env('BACKUPS') or None),
+                timeout_graceful_shutdown=STOP_WITHIN, host=args.host, port=port,
                 ssl_certfile=args.tls_cert, ssl_keyfile=args.tls_key, log_level='info')
     return 0

@@ -45,6 +45,24 @@ your whole network.
 admin commands answer, it runs as an unprivileged user, Docker's healthcheck
 passes, and the database on the volume survives a restart.
 
+### Backups
+
+In the container the server copies its database once a day into
+`/data/backups` and keeps the newest 14. Each is a whole, consistent copy,
+made while it goes on working. Elsewhere, set `EPONINE_BACKUPS` to a folder,
+or make one yourself: `eponine backup FOLDER --keep 14`.
+
+Those copies are on the same disk as the database, so they undo a mistake or
+a spoiled file, not a lost disk. Copy the newest somewhere else too:
+
+```
+docker compose cp eponine:/data/backups ./backups
+```
+
+A copy holds everything the server knows: keep it as carefully as the
+database. To go back to one, stop the server, put it in the database's place
+(removing any `eponine.sqlite3-wal` and `-shm` beside it), and start again.
+
 ### Upgrading from docket-server
 
 The server was named docket-server until December 2026. Its settings

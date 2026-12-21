@@ -29,7 +29,8 @@ COPY --from=builder --chown=eponine:eponine /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     EPONINE_DB=/data/eponine.sqlite3 \
-    EPONINE_PORT=7390
+    EPONINE_PORT=7390 \
+    EPONINE_BACKUPS=/data/backups
 USER eponine
 WORKDIR /data
 VOLUME ["/data"]

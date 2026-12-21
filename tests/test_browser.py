@@ -340,3 +340,23 @@ def test_a_projects_discord_channel_is_set_on_its_page_and_never_shown_back(page
     assert hook not in page.content()
     page.get_by_role('button', name='Stop telling Discord').click()
     page.get_by_text('paste its webhook').wait_for()
+
+
+def test_signing_out_leaves_nothing_of_the_person_on_screen(page, live: Live) -> None:
+    dana = live.store.add_person('dana')
+    target = queue(live, question('q1', 'A private question'))
+    live.store.add_share(1, 'm', 'r', person_id=dana, stakeholder=True)
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        http.post(f'/v1/targets/{target}/stakeholder-questions', json={'title': 'A private plan'}).raise_for_status()
+    sign_in(page, live)
+    page.get_by_text('A private plan').first.wait_for()
+    page.get_by_role('button', name='Filters', exact=False).click()
+    page.locator('.project-chip').nth(1).click()
+    page.get_by_text('paste its webhook').wait_for()
+    # Something missing is left out, not written as the word "null".
+    assert 'null' not in page.locator('main').inner_text()
+    page.get_by_role('button', name='Sign out').click()
+    page.get_by_text('Signed out').first.wait_for()
+    for section in ('#stakeholder', '#filters', '#project-head', '#review', '#sessions'):
+        assert page.locator(section).inner_text().strip() == '' or page.locator(section).is_hidden(), section
+    assert 'A private' not in page.content()

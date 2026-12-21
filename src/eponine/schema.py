@@ -19,7 +19,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
@@ -54,7 +54,8 @@ OUTBOUND: tuple[type[BaseModel], ...] = (
 
 
 def _defs() -> dict[str, Any]:
-    pairs = [(model, 'validation') for model in INBOUND] + [(model, 'serialization') for model in OUTBOUND]
+    pairs: list[tuple[type[BaseModel], Literal['validation', 'serialization']]] = [
+        *((model, 'validation') for model in INBOUND), *((model, 'serialization') for model in OUTBOUND)]
     _, schema = models_json_schema(pairs, ref_template='#/$defs/{model}')
     return _closed_maps(schema['$defs'])
 
@@ -82,9 +83,9 @@ def endpoints() -> list[dict[str, Any]]:
     for route in app.routes:
         if not isinstance(route, APIRoute) or not route.include_in_schema:
             continue
-        body = route.body_field.field_info.annotation if route.body_field else None
-        given = route.response_model
-        for method in sorted(route.methods):
+        body: Any = route.body_field.field_info.annotation if route.body_field else None
+        given: Any = route.response_model
+        for method in sorted(route.methods or ()):
             found.append({
                 'method': method,
                 'path': route.path,
