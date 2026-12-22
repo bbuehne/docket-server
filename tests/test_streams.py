@@ -113,7 +113,7 @@ def test_a_waiting_session_whose_key_is_revoked_is_given_nothing(server: Server)
 
 def test_a_decision_taken_by_a_dropped_connection_is_offered_again(server: Server,
                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr('eponine.app.REDELIVER_AFTER', 1.0)
+    monkeypatch.setattr('eponine.api.sessions.REDELIVER_AFTER', 1.0)
     dana = server.store.add_person('dana')
     target = server.connect()
     server.store.add_share(1, 'm', 'r', person_id=dana, stakeholder=True)

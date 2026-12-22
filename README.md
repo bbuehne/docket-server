@@ -332,6 +332,14 @@ and that what the server really sends in a whole exchange fits the exported
 file. One rule can't be written in JSON Schema, so only the server checks it:
 a tool's `content` and `meta` nest at most 8 levels deep.
 
+## Where things are
+
+In `src/eponine/`: `app.py` puts the server together; `api/` has its calls, a
+module for each kind (sessions, answers, sharing, sign-in and so on), and in
+`server.py` what they share: who may call what, and see what. `store.py` is
+the database, and `migrations.py` every change to its shape. `page/` is what
+a browser is given.
+
 ## Tests
 
 ```

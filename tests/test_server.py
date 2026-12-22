@@ -15,7 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from eponine.hub import as_sent
-from eponine.app import REDELIVER_AFTER, create_app
+from eponine.api.sessions import REDELIVER_AFTER
+from eponine.app import create_app
 from eponine.store import Store
 
 

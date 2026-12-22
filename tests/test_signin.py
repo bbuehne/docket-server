@@ -8,7 +8,8 @@ import sqlite3
 import pytest
 
 from eponine import main
-from eponine.app import BROWSER_DAYS, DEVICE_LIFETIME, SIGN_IN_FAILURES
+from eponine.api.machines import DEVICE_LIFETIME
+from eponine.api.signin import BROWSER_DAYS, SIGN_IN_FAILURES
 from eponine.store import Store
 from test_server import World, connect, world  # noqa: F401
 

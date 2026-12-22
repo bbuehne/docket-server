@@ -12,7 +12,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from eponine.access import AccessGate
-from eponine.app import OPEN_PER_MINUTE, SIGN_IN_FAILURES, create_app
+from eponine.api.server import OPEN_PER_MINUTE
+from eponine.api.signin import SIGN_IN_FAILURES
+from eponine.app import create_app
 from eponine.hub import Hub
 from eponine.store import Store
 from test_server import World, connect, question, respond, send_queue, world  # noqa: F401

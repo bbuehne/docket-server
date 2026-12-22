@@ -7,7 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from eponine import main
-from eponine.app import SIGN_IN_FAILURES, create_app
+from eponine.api.signin import SIGN_IN_FAILURES
+from eponine.app import create_app
 
 
 def sign_in_from(http: TestClient, address: str, name: str):

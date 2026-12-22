@@ -252,6 +252,7 @@ ADDED_COLUMNS = {
     'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
 }
 
+
 class DatabaseTooNew(Exception):
     """The database has had changes this version of Eponine doesn't know."""
 

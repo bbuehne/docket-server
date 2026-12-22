@@ -7,7 +7,7 @@ from __future__ import annotations
 import threading
 import time
 
-from eponine.app import REDELIVER_AFTER
+from eponine.api.sessions import REDELIVER_AFTER
 from eponine.signing import fingerprint_of
 from test_server import World, connect, outcome, poll, question, respond, send_queue, world  # noqa: F401
 from test_signing import SigningDevice, register

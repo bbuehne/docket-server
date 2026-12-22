@@ -8,7 +8,8 @@ import re
 import httpx2
 from fastapi.testclient import TestClient
 
-from eponine.app import create_app, page_bytes, page_files, page_imports
+from eponine.api.pages import page_bytes, page_files, page_imports
+from eponine.app import create_app
 
 SCRIPTS = sorted(name for name in page_files() if name.endswith('.js'))
 
