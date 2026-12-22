@@ -11,6 +11,8 @@ queue for people, to wherever those people answer them, and back.
     eponine key revoke ID
     eponine retention NAME ROOT DAYS
     eponine backup FOLDER [--keep 14]
+    eponine backup-watch NAME|off (whom to notify when backups stop; sends a test)
+    eponine backup-copied [--stop] (what copies backups elsewhere says so, each time)
     eponine team add TEAM | list
     eponine team member TEAM PERSON [--admin] | remove TEAM PERSON
     eponine team retention TEAM DAYS|default
@@ -37,7 +39,7 @@ import sys
 from pathlib import Path
 
 from .access import AccessGate
-from .migrations import DatabaseTooNew
+from .migrations import DatabaseNotWritable, DatabaseTooNew
 from .oidc import OidcProvider
 from .settings import env, env_name
 from .store import Store
@@ -180,6 +182,12 @@ def main(argv: list[str] | None = None) -> int:
     copy.add_argument('folder', type=Path)
     copy.add_argument('--keep', type=int, default=14, help='how many copies to keep there (default: 14)')
 
+    watch = commands.add_parser('backup-watch', help='whom to notify when backups stop; sends them a test')
+    watch.add_argument('name', help="a person, or 'off'")
+    copied = commands.add_parser('backup-copied', help='say that a backup was just copied off this server, so that '
+                                                       'the server can warn when that stops')
+    copied.add_argument('--stop', action='store_true', help='such copies are no longer made: stop expecting them')
+
     retention = commands.add_parser('retention', help='how long a project keeps what is settled')
     retention.add_argument('name')
     retention.add_argument('root', help="the project's root, as its sessions report it (or, for a session that "
@@ -196,10 +204,14 @@ def main(argv: list[str] | None = None) -> int:
             return backup_command(args, db)
         store = Store(db)
         try:
+            if args.command == 'backup-watch':
+                return backup_watch_command(store, args.name)
+            if args.command == 'backup-copied':
+                return backup_copied_command(store, args.stop)
             return admin(store, args)
         finally:
             store.close()
-    except DatabaseTooNew as error:
+    except (DatabaseNotWritable, DatabaseTooNew) as error:
         print(f'{db}: {error}.', file=sys.stderr)
         return 1
 
@@ -215,6 +227,45 @@ def backup_command(args: argparse.Namespace, db: Path) -> int:
     except (OSError, sqlite3.Error) as error:
         print(f'Could not back up {db}: {error}', file=sys.stderr)
         return 1
+    return 0
+
+
+def backup_watch_command(store: Store, name: str) -> int:
+    from .backup import WATCHER, tell
+    from .push import Pusher
+
+    if name == 'off':
+        store.note(WATCHER, None)
+        print('Nobody is notified when backups stop.')
+        return 0
+    found = store.person_by_name(name)
+    if found is None:
+        print(f'No person named {name}. Add one with: eponine person add {name}', file=sys.stderr)
+        return 1
+    apple = apns_sender(argparse.Namespace(apns_key=None, apns_key_id=None, apns_team_id=None, apns_topic=None))
+    if apple is False:
+        return 1
+    store.note(WATCHER, str(found['id']))
+    # Tried now, while someone is looking. This program ends at once, so what
+    # fails isn't tried again.
+    reached = tell(store, Pusher(store, apns=apple, later=lambda seconds, do: None), found['id'],
+                   'This is a test. You will be told here if backups stop.')
+    print(f"{name} is notified when backups stop. A test went to {reached} device{'' if reached == 1 else 's'}.")
+    if not reached:
+        print('No device of theirs took it: turn on notifications on one of them, then run this again.', file=sys.stderr)
+        return 1
+    return 0
+
+
+def backup_copied_command(store: Store, stop: bool) -> int:
+    from .backup import COPIED, ELSEWHERE_LATE
+
+    if stop:
+        store.note(COPIED, None)
+        print('Copies elsewhere are no longer expected.')
+        return 0
+    store.note(COPIED, str(store.now()))
+    print(f'Noted. The server warns if it hears of no other within {ELSEWHERE_LATE / 86400:.0f} days.')
     return 0
 
 

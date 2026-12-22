@@ -29,7 +29,7 @@ from .api import (
     answers, clients, keys, machines, notifications, pages, sessions, sharing, signin, stakeholders, teams,
 )
 from .api.server import Server
-from .backup import backup, is_due
+from .backup import backup, is_due, warn_if_late
 
 VERSION = '0.1.0'
 
@@ -74,6 +74,10 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                         await asyncio.to_thread(backup, db_path, backups)
                 except Exception:
                     log.exception('backing up to %s failed', backups)
+                try:
+                    await asyncio.to_thread(warn_if_late, store, push, backups)
+                except Exception:
+                    log.exception('checking on the backups failed')
                 await asyncio.sleep(PURGE_EVERY)
 
         task = asyncio.create_task(purge_now_and_then())

@@ -60,8 +60,47 @@ docker compose cp eponine:/data/backups ./backups
 ```
 
 A copy holds everything the server knows: keep it as carefully as the
-database. To go back to one, stop the server, put it in the database's place
-(removing any `eponine.sqlite3-wal` and `-shm` beside it), and start again.
+database. It doesn't hold the settings: keep `compose.override.yaml`, `.env` and
+any key files they name (Apple's, a certificate's) somewhere safe too.
+
+To be told when backups stop, name the person to notify. This also sends them
+a test notification, so turn on notifications on one of their devices first:
+
+```
+docker compose exec eponine eponine backup-watch sam
+```
+
+They are told when the newest daily copy is two days old. To have the server
+watch the copies made elsewhere as well, let whatever makes them report each
+one once it has arrived whole; three days without a report is then a warning:
+
+```
+docker compose exec -T eponine eponine backup-copied
+```
+
+`backup-copied --stop` ends that, and `backup-watch off` ends both. A server
+that is itself down warns of nothing.
+
+### Restoring a backup
+
+This replaces the server's database with a copy. On a new machine, first put
+the settings files back, then run `docker compose up -d --build` once to make
+the volume. The old database is kept, in a `/data/replaced-...` folder:
+
+```
+docker compose stop
+docker compose run --rm --user root eponine sh -c 'old=/data/replaced-$(date +%s) && mkdir $old && mv /data/eponine.sqlite3* $old/'
+docker compose cp eponine-20270102-030405-678901234.sqlite3 eponine:/data/eponine.sqlite3
+docker compose run --rm --user root eponine sh -c 'chown eponine:eponine /data/eponine.sqlite3 && chmod 600 /data/eponine.sqlite3'
+docker compose up -d
+```
+
+The copied file belongs to root until `chown` gives it to the server's own
+user; a server that may not write to its database says so and doesn't start.
+Without a container, stop the server, move `eponine.sqlite3` and any
+`eponine.sqlite3-wal` and `-shm` beside it out of the way, put the copy in its
+place, and start again. Keys, passwords and devices work as they did when the
+copy was made; whatever was answered since is lost.
 
 ### Upgrading
 

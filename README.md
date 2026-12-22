@@ -48,7 +48,7 @@ docket page, and a native iPhone app as its clients.
   sessions are deleted after it, checked hourly.
 - **An audit log** of who did what, with which key.
 - **Backups:** a daily copy of the database, where it is told to keep them
-  (the container does so by default).
+  (the container does so by default), and a notification when they stop.
 - **Limits:** 240 requests a minute per key, 1 MiB a request, and strict caps
   and character rules on every field.
 

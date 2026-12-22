@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .migrations import migrate
+from .migrations import DatabaseNotWritable, migrate, version_of
 
 
 DEFAULT_RETENTION_DAYS = 30
@@ -120,9 +120,24 @@ class Store:
         self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         self._db.execute('PRAGMA foreign_keys = ON')
-        if str(path) != ':memory:':
+        if str(path) == ':memory:':
+            migrate(self._db)
+            return
+        try:
             self._db.execute('PRAGMA journal_mode = WAL')
-        migrate(self._db, None if str(path) == ':memory:' else Path(path))
+            migrate(self._db, Path(path))
+            # A file put back from a backup may belong to another user. Found
+            # now, not by the first answer that can't be kept.
+            # Beginning isn't enough: SQLite lets a read-only file begin.
+            self._db.execute('BEGIN IMMEDIATE')
+            self._db.execute(f'PRAGMA user_version = {version_of(self._db)}')
+            self._db.execute('ROLLBACK')
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN):
+                raise
+            self._db.close()
+            raise DatabaseNotWritable(f'this program may not write to it ({error}). Check that the file and its '
+                                      'folder belong to the user it runs as') from error
 
     def now(self) -> float:
         return self._now()
@@ -704,6 +719,19 @@ class Store:
             return str(row['value'])
         self._run('INSERT OR IGNORE INTO server_settings (name, value) VALUES (?, ?)', (name, make()))
         return str(self._one('SELECT value FROM server_settings WHERE name = ?', (name,))['value'])  # type: ignore[index]
+
+    def noted(self, name: str) -> str | None:
+        """Something the server noted for itself, or None."""
+        row = self._one('SELECT value FROM server_settings WHERE name = ?', (name,))
+        return None if row is None else str(row['value'])
+
+    def note(self, name: str, value: str | None) -> None:
+        """Notes it for later; None forgets it."""
+        if value is None:
+            self._run('DELETE FROM server_settings WHERE name = ?', (name,))
+        else:
+            self._run('INSERT INTO server_settings (name, value) VALUES (?, ?)'
+                      ' ON CONFLICT (name) DO UPDATE SET value = excluded.value', (name, value))
 
     # -- push subscriptions: notifications to a device ----------------------------
 

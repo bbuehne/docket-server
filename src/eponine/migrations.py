@@ -257,6 +257,11 @@ class DatabaseTooNew(Exception):
     """The database has had changes this version of Eponine doesn't know."""
 
 
+class DatabaseNotWritable(Exception):
+    """The database can be read at most: nothing sent to the server would be
+    kept. Usually its file belongs to another user."""
+
+
 def as_first_numbered(db: sqlite3.Connection) -> None:
     """Everything up to when changes were first numbered. A database from
     before then may have any part of it, so each part is made only if missing."""
