@@ -188,7 +188,9 @@ P-256 key it can't export, registers the public half, and shows its
 fingerprint on `/docket/keys`; the server checks each signature and relays
 the signed text and signature untouched. A session approves each device's
 fingerprint (in CC-Docket's pane), after which a server can relay answers but
-not forge them. A session learns of a new device as soon as it registers
+not forge them. The signature covers the answer and which question it is for (its
+id and revision), not yet the question's words: a dishonest server could still
+show a device different words from those the session asked. A session learns of a new device as soon as it registers
 (`GET /v1/devices`, and `devicesAt` on its replies), so it can be trusted
 before any answer is spent on it. An answer from a device not yet trusted is
 held, not refused: the page shows it as waiting for the device to be trusted
