@@ -158,7 +158,10 @@ def test_a_database_that_cannot_be_written_is_refused_in_words(tmp_path: Path, c
         assert main(['--db', str(db), 'person', 'add', 'sam']) == 1
         assert 'may not write to it' in capsys.readouterr().err
     finally:
-        os.chmod(db, 0o644)
+        # On Linux the refused tries leave -wal and -shm files as read-only as
+        # the database was; the message names them.
+        for left in tmp_path.glob('e.sqlite3*'):
+            os.chmod(left, 0o644)
     Store(db).close()
 
 

@@ -136,8 +136,9 @@ class Store:
             if error.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN):
                 raise
             self._db.close()
-            raise DatabaseNotWritable(f'this program may not write to it ({error}). Check that the file and its '
-                                      'folder belong to the user it runs as') from error
+            raise DatabaseNotWritable(f'this program may not write to it ({error}). Check that the file, any '
+                                      '-wal and -shm files beside it, and their folder belong to the user it runs as, '
+                                      'who may write to them') from error
 
     def now(self) -> float:
         return self._now()
