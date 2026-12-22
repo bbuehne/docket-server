@@ -54,6 +54,18 @@ export function clock(when) {
   });
 }
 
+// How long since something, as short as it can be said: <1m, 12m, 3h, 7d. A
+// whole unit counts once it has passed, so nothing looks older than it is.
+export function since(when) {
+  const at = toMillis(when);
+  if (at === null) return '';
+  const minutes = Math.floor((Date.now() - at) / 60000);
+  if (minutes < 1) return '<1m';
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / (24 * 60))}d`;
+}
+
 export function ago(when) {
   const at = toMillis(when);
   if (at === null) return '';

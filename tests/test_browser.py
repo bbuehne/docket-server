@@ -426,23 +426,24 @@ def test_docket_and_eponines_own_pages_each_say_what_they_are(page, live: Live) 
     assert [one for one in trouble if '401' not in one and '404' not in one] == []
 
 
-def test_each_row_says_when_it_was_asked(page, live: Live) -> None:
+def test_each_row_says_how_long_it_has_waited(page, live: Live) -> None:
     page.clock.install(time='2026-03-05T15:30:00')
-    def asked(iso: str) -> dict:
-        return {'askedAt': page.evaluate('iso => new Date(iso).getTime()', iso)}
-    queue(live, {**question('q1', 'Today'), 'meta': asked('2026-03-05T09:05:00')},
-          {**question('q2', 'Before'), 'meta': asked('2026-03-03T14:41:00')},
-          {**question('q3', 'Last year'), 'meta': asked('2025-12-19T14:41:00')},
-          {**question('t1', 'A task'), 'kind': 'task', 'content': {}, 'meta': asked('2026-03-05T15:20:00')},
-          question('q4', 'Nobody knows when'))
+    now = page.evaluate('Date.now()')
+    minute, hour, day = 60_000, 3_600_000, 86_400_000
+    waits = {'0:30': ('<1m', minute // 2), '1:00': ('1m', minute), '10:00': ('10m', 10 * minute),
+             '59:59': ('59m', hour - 1000), '1h': ('1h', hour), '23h59': ('23h', day - minute), '1d': ('1d', day),
+             '7d': ('7d', 7 * day), '45d': ('45d', 45 * day), 'clock ahead': ('<1m', -5 * minute)}
+    queue(live, *[{**question(f'q{n}', f'Asked {name}.'), 'meta': {'askedAt': now - ago}}
+                  for n, (name, (_, ago)) in enumerate(waits.items())], question('q99', 'Nobody knows when'))
     sign_in(page, live)
-    when = lambda title: page.locator('.item-row', has_text=title).locator('time')  # noqa: E731
-    expect(when('Today')).to_have_text(re.compile(r'^9:05\sAM$'))
-    expect(when('Before')).to_have_text(re.compile(r'^Mar 3, 2:41\sPM$'))
-    expect(when('Last year')).to_have_text(re.compile(r'^Dec 19, 2025, 2:41\sPM$'))
-    expect(when('A task')).to_have_text(re.compile(r'^3:20\sPM$'))
-    expect(when('A task')).to_have_attribute('title', 'Asked 10 min ago')
-    expect(when('Nobody knows when')).to_have_count(0)
+    waited = lambda title: page.locator('.item-row', has_text=title).locator('time')  # noqa: E731
+    for name, (words, _) in waits.items():
+        expect(waited(f'Asked {name}.')).to_have_text(words)
+    expect(waited('Asked 7d.')).to_have_attribute('title', re.compile(r'^Asked Feb 26, 3:30\sPM$'))
+    expect(waited('Nobody knows when')).to_have_count(0)
+    # It goes on counting while the page is only being looked at.
+    page.clock.run_for(2 * minute)
+    expect(waited('Asked 10:00.')).to_have_text('12m')
     # On a phone nothing runs off the side.
     page.set_viewport_size({'width': 375, 'height': 800})
     assert page.evaluate('document.documentElement.scrollWidth') <= 375

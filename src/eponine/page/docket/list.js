@@ -2,7 +2,7 @@
 // session and its project; and what is held for the person to look at.
 
 import { session } from '../shared/api.js';
-import { ago, asText, clock, el, toMillis } from '../shared/dom.js';
+import { ago, asText, clock, el, since, toMillis } from '../shared/dom.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
@@ -16,12 +16,12 @@ function isOpen(key) {
   return state.view.openAll || state.opened.has(key) || state.busy.has(key) || state.errors.has(key);
 }
 
-// When it was asked: the clock time on the row, how long ago it was on pointing.
+// How long it has waited, on the row; when it was asked, on pointing.
 function askedAt(item) {
   const when = (item.meta || {}).askedAt;
   const ms = toMillis(when);
   if (ms === null) return null;
-  return el('time', { class: 'row-time', datetime: new Date(ms).toISOString(), title: `Asked ${ago(when)}`, text: clock(when) });
+  return el('time', { class: 'row-time', datetime: new Date(ms).toISOString(), title: `Asked ${clock(when)}`, text: since(when) });
 }
 
 function compactRow(target, item) {
