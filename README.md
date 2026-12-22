@@ -106,7 +106,8 @@ colour of its own, and the list of what is held for review. It updates live,
 and can be added to a phone's home screen. It is titled **Docket**, for what
 it shows: Eponine only carries it.
 
-- **Compact rows.** Each item is one line with its id (searchable) until
+- **Compact rows.** Each item is one line with its id (searchable) and when
+  it was asked, until
   opened; open, it has the pane's controls: option buttons, a text box, a
   task's steps with Done and Can't do it, Defer, Let's discuss, Send what I
   have for a group.

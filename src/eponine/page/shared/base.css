@@ -138,5 +138,11 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 /* On a narrow screen who it is gives way first; a button's words never break. */
 .who { color: var(--muted); font-size: 0.85rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar button { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 30rem) {
+  .bar { gap: 0.5rem; padding-left: 0.75rem; padding-right: 0.75rem; }
+  .bar .link { flex: 1 1 0; min-width: 0; }
+  .bar .nav, .bar button { margin-right: 0; }
+  .bar button { padding: 0.25rem 0.5rem; font-size: 0.85rem; }
+}
 
 .theme-toggle { font-size: 0.85rem; padding: 0.25rem 0.6rem; margin-right: 0.5rem; }

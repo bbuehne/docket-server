@@ -2,7 +2,7 @@
 // session and its project; and what is held for the person to look at.
 
 import { session } from '../shared/api.js';
-import { ago, asText, el } from '../shared/dom.js';
+import { ago, asText, clock, el, toMillis } from '../shared/dom.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
@@ -14,6 +14,14 @@ import { keyOf, render, state, unsettled } from './state.js';
 // something to say, stays open.
 function isOpen(key) {
   return state.view.openAll || state.opened.has(key) || state.busy.has(key) || state.errors.has(key);
+}
+
+// When it was asked: the clock time on the row, how long ago it was on pointing.
+function askedAt(item) {
+  const when = (item.meta || {}).askedAt;
+  const ms = toMillis(when);
+  if (ms === null) return null;
+  return el('time', { class: 'row-time', datetime: new Date(ms).toISOString(), title: `Asked ${ago(when)}`, text: clock(when) });
 }
 
 function compactRow(target, item) {
@@ -35,7 +43,7 @@ function compactRow(target, item) {
     onclick: () => { state.opened.add(key); render(); },
   }, [
     el('span', { class: 'row-title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
-    el('span', { class: 'row-marks' }, [...marks, el('span', { class: 'row-open', 'aria-hidden': 'true', text: '▾' })]),
+    el('span', { class: 'row-marks' }, [...marks, askedAt(item), el('span', { class: 'row-open', 'aria-hidden': 'true', text: '▾' })]),
   ]);
 }
 

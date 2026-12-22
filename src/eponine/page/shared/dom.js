@@ -40,6 +40,20 @@ export function toMillis(when) {
   return null;
 }
 
+// When something was, as a clock would say it: the time alone today, with the
+// day before that, and the year too once it isn't this one.
+export function clock(when) {
+  const ms = toMillis(when);
+  if (ms === null) return '';
+  const at = new Date(ms);
+  const now = new Date();
+  const time = { hour: 'numeric', minute: '2-digit' };
+  if (at.toDateString() === now.toDateString()) return at.toLocaleTimeString(undefined, time);
+  return at.toLocaleString(undefined, {
+    month: 'short', day: 'numeric', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }), ...time,
+  });
+}
+
 export function ago(when) {
   const at = toMillis(when);
   if (at === null) return '';

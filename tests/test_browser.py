@@ -424,3 +424,28 @@ def test_docket_and_eponines_own_pages_each_say_what_they_are(page, live: Live) 
     assert page.locator('.key-row').count() == 0 and page.locator('#keys').is_hidden()
     # A 401 is how the page learns nobody is signed in: the browser logs it.
     assert [one for one in trouble if '401' not in one and '404' not in one] == []
+
+
+def test_each_row_says_when_it_was_asked(page, live: Live) -> None:
+    page.clock.install(time='2026-03-05T15:30:00')
+    def asked(iso: str) -> dict:
+        return {'askedAt': page.evaluate('iso => new Date(iso).getTime()', iso)}
+    queue(live, {**question('q1', 'Today'), 'meta': asked('2026-03-05T09:05:00')},
+          {**question('q2', 'Before'), 'meta': asked('2026-03-03T14:41:00')},
+          {**question('q3', 'Last year'), 'meta': asked('2025-12-19T14:41:00')},
+          {**question('t1', 'A task'), 'kind': 'task', 'content': {}, 'meta': asked('2026-03-05T15:20:00')},
+          question('q4', 'Nobody knows when'))
+    sign_in(page, live)
+    when = lambda title: page.locator('.item-row', has_text=title).locator('time')  # noqa: E731
+    expect(when('Today')).to_have_text(re.compile(r'^9:05\sAM$'))
+    expect(when('Before')).to_have_text(re.compile(r'^Mar 3, 2:41\sPM$'))
+    expect(when('Last year')).to_have_text(re.compile(r'^Dec 19, 2025, 2:41\sPM$'))
+    expect(when('A task')).to_have_text(re.compile(r'^3:20\sPM$'))
+    expect(when('A task')).to_have_attribute('title', 'Asked 10 min ago')
+    expect(when('Nobody knows when')).to_have_count(0)
+    # On a phone nothing runs off the side.
+    page.set_viewport_size({'width': 375, 'height': 800})
+    assert page.evaluate('document.documentElement.scrollWidth') <= 375
+    page.goto(live.url + '/docket/keys')
+    page.locator('.key-row').first.wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth') <= 375
