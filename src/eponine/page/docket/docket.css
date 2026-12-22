@@ -180,3 +180,19 @@ button.project-banner { cursor: pointer; }
 
 /* What a link opened stops below the pinned header and filters. */
 .item, .stakeholder-q { scroll-margin-top: 7.5rem; }
+
+/* A choice's box stays beside its words, wherever it is. */
+.check { display: flex; gap: 0.4rem; align-items: center; }
+.check input { width: auto; flex: 0 0 auto; }
+
+/* The strip's buttons keep their words whole; on a phone the search has a row
+   to itself above them. */
+.segmented { flex: 0 0 auto; }
+.segmented button { white-space: nowrap; }
+@media (max-width: 34rem) {
+  .filters .filter-row:first-child { flex-wrap: wrap; gap: 0.4rem; }
+  .filters .filter-row:first-child input[type="search"] { flex: 1 1 100%; }
+  .segmented { flex: 1 1 auto; }
+  .segmented button { flex: 1 1 auto; text-align: center; padding: 0.35rem 0.5rem; }
+  .item, .stakeholder-q { scroll-margin-top: 10rem; }
+}

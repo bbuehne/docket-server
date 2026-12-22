@@ -446,6 +446,9 @@ def test_each_row_says_when_it_was_asked(page, live: Live) -> None:
     # On a phone nothing runs off the side.
     page.set_viewport_size({'width': 375, 'height': 800})
     assert page.evaluate('document.documentElement.scrollWidth') <= 375
+    for name in ('All', 'Questions', 'Tasks'):
+        box = page.locator('.segmented').get_by_role('button', name=name, exact=True).bounding_box()
+        assert box and box['height'] < 50, f'{name} is on one line'
     page.goto(live.url + '/docket/keys')
     page.locator('.key-row').first.wait_for()
     assert page.evaluate('document.documentElement.scrollWidth') <= 375
