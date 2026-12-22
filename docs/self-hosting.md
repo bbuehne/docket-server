@@ -63,6 +63,14 @@ A copy holds everything the server knows: keep it as carefully as the
 database. To go back to one, stop the server, put it in the database's place
 (removing any `eponine.sqlite3-wal` and `-shm` beside it), and start again.
 
+### Upgrading
+
+Start the new version: it changes the database as it needs to, once, having
+first copied it beside itself (`eponine.sqlite3.before-change-3`, say). To go
+back to the older version, put that copy back too: an older version refuses a
+database that has had changes it doesn't know. Delete the copy once you are
+content.
+
 ### Upgrading from docket-server
 
 The server was named docket-server until December 2026. Its settings

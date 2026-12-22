@@ -37,6 +37,7 @@ import sys
 from pathlib import Path
 
 from .access import AccessGate
+from .migrations import DatabaseTooNew
 from .oidc import OidcProvider
 from .settings import env, env_name
 from .store import Store
@@ -188,17 +189,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     db = args.db or default_db()
 
-    if args.command == 'serve':
-        return serve_command(args, db)
-
-    if args.command == 'backup':
-        return backup_command(args, db)
-
-    store = Store(db)
     try:
-        return admin(store, args)
-    finally:
-        store.close()
+        if args.command == 'serve':
+            return serve_command(args, db)
+        if args.command == 'backup':
+            return backup_command(args, db)
+        store = Store(db)
+        try:
+            return admin(store, args)
+        finally:
+            store.close()
+    except DatabaseTooNew as error:
+        print(f'{db}: {error}.', file=sys.stderr)
+        return 1
 
 
 def backup_command(args: argparse.Namespace, db: Path) -> int:

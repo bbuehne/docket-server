@@ -22,245 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS people (
-  id INTEGER PRIMARY KEY,
-  name TEXT UNIQUE NOT NULL,
-  moved_on TEXT NOT NULL DEFAULT 'review' CHECK (moved_on IN ('review', 'correction')),
-  created_at REAL NOT NULL,
-  password_hash TEXT
-);
-CREATE TABLE IF NOT EXISTS keys (
-  id INTEGER PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  label TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('session', 'client')),
-  scopes TEXT NOT NULL,
-  hash TEXT UNIQUE NOT NULL,
-  created_at REAL NOT NULL,
-  revoked_at REAL,
-  last_used_at REAL,
-  expires_at REAL
-);
-CREATE TABLE IF NOT EXISTS signing_keys (
-  key_id INTEGER PRIMARY KEY REFERENCES keys(id),
-  public_key TEXT NOT NULL,
-  fingerprint TEXT NOT NULL,
-  created_at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS teams (
-  id INTEGER PRIMARY KEY,
-  name TEXT UNIQUE NOT NULL,
-  retention_days INTEGER,
-  created_at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS team_members (
-  team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  is_admin INTEGER NOT NULL DEFAULT 0,
-  added_at REAL NOT NULL,
-  PRIMARY KEY (team_id, person_id)
-);
-CREATE TABLE IF NOT EXISTS apns_devices (
-  token TEXT PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  key_id INTEGER NOT NULL REFERENCES keys(id),
-  environment TEXT NOT NULL CHECK (environment IN ('production', 'sandbox')),
-  show_text INTEGER NOT NULL DEFAULT 0,
-  created_at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS shares (
-  id INTEGER PRIMARY KEY,
-  owner_id INTEGER NOT NULL REFERENCES people(id),
-  machine TEXT NOT NULL,
-  root TEXT NOT NULL,
-  person_id INTEGER REFERENCES people(id),
-  team_id INTEGER REFERENCES teams(id) ON DELETE CASCADE,
-  can_answer INTEGER NOT NULL DEFAULT 0,
-  straight_through INTEGER NOT NULL DEFAULT 0,
-  created_at REAL NOT NULL,
-  CHECK ((person_id IS NULL) != (team_id IS NULL))
-);
-CREATE TABLE IF NOT EXISTS server_settings (
-  name TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS push_subscriptions (
-  endpoint TEXT PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  key_id INTEGER NOT NULL REFERENCES keys(id),
-  p256dh TEXT NOT NULL,
-  auth TEXT NOT NULL,
-  show_text INTEGER NOT NULL DEFAULT 0,
-  origin TEXT NOT NULL,
-  created_at REAL NOT NULL
-);
-CREATE TABLE IF NOT EXISTS stakeholder_questions (
-  id INTEGER PRIMARY KEY,
-  owner_id INTEGER NOT NULL REFERENCES people(id),
-  machine TEXT NOT NULL,
-  root TEXT NOT NULL,
-  target_id TEXT,
-  title TEXT NOT NULL,
-  context TEXT NOT NULL,
-  options TEXT NOT NULL,
-  recommend TEXT,
-  addressees TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('draft', 'out', 'decided', 'withdrawn')),
-  created_at REAL NOT NULL,
-  sent_at REAL,
-  decided_at REAL,
-  decision TEXT,
-  decided_from INTEGER
-);
-CREATE TABLE IF NOT EXISTS stakeholder_answers (
-  id INTEGER PRIMARY KEY,
-  question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  key_id INTEGER NOT NULL,
-  choice TEXT,
-  text TEXT NOT NULL,
-  answered_at REAL NOT NULL,
-  UNIQUE (question_id, person_id)
-);
-CREATE TABLE IF NOT EXISTS decision_deliveries (
-  target_id TEXT NOT NULL,
-  question_id INTEGER NOT NULL,
-  PRIMARY KEY (target_id, question_id)
-);
-CREATE TABLE IF NOT EXISTS project_settings (
-  owner_id INTEGER NOT NULL REFERENCES people(id),
-  machine TEXT NOT NULL,
-  root TEXT NOT NULL,
-  approve_each INTEGER NOT NULL DEFAULT 1,
-  PRIMARY KEY (owner_id, machine, root)
-);
-CREATE TABLE IF NOT EXISTS services (
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  tool TEXT NOT NULL,
-  name TEXT NOT NULL,
-  registered_at REAL NOT NULL,
-  PRIMARY KEY (person_id, tool)
-);
-CREATE TABLE IF NOT EXISTS project_mutes (
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  owner_id INTEGER NOT NULL REFERENCES people(id),
-  machine TEXT NOT NULL,
-  root TEXT NOT NULL,
-  created_at REAL NOT NULL,
-  PRIMARY KEY (person_id, owner_id, machine, root)
-);
-CREATE TABLE IF NOT EXISTS push_notified (
-  device TEXT NOT NULL,
-  target_id TEXT NOT NULL,
-  item_id TEXT NOT NULL,
-  PRIMARY KEY (device, target_id, item_id)
-);
-CREATE TABLE IF NOT EXISTS device_codes (
-  hash TEXT PRIMARY KEY,
-  user_code TEXT UNIQUE NOT NULL,
-  label TEXT NOT NULL,
-  created_at REAL NOT NULL,
-  expires_at REAL NOT NULL,
-  person_id INTEGER REFERENCES people(id),
-  decided_at REAL,
-  approved INTEGER,
-  key_id INTEGER
-);
-CREATE TABLE IF NOT EXISTS targets (
-  id TEXT PRIMARY KEY,
-  person_id INTEGER NOT NULL REFERENCES people(id),
-  tool TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  name TEXT NOT NULL,
-  cwd TEXT NOT NULL,
-  root TEXT NOT NULL,
-  repo_root TEXT,
-  machine TEXT NOT NULL,
-  key_id INTEGER NOT NULL,
-  connected_at REAL NOT NULL,
-  last_seen REAL NOT NULL,
-  ended_at REAL,
-  UNIQUE (person_id, tool, session_id)
-);
-CREATE TABLE IF NOT EXISTS items (
-  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
-  id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  fingerprint TEXT NOT NULL,
-  status TEXT NOT NULL,
-  body TEXT NOT NULL,
-  position INTEGER NOT NULL,
-  updated_at REAL NOT NULL,
-  PRIMARY KEY (target_id, id)
-);
-CREATE TABLE IF NOT EXISTS retired_items (
-  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
-  id TEXT NOT NULL,
-  revision INTEGER NOT NULL,
-  fingerprint TEXT NOT NULL,
-  PRIMARY KEY (target_id, id)
-);
-CREATE TABLE IF NOT EXISTS responses (
-  id TEXT PRIMARY KEY,
-  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
-  item_id TEXT NOT NULL,
-  item_revision INTEGER NOT NULL,
-  person_id INTEGER NOT NULL,
-  key_id INTEGER NOT NULL,
-  client TEXT NOT NULL,
-  action TEXT NOT NULL,
-  body TEXT NOT NULL,
-  as_correction INTEGER NOT NULL DEFAULT 0,
-  sent_at REAL,
-  received_at REAL NOT NULL,
-  delivered_at REAL,
-  state TEXT NOT NULL,
-  conflict TEXT,
-  reason TEXT,
-  outcome TEXT,
-  settled_at REAL
-);
-CREATE INDEX IF NOT EXISTS responses_by_target ON responses (target_id, state);
-CREATE TABLE IF NOT EXISTS projects (
-  person_id INTEGER NOT NULL,
-  root TEXT NOT NULL,
-  retention_days INTEGER NOT NULL,
-  PRIMARY KEY (person_id, root)
-);
-CREATE TABLE IF NOT EXISTS audit (
-  id INTEGER PRIMARY KEY,
-  at REAL NOT NULL,
-  person_id INTEGER,
-  key_id INTEGER,
-  action TEXT NOT NULL,
-  target_id TEXT,
-  item_id TEXT,
-  response_id TEXT,
-  detail TEXT
-);
-"""
+from .migrations import migrate
+
 
 DEFAULT_RETENTION_DAYS = 30
 #: A session not heard from for this long is taken to have ended without
 #: saying so. Long enough for a computer left closed over a holiday week.
 VANISHED_AFTER = 7 * 86400
-
-#: Columns added after a table was first made, with their definitions: an
-#: older database gets them when it is opened.
-ADDED_COLUMNS = {
-    'people': {'password_hash': 'TEXT', 'email': 'TEXT', 'discord_id': 'TEXT'},
-    'project_settings': {'discord_webhook': 'TEXT'},
-    'decision_deliveries': {'offered_at': 'REAL', 'seen_at': 'REAL'},
-    'keys': {'expires_at': 'REAL'},
-    'targets': {'project': 'TEXT'},
-    'responses': {'signed': 'TEXT', 'signature': 'TEXT', 'signer': 'TEXT', 'signer_key': 'TEXT', 'answered_by': 'TEXT',
-                  'waiting': 'TEXT'},
-    'apns_devices': {'notify_at': 'TEXT', 'badge': 'TEXT', 'last_badge': 'INTEGER'},
-    'shares': {'stakeholder': 'INTEGER NOT NULL DEFAULT 0'},
-    'push_subscriptions': {'notify_at': 'TEXT'},
-    'device_codes': {'kind': "TEXT NOT NULL DEFAULT 'session'", 'scopes': "TEXT NOT NULL DEFAULT ''"},
-}
 
 #: scrypt's cost: 2**14 rounds of 8-block mixing, about 16 MiB and tens of
 #: milliseconds a try. Kept in each hash, so it can rise without a migration.
@@ -354,14 +122,7 @@ class Store:
         self._db.execute('PRAGMA foreign_keys = ON')
         if str(path) != ':memory:':
             self._db.execute('PRAGMA journal_mode = WAL')
-        self._db.executescript(SCHEMA)
-        for table, columns in ADDED_COLUMNS.items():
-            have = {row['name'] for row in self._db.execute(f'PRAGMA table_info({table})')}
-            for column, definition in columns.items():
-                if column not in have:
-                    self._db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
-        # Made after the columns, which an older database only now has.
-        self._db.execute('CREATE UNIQUE INDEX IF NOT EXISTS people_by_email ON people (email COLLATE NOCASE)')
+        migrate(self._db, None if str(path) == ':memory:' else Path(path))
 
     def now(self) -> float:
         return self._now()
@@ -458,14 +219,6 @@ class Store:
         self.audit('key.add', person_id=person_id, key_id=key_id,
                    detail={'label': label, 'kind': kind, 'expires_at': expires_at})
         return key_id
-
-    def rename_browser_keys(self, name_of: Callable[[str], str]) -> None:
-        """Browser keys were once named "browser (how): <whole user-agent>";
-        now they're named as a person would say it ("Safari on Mac"). Renames
-        the old ones, once: a new name has no "browser" prefix to match."""
-        for row in self._all("SELECT id, label FROM keys WHERE kind = 'client' AND label LIKE 'browser%: %'"
-                             " AND (label LIKE '%Mozilla/%' OR label LIKE '%: unknown browser')"):
-            self._run('UPDATE keys SET label = ? WHERE id = ?', (name_of(row['label'].split(': ', 1)[1]), row['id']))
 
     def key_row(self, key_id: int) -> sqlite3.Row | None:
         return self._one('SELECT id, person_id, label, kind, scopes, created_at, revoked_at, last_used_at, expires_at'

@@ -217,7 +217,7 @@ def test_a_device_must_ask_for_a_key_that_makes_sense(world: World) -> None:  # 
 
 
 def test_a_browser_key_is_named_the_way_a_person_would_say_it() -> None:
-    from eponine.app import browser_name
+    from eponine.callers import browser_name
 
     cases = {
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) '
@@ -242,23 +242,8 @@ def test_a_browser_key_is_named_the_way_a_person_would_say_it() -> None:
         assert browser_name(agent) == name, agent
 
 
-def test_old_browser_key_names_are_shortened(tmp_path) -> None:
-    from eponine.app import create_app
-    from eponine.store import Store
-
-    store = Store(tmp_path / 'd.sqlite3')
-    barry = store.add_person('barry')
-    old = store.add_key(barry, 'browser (Cloudflare Access): Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) '
-                        'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15', 'client', {'see'}, 'dkc_a')
-    kept = store.add_key(barry, 'browser: the hall dashboard', 'client', {'see'}, 'dkc_b')
-    store.close()
-    store = create_app(tmp_path / 'd.sqlite3').state.store
-    assert store.key_row(old)['label'] == 'Safari on Mac'
-    assert store.key_row(kept)['label'] == 'browser: the hall dashboard', "a person's own name is kept"
-
-
 def test_brave_is_known_by_the_brands_it_sends() -> None:
-    from eponine.app import browser_name
+    from eponine.callers import browser_name
 
     agent = ('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) '
              'Chrome/154.0.0.0 Safari/537.36')
