@@ -1,0 +1,100 @@
+// Notifications on this device, from the browser's own push service.
+
+import { call } from '../shared/api.js';
+import { $, asText } from '../shared/dom.js';
+
+const PUSH_TEXT = 'docket.pushText';
+const PUSH_AT = 'docket.pushAt';
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function fromBase64Url(text) {
+  const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (text.length % 4)) % 4);
+  return Uint8Array.from(atob(padded), char => char.charCodeAt(0));
+}
+
+async function pushSubscription() {
+  const registration = await navigator.serviceWorker.getRegistration('/docket/');
+  return registration ? registration.pushManager.getSubscription() : null;
+}
+
+export async function showNotify() {
+  if (!canPush()) return;
+  $('notify').hidden = false;
+  try {
+    $('notify-text').checked = localStorage.getItem(PUSH_TEXT) === 'yes';
+    const at = localStorage.getItem(PUSH_AT);
+    if (['low', 'medium', 'high', 'blocked'].includes(at)) $('notify-at').value = at;
+  } catch {
+    $('notify-text').checked = false;
+  }
+  const subscription = await pushSubscription().catch(() => null);
+  drawNotify(Boolean(subscription));
+}
+
+function drawNotify(on, words) {
+  $('notify-toggle').textContent = on ? 'Turn off' : 'Turn on';
+  $('notify-toggle').dataset.on = on ? 'yes' : 'no';
+  $('notify-state').textContent = words ?? (on ? 'On for this device.' : 'Off for this device.');
+}
+
+async function sendSubscription(subscription) {
+  const given = subscription.toJSON();
+  const stored = await call('PUT', '/v1/push/subscription', {
+    endpoint: given.endpoint,
+    keys: { p256dh: given.keys.p256dh, auth: given.keys.auth },
+    showText: $('notify-text').checked,
+    notifyAt: $('notify-at').value,
+  });
+  if (stored && stored.notifyAt) $('notify-at').value = stored.notifyAt;
+}
+
+export async function toggleNotify() {
+  $('notify-toggle').disabled = true;
+  try {
+    if ($('notify-toggle').dataset.on === 'yes') {
+      const subscription = await pushSubscription();
+      if (subscription) {
+        await call('POST', '/v1/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => undefined);
+        await subscription.unsubscribe();
+      }
+      drawNotify(false);
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      drawNotify(false, 'This browser was not allowed to show notifications. Allow them in its settings for this site.');
+      return;
+    }
+    const registration = await navigator.serviceWorker.register('/docket/sw.js', { scope: '/docket/' });
+    await navigator.serviceWorker.ready;
+    const { publicKey } = await call('GET', '/v1/push/key');
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: fromBase64Url(publicKey),
+    });
+    await sendSubscription(subscription);
+    drawNotify(true);
+  } catch (error) {
+    drawNotify(false, `Could not turn notifications on: ${asText(error.message)}`);
+  } finally {
+    $('notify-toggle').disabled = false;
+  }
+}
+
+export async function changeNotifyText() {
+  try {
+    localStorage.setItem(PUSH_TEXT, $('notify-text').checked ? 'yes' : 'no');
+    localStorage.setItem(PUSH_AT, $('notify-at').value);
+  } catch {
+    // Kept for this visit only.
+  }
+  const subscription = await pushSubscription().catch(() => null);
+  if (subscription) {
+    try {
+      await sendSubscription(subscription);
+      drawNotify(true);
+    } catch (error) {
+      drawNotify(true, `Could not change it: ${asText(error.message)}`);
+    }
+  }
+}

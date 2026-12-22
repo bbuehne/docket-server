@@ -1,0 +1,28 @@
+/* Eponine's own pages: keys, teams, and letting a machine in. */
+
+.connect form, .keys form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.connect label, .keys label { flex: 1 0 100%; font-weight: 600; }
+.connect input, .keys input, .keys select { flex: 1 1 14rem; }
+.key-row { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem;
+  margin-bottom: 0.5rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.key-row.this { border-color: var(--accent); }
+.key-text { min-width: 0; overflow-wrap: anywhere; }
+.key-row > button { flex: 0 0 auto; }
+.key-text .chip { margin-left: 0.5rem; font-size: 0.75rem; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: 999px; padding: 0 0.4rem; }
+.keys details.revoked { margin: 0.5rem 0; }
+.keys details.revoked summary { cursor: pointer; color: var(--muted); }
+.key-made { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.75rem 0; padding: 0.75rem;
+  background: var(--card); border: 1px solid var(--warn); border-radius: 6px; }
+.key-made p { flex: 1 0 100%; margin: 0; }
+#key-secret { flex: 1 1 20rem; font-family: ui-monospace, monospace; }
+.connect #user-code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+#connect-request { margin: 0.75rem 0; padding: 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+
+.team { padding: 0.6rem 0.75rem; margin-bottom: 0.5rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+.team .chip { margin-left: 0.5rem; font-size: 0.75rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 0 0.4rem; }
+.team .members { list-style: none; padding: 0; margin: 0.4rem 0; }
+.team .members li { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.15rem 0; }
+.team-add { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
+.team-add input { flex: 1 1 12rem; }
+.team-add select { flex: 0 1 12rem; }

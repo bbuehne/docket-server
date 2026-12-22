@@ -1,0 +1,68 @@
+// Talking to the server, and as whom. Everything goes to this server's own
+// /v1 calls, the same ones any other client uses.
+
+export const KEY_STORE = 'docket.key';
+
+export const session = {
+  key: null,            // a pasted key, sent in a header; null when signed in by password
+  signedIn: false,      // signed in by password: the key is in a cookie this script never sees
+  me: null,             // the signed-in person's name
+  signing: null,        // { pair, fingerprint } once this device's signing key is registered
+  signingReady: null,   // the registration under way, for what must wait for it
+};
+
+export class Refused extends Error {
+  constructor(status, detail) {
+    super(detail);
+    this.status = status;
+  }
+}
+
+export const connected = () => session.key !== null || session.signedIn;
+
+// What happens when the server no longer takes this sign-in: set by signin.js.
+let refused = () => {};
+export function onRefused(what) {
+  refused = what;
+}
+export function signedOutByServer() {
+  refused(session.key ? 'The server no longer accepts this key. Paste another.' : 'Signed out. Sign in again.');
+}
+
+// A pasted key goes in a header and the cookie stays out; signed in by
+// password, the browser sends its cookie, to this server only.
+export function credentialsOf() {
+  return session.key
+    ? { headers: { Authorization: `Bearer ${session.key}` }, credentials: 'omit' }
+    : { headers: {}, credentials: 'same-origin' };
+}
+
+export async function call(method, path, body, quiet) {
+  const how = credentialsOf();
+  const answer = await fetch(path, {
+    method,
+    headers: {
+      ...how.headers,
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: 'no-store',
+    credentials: how.credentials,
+    referrerPolicy: 'no-referrer',
+  });
+  if (answer.status === 401 && !quiet) {
+    signedOutByServer();
+    throw new Refused(401, 'unknown, revoked or expired key');
+  }
+  let data = null;
+  try {
+    data = await answer.json();
+  } catch {
+    data = null;
+  }
+  if (!answer.ok) {
+    const detail = data && data.detail;
+    throw new Refused(answer.status, typeof detail === 'string' ? detail : `The server answered ${answer.status}.`);
+  }
+  return data;
+}

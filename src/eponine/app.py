@@ -18,13 +18,15 @@ import functools
 import hashlib
 import ipaddress
 import logging
+import posixpath
+import re
 import secrets
 import threading
 import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Callable
 from importlib import resources
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
@@ -1209,23 +1211,24 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def home() -> RedirectResponse:
         return RedirectResponse('/docket', status_code=307)
 
+    # Two pages, one server: Docket, a client of this server like any other,
+    # and Eponine's own, for a person's keys and teams and for letting a
+    # machine in. The addresses are older than that line, so both keep /docket.
+
     @app.get('/docket', include_in_schema=False)
     def docket_page() -> Response:
-        return page_file('index.html')
+        return page_file('docket/index.html')
 
     @app.get('/docket/connect', include_in_schema=False)
-    def connect_page() -> Response:
-        return page_file('index.html')
-
     @app.get('/docket/keys', include_in_schema=False)
-    def keys_page() -> Response:
-        return page_file('index.html')
+    def account_page() -> Response:
+        return page_file('account/index.html')
 
-    @app.get('/docket/{name}', include_in_schema=False)
-    def docket_asset(name: str) -> Response:
-        if name not in PAGE_FILES or name == 'index.html':
+    @app.get('/docket/{name:path}', include_in_schema=False)
+    def page_asset(name: str, v: str | None = None) -> Response:
+        if name not in page_files() or name.endswith('.html'):
             raise HTTPException(404, 'no such file')
-        return page_file(name)
+        return page_file(name, v)
 
     return app
 
@@ -1343,14 +1346,13 @@ def same_origin(request: Request) -> bool:
     return urlsplit(origin).netloc == request.headers.get('host')
 
 
-#: The docket page's files, read once, and what each is served as.
-PAGE_FILES = {
-    'index.html': 'text/html; charset=utf-8',
-    'app.js': 'text/javascript; charset=utf-8',
-    'style.css': 'text/css; charset=utf-8',
-    'manifest.webmanifest': 'application/manifest+json; charset=utf-8',
-    'icon.svg': 'image/svg+xml',
-    'sw.js': 'text/javascript; charset=utf-8',
+#: What a page's file is served as, by its ending. No other file is served.
+PAGE_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.webmanifest': 'application/manifest+json; charset=utf-8',
+    '.svg': 'image/svg+xml',
 }
 
 #: The page runs only its own script and talks only to this server. No inline
@@ -1368,21 +1370,74 @@ PAGE_HEADERS = {
 
 
 @functools.cache
+def page_files() -> dict[str, bytes]:
+    """The pages' files as they are kept, each by its path under page/: the
+    list of what may be served, so no path in a request reaches the disk."""
+    found: dict[str, bytes] = {}
+
+    def look(folder: Any, under: str) -> None:
+        for entry in folder.iterdir():
+            if entry.is_dir():
+                look(entry, f'{under}{entry.name}/')
+            elif PurePosixPath(entry.name).suffix in PAGE_TYPES:
+                # The same bytes, so the same addresses, whatever line
+                # endings a checkout gave it.
+                found[under + entry.name] = entry.read_bytes().replace(b'\r\n', b'\n')
+
+    look(resources.files(__package__).joinpath('page'), '')
+    return found
+
+
+def page_stamp(name: str) -> str:
+    return hashlib.sha256(page_bytes(name)).hexdigest()[:12]
+
+
+def page_imports(name: str) -> list[str]:
+    """The scripts a script imports, by their paths under page/."""
+    text = page_files()[name].decode('utf-8')
+    return [posixpath.normpath(posixpath.join(posixpath.dirname(name), found))
+            for found in re.findall(r"^import [^;]*?'(\.[^']+)';", text, re.MULTILINE)]
+
+
+@functools.cache
 def page_bytes(name: str) -> bytes:
-    raw = resources.files(__package__).joinpath('page', name).read_bytes()
-    if name != 'index.html':
-        return raw
-    # The page names its script and stylesheet with a fingerprint of their
-    # contents, so a new version has a new address: no cache, Cloudflare's or
-    # a browser's, can then hand back the old one after a deploy.
-    for asset in ('app.js', 'style.css'):
-        stamp = hashlib.sha256(page_bytes(asset)).hexdigest()[:12]
-        raw = raw.replace(f'/docket/{asset}"'.encode(), f'/docket/{asset}?v={stamp}"'.encode())
-    return raw
+    """A file as it is served. Every script and stylesheet is named with a
+    fingerprint of its contents, and a script's contents name what it imports
+    the same way: so a change anywhere gives new addresses all the way up, no
+    cache can mix two versions, and each address can be kept for good."""
+    text = page_files()[name].decode('utf-8')
+    if name.endswith('.js'):
+        def stamped(found: re.Match[str]) -> str:
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(name), found[2]))
+            return f"{found[1]}{found[2]}?v={page_stamp(path)}';"
+
+        text = re.sub(r"(^import [^;]*?')(\.[^']+)';", stamped, text, flags=re.MULTILINE)
+    elif name.endswith('.html'):
+        text = re.sub(r'<!-- include (\S+) -->\n', lambda found: page_files()[found[1]].decode('utf-8'), text)
+
+        def ahead(found: re.Match[str]) -> str:
+            # Every script the page will need, asked for at once: else each
+            # is found only when the one importing it has arrived.
+            needed: list[str] = []
+            waiting = page_imports(found[1])
+            while waiting:
+                path = waiting.pop(0)
+                if path not in needed:
+                    needed.append(path)
+                    waiting += page_imports(path)
+            return ''.join(f'<link rel="modulepreload" href="/docket/{path}">\n' for path in needed) + found[0]
+
+        text = re.sub(r'<script type="module" src="/docket/([^"]+)"></script>', ahead, text)
+        text = re.sub(r'"/docket/([^"]+\.(?:js|css))"', lambda found: f'"/docket/{found[1]}?v={page_stamp(found[1])}"', text)
+    return text.encode('utf-8')
 
 
-def page_file(name: str) -> Response:
-    return Response(page_bytes(name), media_type=PAGE_FILES[name], headers=PAGE_HEADERS)
+def page_file(name: str, version: str | None = None) -> Response:
+    headers = PAGE_HEADERS
+    if version is not None and version == page_stamp(name):
+        # This address will only ever mean these contents.
+        headers = {**PAGE_HEADERS, 'Cache-Control': 'public, max-age=31536000, immutable'}
+    return Response(page_bytes(name), media_type=PAGE_TYPES[PurePosixPath(name).suffix], headers=headers)
 
 
 def check(store: Store, target_id: str, item_id: str, body: RespondIn, moved_on: str) -> tuple[str, str | None, str | None]:

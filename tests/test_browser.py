@@ -8,6 +8,7 @@ Skipped where Playwright isn't installed:
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import socket
 import threading
@@ -396,3 +397,30 @@ def test_a_link_to_an_item_opens_it_past_the_filters(page, live: Live) -> None:
     asked = page.locator(f'[data-key="{target}/q29"]')
     asked.get_by_role('button', name='Spaces').wait_for()
     expect(asked).to_be_in_viewport()
+
+
+def test_docket_and_eponines_own_pages_each_say_what_they_are(page, live: Live) -> None:
+    trouble: list[str] = []
+    page.on('pageerror', lambda error: trouble.append(str(error)))
+    page.on('console', lambda said: trouble.append(said.text) if said.type == 'error' else None)
+    queue(live, question())
+    sign_in(page, live)
+    page.locator('.item-row').first.wait_for()
+    expect(page.locator('h1')).to_have_text('Docket')
+    expect(page).to_have_title(re.compile('^Docket · barry'))
+    page.get_by_role('link', name='Keys').click()
+    page.get_by_role('heading', name='Your keys').wait_for()
+    expect(page.locator('h1')).to_have_text('Eponine')
+    expect(page).to_have_title(re.compile('^Eponine · barry'))
+    page.locator('.key-row').first.wait_for()
+    assert 'null' not in page.locator('main').inner_text()
+    page.get_by_role('link', name='Docket', exact=True).click()
+    page.locator('.item-row').first.wait_for()
+    # Signing out of either leaves nothing of the person's there.
+    page.goto(live.url + '/docket/keys')
+    page.locator('.key-row').first.wait_for()
+    page.get_by_role('button', name='Sign out').click()
+    page.get_by_text('Signed out').first.wait_for()
+    assert page.locator('.key-row').count() == 0 and page.locator('#keys').is_hidden()
+    # A 401 is how the page learns nobody is signed in: the browser logs it.
+    assert [one for one in trouble if '401' not in one and '404' not in one] == []

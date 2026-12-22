@@ -1,0 +1,131 @@
+// Docket: what waits for a person, and their answers. A client of Eponine like
+// any other: it reads and answers through the server's /v1 calls alone.
+
+import { connected } from '../shared/api.js';
+import { $ } from '../shared/dom.js';
+import { startPage } from '../shared/signin.js';
+import { clearMovedOn, drawFilters } from './filters.js';
+import { openLinked, showLinked } from './links.js';
+import { drawHeld, drawProject } from './list.js';
+import { listen, loadAll } from './live.js';
+import { changeNotifyText, showNotify, toggleNotify } from './notifications.js';
+import { assignColors, groupByProject, loadView, passes, projectOf, readProjectFromAddress, saveView, showProject } from './projects.js';
+import { drawStakeholder } from './stakeholders.js';
+import { drawWith, forget, keyOf, render, state } from './state.js';
+
+function draw() {
+  if (!connected()) return;
+  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
+
+  const withItems = [...state.targets.values()]
+    .filter(target => Array.isArray(target.items) && target.items.length > 0);
+  const projects = groupByProject(withItems);
+  assignColors(projects);
+
+  const view = state.view;
+  const inView = project => !view.project || project.key === view.project;
+  const review = state.review.filter(response => {
+    const target = state.targets.get(response.target);
+    return !view.project || (target && projectOf(target).key === view.project);
+  });
+  $('review').hidden = review.length === 0;
+  $('review-list').replaceChildren(...review.map(drawHeld));
+  drawStakeholder();
+
+  drawFilters(projects);
+  const shown = projects.filter(inView).map(project => ({ ...project, sessions: project.sessions
+    .map(target => ({ target, items: target.items.filter(item => passes(target, item)) }))
+    .filter(one => one.items.length > 0) }))
+    .filter(project => project.sessions.length > 0);
+  $('sessions').replaceChildren(...shown.map(drawProject));
+  const anything = withItems.length > 0 || state.review.length > 0 || state.stakeholder.length > 0;
+  $('empty').hidden = anything;
+  $('no-match').hidden = !anything || shown.length > 0 || review.length > 0;
+  $('filters').hidden = withItems.length === 0;
+
+  const live = new Set(withItems.flatMap(target => target.items.map(item => keyOf(target.id, item.id))));
+  for (const key of state.cards.keys()) if (!live.has(key)) state.cards.delete(key);
+
+  if (focused) {
+    const again = document.querySelector(`[data-focus="${CSS.escape(focused)}"]`);
+    if (again && again !== document.activeElement) again.focus();
+  }
+  showLinked();
+}
+
+function closed() {
+  forget();
+  $('search').value = '';
+  for (const id of ['sessions', 'review-list', 'stakeholder-list', 'project-head', 'project-chips']) $(id).replaceChildren();
+  for (const id of ['review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty', 'notify']) $(id).hidden = true;
+}
+
+function controls() {
+  let typing = null;
+  $('search').addEventListener('input', event => {
+    state.view.search = event.target.value;
+    clearTimeout(typing);
+    typing = setTimeout(render, 120);
+  });
+  for (const button of document.querySelectorAll('.segmented button')) {
+    button.addEventListener('click', () => { state.view.kind = button.dataset.kind; saveView(); render(); });
+  }
+  $('hide-moved').addEventListener('change', event => { state.view.hideMoved = event.target.checked; saveView(); render(); });
+  $('hide-deferred').addEventListener('change', event => { state.view.hideDeferred = event.target.checked; saveView(); render(); });
+  $('open-all').addEventListener('change', event => { state.view.openAll = event.target.checked; saveView(); render(); });
+  $('clear-moved').addEventListener('click', () => clearMovedOn());
+  $('more-filters').addEventListener('click', () => {
+    $('more').hidden = !$('more').hidden;
+    render();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !$('more').hidden) {
+      $('more').hidden = true;
+      render();
+      $('more-filters').focus();
+    }
+  });
+  $('clear-filters').addEventListener('click', () => {
+    state.view = { ...state.view, kind: 'all', search: '', hideMoved: false, hideDeferred: false };
+    $('search').value = '';
+    $('hide-moved').checked = false;
+    $('hide-deferred').checked = false;
+    saveView();
+    showProject(null);
+  });
+  $('notify-toggle').addEventListener('click', () => toggleNotify());
+  $('notify-text').addEventListener('change', () => changeNotifyText());
+  $('notify-at').addEventListener('change', () => changeNotifyText());
+}
+
+// What the address asks for: one project, or what a notification was about.
+function addresses() {
+  readProjectFromAddress();
+  openLinked(location.hash);
+  window.addEventListener('popstate', () => { readProjectFromAddress(); render(); });
+  window.addEventListener('hashchange', () => { openLinked(location.hash); render(); });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', event => {
+      if (event.data && typeof event.data.open === 'string') {
+        openLinked(event.data.open);
+        render();
+      }
+    });
+    navigator.serviceWorker.startMessages();
+  }
+}
+
+drawWith(draw);
+loadView();
+controls();
+addresses();
+// Times like "5 min ago" move on even when nothing else does.
+setInterval(render, 60000);
+startPage({
+  title: 'Docket',
+  load: loadAll,
+  opened: () => { listen(); showNotify(); },
+  closed,
+  knowsWho: render,
+  cannotLoad: 'This key cannot see a docket. Use a client key with the see scope (and answer, to answer).',
+});

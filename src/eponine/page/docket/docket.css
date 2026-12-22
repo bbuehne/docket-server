@@ -1,119 +1,4 @@
-:root {
-  color-scheme: light dark;
-  --bg: #f6f6f4;
-  --card: #ffffff;
-  --text: #1d1f23;
-  --muted: #5d636d;
-  --line: #d9dbe0;
-  --accent: #2d5fd3;
-  --accent-text: #ffffff;
-  --warn: #a35a00;
-  --bad: #b3261e;
-  --good: #1e7a3a;
-  --held: #fff4df;
-}
-
-/* Dark: when the device is dark and the person hasn't chosen light, or when
-   they chose dark. data-theme on <html> is the page's own switch. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #15171a;
-    --card: #1f2226;
-    --text: #e7e9ec;
-    --muted: #9aa1ab;
-    --line: #353a41;
-    --accent: #7aa2ff;
-    --accent-text: #0d1020;
-    --warn: #f0a845;
-    --bad: #ff8a80;
-    --good: #6fcf8a;
-    --held: #2e2716;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-    --bg: #15171a;
-    --card: #1f2226;
-    --text: #e7e9ec;
-    --muted: #9aa1ab;
-    --line: #353a41;
-    --accent: #7aa2ff;
-    --accent-text: #0d1020;
-    --warn: #f0a845;
-    --bad: #ff8a80;
-    --good: #6fcf8a;
-    --held: #2e2716;
-}
-:root[data-theme="light"] { color-scheme: light; }
-
-* { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-.bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
-  padding-top: max(0.6rem, env(safe-area-inset-top));
-  background: var(--card);
-  border-bottom: 1px solid var(--line);
-}
-
-.bar h1 { font-size: 1.1rem; margin: 0; flex: 0 0 auto; }
-.link { color: var(--muted); font-size: 0.85rem; flex: 1 1 auto; }
-.link.live { color: var(--good); }
-.link.down { color: var(--warn); }
-
-main { max-width: 46rem; margin: 0 auto; padding: 0.75rem; }
-
-h2 { font-size: 1rem; margin: 1rem 0 0.5rem; }
-
-.signin pre {
-  white-space: pre-wrap;
-  word-break: break-all;
-  background: var(--card);
-  border: 1px solid var(--line);
-  padding: 0.5rem;
-  border-radius: 6px;
-  font-size: 0.85rem;
-}
-
-.signin form, .connect form, .keys form { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
-.signin label, .connect label, .keys label { flex: 1 0 100%; font-weight: 600; }
-.signin input, .connect input, .keys input, .keys select { flex: 1 1 14rem; }
-.nav { color: var(--accent); font-size: 0.9rem; margin-right: 0.5rem; }
-.key-row { display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; padding: 0.6rem 0.75rem;
-  margin-bottom: 0.5rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
-.key-row.this { border-color: var(--accent); }
-.key-text { min-width: 0; overflow-wrap: anywhere; }
-.key-row > button { flex: 0 0 auto; }
-.key-text .chip { margin-left: 0.5rem; font-size: 0.75rem; color: var(--accent); border: 1px solid var(--accent);
-  border-radius: 999px; padding: 0 0.4rem; }
-.keys details.revoked { margin: 0.5rem 0; }
-.keys details.revoked summary { cursor: pointer; color: var(--muted); }
-.key-made { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.75rem 0; padding: 0.75rem;
-  background: var(--card); border: 1px solid var(--warn); border-radius: 6px; }
-.key-made p { flex: 1 0 100%; margin: 0; }
-#key-secret { flex: 1 1 20rem; font-family: ui-monospace, monospace; }
-#password-form button { flex: 0 0 100%; }
-.signin details { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 0.5rem; }
-.signin summary { cursor: pointer; color: var(--accent); }
-.hint { color: var(--muted); font-size: 0.85rem; }
-.connect #user-code { font-family: ui-monospace, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
-#connect-request { margin: 0.75rem 0; padding: 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
-
-.error { color: var(--bad); min-height: 1.2em; }
-.empty { color: var(--muted); text-align: center; margin-top: 3rem; }
+/* Docket: the queue, its projects and filters. */
 
 .session { margin-bottom: 1.25rem; }
 .session > h2 { display: flex; flex-wrap: wrap; gap: 0.25rem 0.6rem; align-items: baseline; }
@@ -140,12 +25,10 @@ h2 { font-size: 1rem; margin: 1rem 0 0.5rem; }
 
 .title { font-weight: 600; margin: 0 0 0.35rem; overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.4rem; }
-.chip { font-size: 0.75rem; padding: 0.05rem 0.45rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .chip.high, .chip.blocked { border-color: var(--bad); color: var(--bad); }
 .chip.wait { border-color: var(--warn); color: var(--warn); }
 
 .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.35rem 0; }
-.muted { color: var(--muted); font-size: 0.9rem; }
 .note { font-size: 0.9rem; margin: 0.35rem 0; overflow-wrap: anywhere; }
 .note.warn { color: var(--warn); }
 .note.bad { color: var(--bad); }
@@ -157,54 +40,12 @@ ol.steps li { margin-bottom: 0.25rem; overflow-wrap: anywhere; white-space: pre-
 .options { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.5rem 0; }
 .row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
 
-button {
-  font: inherit;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.9rem;
-  border-radius: 6px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: var(--accent-text);
-  cursor: pointer;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
 button.option { background: transparent; color: var(--text); border-color: var(--line); width: 100%; }
 button.option.picked { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
 button.option.recommended::after { content: "  · Claude's pick"; color: var(--muted); font-size: 0.8rem; }
-button.quiet { background: transparent; color: var(--accent); border-color: var(--line); }
-button:disabled { opacity: 0.5; cursor: default; }
-
-/* An element marked hidden stays hidden, whatever display a rule gives it. */
-[hidden] { display: none !important; }
-
-textarea, input, select {
-  font: inherit;
-  width: 100%;
-  padding: 0.45rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-}
-textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
-
 .notify { margin-top: 2rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
 .notify .check { display: flex; gap: 0.5rem; align-items: center; margin: 0.5rem 0; }
 .notify .check input, .notify .check select { width: auto; }
-
-.button-link { display: inline-block; padding: 0.5rem 1rem; border-radius: 6px; background: var(--accent);
-  color: var(--bg); text-decoration: none; font-weight: 600; }
-
-.team { padding: 0.6rem 0.75rem; margin-bottom: 0.5rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
-.team .chip { margin-left: 0.5rem; font-size: 0.75rem; color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 0 0.4rem; }
-.team .members { list-style: none; padding: 0; margin: 0.4rem 0; }
-.team .members li { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; padding: 0.15rem 0; }
-.team-add { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
-.team-add input { flex: 1 1 12rem; }
-.team-add select { flex: 0 1 12rem; }
-
-.who { color: var(--muted); font-size: 0.85rem; margin-right: 0.75rem; overflow-wrap: anywhere; }
 
 /* -- projects: a colour each, as a pill, a chip and a banner ------------------ */
 /* Twelve hues, chosen to stay apart from each other and readable as text on
@@ -318,8 +159,6 @@ button.project-banner { cursor: pointer; }
   font: 600 0.8em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color: var(--muted); border: 1px solid var(--line); vertical-align: 0.05em;
 }
-
-.theme-toggle { font-size: 0.85rem; padding: 0.25rem 0.6rem; margin-right: 0.5rem; }
 
 .sharing { margin: 0.5rem 0 1rem; padding: 0.6rem 0.75rem; background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
 .sharing h3 { margin: 0 0 0.4rem; font-size: 0.95rem; }

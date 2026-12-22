@@ -84,6 +84,20 @@ it `--tls-cert` and `--tls-key`.
 
 For hosting it where your phone and other machines can reach it (Cloudflare Tunnel, with or without Access; Tailscale; a reverse proxy such as Caddy; the local network only), and for running it as a container, see [docs/self-hosting.md](docs/self-hosting.md).
 
+## The pages
+
+The server serves two, and nothing they need comes from anywhere else:
+
+- **Docket,** at `/docket`: what waits for a person, and their answers. It is
+  a client of this server like any other, using only the calls below, so it
+  could be served from elsewhere.
+- **Eponine's own,** at `/docket/keys` and `/docket/connect`: a person's keys
+  and teams, and letting a machine in. Any service's clients need these.
+
+Their files are in `src/eponine/page/`: `docket/`, `account/`, and `shared/`
+for what both use (signing in, talking to the server, the look). Neither uses
+the other's; a test holds them to it. There is no build step.
+
 ## The docket page
 
 The server serves a page at `/docket` (and `/` leads there) for a phone or

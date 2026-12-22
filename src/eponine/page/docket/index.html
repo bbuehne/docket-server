@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1d1f23">
+<title>Docket</title>
+<link rel="manifest" href="/docket/manifest.webmanifest">
+<link rel="icon" href="/docket/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/docket/shared/base.css">
+<link rel="stylesheet" href="/docket/docket/docket.css">
+<script type="module" src="/docket/docket/main.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1>Docket</h1>
+  <span id="link" class="link" role="status">Not connected</span>
+  <span id="who" class="who"></span>
+  <button id="theme" class="quiet theme-toggle" type="button" title="Colours: follow this device, or always dark, or always light">Theme: auto</button>
+  <a id="nav" class="nav" href="/docket/keys" hidden>Keys</a>
+  <button id="forget" class="quiet" type="button" hidden>Sign out</button>
+</header>
+
+<main>
+<!-- include shared/signin.html -->
+  <section id="filters" class="filters" hidden>
+    <div class="filter-row">
+      <input id="search" type="search" placeholder="Search questions and tasks" aria-label="Search questions and tasks" autocomplete="off" spellcheck="false">
+      <div class="segmented" role="group" aria-label="Show">
+        <button type="button" data-kind="all" aria-pressed="true">All</button>
+        <button type="button" data-kind="question" aria-pressed="false">Questions</button>
+        <button type="button" data-kind="task" aria-pressed="false">Tasks</button>
+      </div>
+      <button id="more-filters" class="quiet" type="button" aria-expanded="false" aria-controls="more">Filters</button>
+    </div>
+    <div id="more" class="more" hidden>
+    <div class="filter-row">
+      <label class="check"><input id="hide-moved" type="checkbox"> Hide what Claude moved on from <span id="moved-count" class="count"></span></label>
+      <label class="check"><input id="hide-deferred" type="checkbox"> Hide set aside <span id="deferred-count" class="count"></span></label>
+      <label class="check"><input id="open-all" type="checkbox"> Open all</label>
+      <button id="clear-moved" class="quiet" type="button" hidden>Clear all moved-on</button>
+    </div>
+    <nav id="project-chips" class="project-chips" aria-label="Projects"></nav>
+    </div>
+  </section>
+
+  <section id="project-head" class="project-head" hidden></section>
+
+  <section id="review" class="review" hidden>
+    <h2>Needs your review</h2>
+    <div id="review-list"></div>
+  </section>
+
+  <section id="stakeholder" class="review stakeholder" hidden>
+    <h2>Stakeholder questions</h2>
+    <div id="stakeholder-list"></div>
+  </section>
+
+  <section id="sessions"></section>
+  <p id="empty" class="empty" hidden>Nothing waits for you.</p>
+  <div id="no-match" class="empty" hidden>
+    <p>Nothing matches these filters.</p>
+    <button id="clear-filters" class="quiet" type="button">Show everything</button>
+  </div>
+
+  <section id="notify" class="notify" hidden>
+    <h2>Notifications on this device</h2>
+    <p class="hint">Be told when a new question or task waits, even with this page closed. On an iPhone or iPad, add this page to the home screen first.</p>
+    <label class="check"><input id="notify-text" type="checkbox"> Show the question itself (it can then be read on a locked screen)</label>
+    <label class="check">Notify me of
+      <select id="notify-at">
+        <option value="low">everything</option>
+        <option value="medium" selected>medium priority and up</option>
+        <option value="high">high priority and up</option>
+        <option value="blocked">only what blocks Claude</option>
+      </select>
+    </label>
+    <p class="hint">Whatever you pick, items that block Claude always notify, and every item still shows here.</p>
+    <button id="notify-toggle" type="button">Turn on</button>
+    <p id="notify-state" class="hint" role="status"></p>
+  </section>
+</main>
+</body>
+</html>

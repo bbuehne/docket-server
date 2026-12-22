@@ -1,0 +1,24 @@
+  <section id="signin" class="signin" hidden>
+    <h2>Sign in</h2>
+    <p id="oidc" hidden><a id="oidc-link" class="button-link" href="/v1/signin/oidc">Sign in</a></p>
+    <form id="password-form">
+      <label for="name">Name</label>
+      <input id="name" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <p class="hint">This browser stays signed in for 30 days, or until you sign out.</p>
+    <details>
+      <summary>Use a key instead</summary>
+      <p>Paste a client key that can see and answer. Make one on the server with:</p>
+      <pre>eponine key add NAME --kind client --scopes see,answer --label "phone"</pre>
+      <p>The key stays in this browser only. Forget it here when you are done with this device, and revoke it on the server if the device is lost.</p>
+      <form id="signin-form">
+        <label for="key">Client key</label>
+        <input id="key" name="key" type="password" autocomplete="off" spellcheck="false" required>
+        <button type="submit">Connect</button>
+      </form>
+    </details>
+    <p id="signin-error" class="error" role="alert"></p>
+  </section>

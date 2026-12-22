@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1d1f23">
+<title>Eponine</title>
+<link rel="manifest" href="/docket/manifest.webmanifest">
+<link rel="icon" href="/docket/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/docket/shared/base.css">
+<link rel="stylesheet" href="/docket/account/account.css">
+<script type="module" src="/docket/account/main.js"></script>
+</head>
+<body>
+<header class="bar">
+  <h1>Eponine</h1>
+  <span id="link" class="link" role="status">Not connected</span>
+  <span id="who" class="who"></span>
+  <button id="theme" class="quiet theme-toggle" type="button" title="Colours: follow this device, or always dark, or always light">Theme: auto</button>
+  <a id="nav" class="nav" href="/docket" hidden>Docket</a>
+  <button id="forget" class="quiet" type="button" hidden>Sign out</button>
+</header>
+
+<main>
+<!-- include shared/signin.html -->
+  <section id="connect" class="connect" hidden>
+    <h2>Sign in a machine</h2>
+    <p>A machine, such as Claude Code running <code>/docket server connect</code>, shows a code. Type it here to let that machine act for you.</p>
+    <form id="connect-form">
+      <label for="user-code">Code</label>
+      <input id="user-code" name="code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BCDF-GHJK" required>
+      <button type="submit">Look it up</button>
+    </form>
+    <div id="connect-request" hidden>
+      <p>Asking: <strong id="connect-label"></strong></p>
+      <p id="connect-may"></p>
+      <p class="hint">Approve only a code you started yourself, on a machine you are using now.</p>
+      <button id="connect-approve" type="button">Approve</button>
+      <button id="connect-refuse" class="quiet" type="button">Refuse</button>
+    </div>
+    <p id="connect-result" role="status"></p>
+    <p id="connect-error" class="error" role="alert"></p>
+    <p><a href="/docket">Back to the docket</a></p>
+  </section>
+
+  <section id="keys" class="keys" hidden>
+    <h2>Your keys</h2>
+    <p class="hint">Each machine and program holds a key of its own. Revoke one, and only that one stops working.</p>
+    <p id="signing-print" class="hint"></p>
+    <div id="key-list"></div>
+    <p id="keys-error" class="error" role="alert"></p>
+
+    <h2>Issue a key</h2>
+    <form id="key-form">
+      <label for="key-label">Name it for where it goes</label>
+      <input id="key-label" name="label" type="text" maxlength="200" autocomplete="off" placeholder="Dashboard on the laptop" required>
+      <label for="key-kind">What it is for</label>
+      <select id="key-kind" name="kind">
+        <option value="session">Claude Code on a machine (CC-Docket)</option>
+        <option value="see">A program that shows the docket (sees only)</option>
+        <option value="answer">A program that shows and answers it</option>
+      </select>
+      <label for="key-days">Expires</label>
+      <select id="key-days" name="days">
+        <option value="">Never; revoke it when done</option>
+        <option value="30">In 30 days</option>
+        <option value="90">In 90 days</option>
+        <option value="365">In a year</option>
+      </select>
+      <button type="submit">Issue</button>
+    </form>
+    <div id="key-made" class="key-made" hidden>
+      <p><strong>Copy this key now.</strong> It is shown this once; the server keeps only a hash of it.</p>
+      <input id="key-secret" type="text" readonly spellcheck="false" aria-label="The new key">
+      <button id="key-copy" type="button">Copy</button>
+      <button id="key-done" class="quiet" type="button">Done</button>
+      <p class="hint">Put it where it is used: CC-Docket's plugin settings, or the program's own. Not in a chat or a message.</p>
+    </div>
+    <div id="teams-part" hidden>
+      <h2>Your teams</h2>
+      <p class="hint">Being in a team shows no one your sessions. A team's admins choose its members and how long its projects keep what is settled.</p>
+      <div id="team-list"></div>
+      <p id="teams-error" class="error" role="alert"></p>
+    </div>
+    <p><a href="/docket">Back to the docket</a></p>
+  </section>
+</main>
+</body>
+</html>
