@@ -300,6 +300,27 @@ def test_sharing_a_project_from_its_page(page, live: Live) -> None:
     assert live.store.is_muted(2, target)
 
 
+def test_a_shared_project_comes_and_goes_on_an_open_page(page, live: Live) -> None:
+    dana = live.store.add_person('dana')
+    live.store.set_password(dana, PASSWORD)
+    phone = 'dkc_' + secrets.token_urlsafe(16)
+    live.store.add_key(1, 'phone', 'client', {'see', 'answer'}, phone)
+    queue(live, question('q1', 'Tabs or spaces?'))
+    page.goto(live.url + '/docket')
+    page.get_by_label('Name', exact=True).fill('dana')
+    page.get_by_label('Password', exact=True).fill(PASSWORD)
+    page.get_by_role('button', name='Sign in').click()
+    page.get_by_text('Live', exact=True).wait_for()
+    asked = page.locator('.item-row', has_text='Tabs or spaces?')
+    assert asked.count() == 0
+
+    with httpx2.Client(base_url=live.url, headers={'Authorization': f'Bearer {phone}'}) as http:
+        made = http.post('/v1/shares', json={'machine': 'm', 'root': 'r', 'person': 'dana'}).json()
+        asked.wait_for()
+        http.post(f'/v1/shares/{made["id"]}/remove').raise_for_status()
+        expect(asked).to_have_count(0)
+
+
 def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None:
     dana = live.store.add_person('dana')
     live.store.set_password(dana, PASSWORD + ' 2')

@@ -51,7 +51,7 @@ def add(app: FastAPI, server: Server) -> None:
                             return
                         message = ': still here\n\n'
                     if message is None:
-                        return  # Too far behind: the client connects again.
+                        return  # Too far behind, or may see other things now: the client connects again.
                     # The key was checked when the stream opened. Checked again
                     # before anything more goes out, so revoking it (here or by
                     # command) or its expiry ends the stream too.

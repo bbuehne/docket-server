@@ -32,6 +32,11 @@ def add(app: FastAPI, server: Server) -> None:
             raise HTTPException(403, 'only a team admin can do this')
         return team
 
+    def sees_differently(person_id: int) -> None:
+        """In or out of a team, a person sees other shared projects at once."""
+        server.hub.read_again(person_id)
+        server.badges_later([person_id])
+
     @app.get('/v1/teams', response_model=Teams)
     def list_teams(key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
         return {'teams': [team_view(team, key.person_id) for team in store.teams_of(key.person_id)]}
@@ -46,6 +51,8 @@ def add(app: FastAPI, server: Server) -> None:
         if current is not None and current['is_admin'] and not body.admin and store.admins_of(team_id) == 1:
             raise HTTPException(409, 'a team keeps at least one admin: make another admin first')
         store.set_member(team_id, person['id'], body.admin, by=key.person_id)
+        if current is None:
+            sees_differently(person['id'])
         return team_view(team, key.person_id)
 
     @app.post('/v1/teams/{team_id}/members/remove', response_model=Team)
@@ -60,6 +67,7 @@ def add(app: FastAPI, server: Server) -> None:
         if current['is_admin'] and store.admins_of(team_id) == 1:
             raise HTTPException(409, 'a team keeps at least one admin: make another admin first')
         store.remove_member(team_id, person['id'], by=key.person_id)
+        sees_differently(person['id'])
         return team_view(team, key.person_id) if not leaving else {
             'id': team['id'], 'name': team['name'], 'retentionDays': team['retention_days'], 'admin': False,
             'members': []}

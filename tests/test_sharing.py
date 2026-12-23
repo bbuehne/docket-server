@@ -139,6 +139,7 @@ def test_events_reach_whoever_a_project_is_shared_with(world: World) -> None:  #
     send_queue(world, target, question())
     assert danas == [], 'nothing before a share'
     share(world, person='dana')
+    connect(world)  # the session connects again
     send_queue(world, target, question(), question('q2'))
     names = []
     for message in danas:

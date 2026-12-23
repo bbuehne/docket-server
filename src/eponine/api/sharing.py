@@ -13,6 +13,7 @@ from .server import Server
 
 def add(app: FastAPI, server: Server) -> None:
     store = server.store
+    hub = server.hub
     managing = server.managing
 
     def share_view(row: Any, given: bool) -> dict[str, Any]:
@@ -32,6 +33,14 @@ def add(app: FastAPI, server: Server) -> None:
             team = store.team(row['team_id'])
             view['team'] = team['name'] if team else None
         return view
+
+    def sees_differently(row: Any, people: Any) -> None:
+        """What a share shows these people has just changed: it was made,
+        altered or removed. What its owner sees has not."""
+        for person_id in people:
+            if person_id != row['owner_id']:
+                hub.read_again(person_id)
+        server.badges_later(people)
 
     @app.get('/v1/shares', response_model=Shares)
     def list_shares(key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
@@ -67,12 +76,10 @@ def add(app: FastAPI, server: Server) -> None:
         share_id = store.add_share(key.person_id, body.machine, project_of(mine[0]), person_id=person_id,
                                    team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough,
                                    stakeholder=body.stakeholder)
-        for target in mine:
-            server.broadcast(target, 'target', None)
         if body.canAnswer:
             server.devices_changed(key.person_id)
         row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
-        server.badges_later(store.people_of_share(row))
+        sees_differently(row, store.people_of_share(row))
         return share_view(row, True)
 
     @app.post('/v1/shares/{share_id}/remove', response_model=KeyRevoked)
@@ -83,5 +90,5 @@ def add(app: FastAPI, server: Server) -> None:
             raise HTTPException(404, 'no such share')
         reached = store.people_of_share(row)
         store.remove_share(share_id, by=key.person_id)
-        server.badges_later(reached)
+        sees_differently(row, reached)
         return {'revoked': True}

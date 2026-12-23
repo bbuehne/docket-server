@@ -102,11 +102,20 @@ class Hub:
 
         def put(queue: asyncio.Queue[str | None]) -> None:
             if queue.full():
-                self.unsubscribe(person_id, queue)
-                while not queue.empty():
-                    queue.get_nowait()
-                queue.put_nowait(None)
+                self._end(person_id, queue)
             else:
                 queue.put_nowait(message)
 
         self._tell(self._streams, person_id, put)
+
+    def read_again(self, person_id: int) -> None:
+        """What this person may see has changed, not just something in it.
+        Their streams end, dropping what was still on its way, so each client
+        connects again and reads what they may see now."""
+        self._tell(self._streams, person_id, lambda queue: self._end(person_id, queue))
+
+    def _end(self, person_id: int, queue: asyncio.Queue[str | None]) -> None:
+        self.unsubscribe(person_id, queue)
+        while not queue.empty():
+            queue.get_nowait()
+        queue.put_nowait(None)

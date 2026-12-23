@@ -307,7 +307,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Target | `POST /v1/targets/{id}/end` | The session ended. |
 | Target | `GET /v1/devices` | The signing devices whose answers may reach the key's sessions (its person's, and those of anyone a share lets answer), so a session can trust one before any answer comes. |
 | Client | `GET /v1/targets` | The person's targets, each with its items. |
-| Client | `GET /v1/events` | A stream of `target`, `queue`, `response` and `stakeholder` events. It ends when its key is revoked or expires. |
+| Client | `GET /v1/events` | A stream of `target`, `queue`, `response` and `stakeholder` events. It ends when its key is revoked or expires, and when what the person may see changes (a share or team they are in): connect again and read everything afresh, as after any gap. |
 | Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read: `answer`, `finish`, `defer`, `discuss`, `send` (a group's held answers), or `keep` (let a moved-on item go, keeping what Claude chose). Needs `answer`. |
 | Client | `GET /v1/review` | What is held for the person's review. |
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |

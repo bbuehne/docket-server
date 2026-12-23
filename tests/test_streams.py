@@ -95,6 +95,50 @@ def test_an_open_stream_ends_with_its_key_and_carries_nothing_after(server: Serv
     assert not any('After' in line for line in heard)
 
 
+def test_what_a_person_may_see_changing_ends_their_streams(server: Server) -> None:
+    # Each client then connects again and reads everything afresh: the one way
+    # it hears that a project is gone, or gets the items of a new one.
+    dana = server.store.add_person('dana')
+    server.keys['dana'] = make_key(server.store, dana, 'client', {'see', 'answer'}, "dana's phone")
+    server.queue(server.connect(), question('q1'))
+    team = server.store.add_team('Editors')
+    server.store.set_member(team, 1, True)
+
+    def ended_by(change: Any, who: str = 'dana') -> bool:
+        opened = threading.Event()
+
+        def listen() -> None:
+            with httpx2.stream('GET', server.url + '/v1/events', headers=server.as_(who),
+                               params={'maxSeconds': 30}, timeout=40) as stream:
+                for _ in stream.iter_lines():
+                    opened.set()
+
+        listening = threading.Thread(target=listen, daemon=True)
+        listening.start()
+        assert opened.wait(5)
+        answer = change()
+        assert answer.status_code == 200, answer.text
+        listening.join(timeout=2)
+        return not listening.is_alive()
+
+    def share(**body: Any) -> httpx2.Response:
+        return server.call('POST', '/v1/shares', 'phone', json={'machine': 'm', 'root': 'r', **body})
+
+    def sees() -> int:
+        return len(server.call('GET', '/v1/targets', 'dana').json()['targets'])
+
+    assert ended_by(lambda: share(person='dana')) and sees() == 1
+    assert ended_by(lambda: share(person='dana', canAnswer=True)), 'what they may do changed'
+    [made] = server.store.shares_given(1)
+    assert ended_by(lambda: server.call('POST', f'/v1/shares/{made["id"]}/remove', 'phone')) and sees() == 0
+
+    assert not ended_by(lambda: share(team=team), who='phone'), 'the owner sees what they did'
+    member = {'person': 'dana'}
+    assert ended_by(lambda: server.call('PUT', f'/v1/teams/{team}/members', 'phone', json=member)) and sees() == 1
+    assert ended_by(lambda: server.call('POST', f'/v1/teams/{team}/members/remove', 'phone', json=member))
+    assert sees() == 0
+
+
 def test_a_waiting_session_whose_key_is_revoked_is_given_nothing(server: Server) -> None:
     target = server.connect()
     server.queue(target, question('q1'))

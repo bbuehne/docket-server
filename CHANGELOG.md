@@ -33,6 +33,8 @@ with a ready-made image.
   as NaN), is refused with the reason. Such a number used to stop its person's
   whole list from loading.
 - A refused message no longer repeats what was sent.
+- Sharing a project, or ending it, shows at once on the other person's open
+  page or app. It used to stay on their screen until they next loaded it.
 - The page says so in words when it can't reach the server.
 
 ## 0.1.0 (2026-12-18)
