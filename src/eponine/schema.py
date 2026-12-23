@@ -39,7 +39,7 @@ INBOUND: tuple[type[BaseModel], ...] = (
     models.PushSubscribeIn, models.PushUnsubscribeIn, models.ApnsDeviceIn, models.ApnsDeviceRemoveIn,
     models.SigningKeyIn, models.MuteIn, models.DecisionsSeenIn, models.ShareIn, models.TeamMemberIn, models.TeamRemoveIn,
     models.TeamRetentionIn, models.StakeholderQuestionIn, models.StakeholderEditIn, models.StakeholderAnswerIn,
-    models.StakeholderDecideIn, models.StakeholderSettingsIn,
+    models.StakeholderDecideIn, models.StakeholderSettingsIn, models.IssueListIn,
 )
 #: What the server sends back, and on the event stream.
 OUTBOUND: tuple[type[BaseModel], ...] = (
@@ -48,7 +48,7 @@ OUTBOUND: tuple[type[BaseModel], ...] = (
     models.DeviceStarted, models.DeviceToken, models.DeviceRequest, models.DeviceDecided, models.Keys,
     models.KeyIssued, models.KeyRevoked, models.PushKey, models.PushSubscribed, models.SigningKey, models.SignInMethods, models.Teams, models.Team, models.Shares,
     models.Devices, models.Muted, models.DecisionsSeen, models.StakeholderQuestion, models.StakeholderQuestions,
-    models.StakeholderSettings,
+    models.StakeholderSettings, models.IssueListTaken, models.IssueListDeleted, models.IssueList, models.IssueLists,
     *EVENTS.values(),
 )
 
@@ -123,9 +123,10 @@ def bundle() -> dict[str, Any]:
         'title': f'Eponine messages, api {API}',
         'description': (
             'Every message Eponine takes and sends. Made from the server\'s own models by '
-            '`python -m eponine.schema`: edit the models, not this file. One rule is not here, as JSON '
-            f'Schema cannot say it: a tool\'s `content` and `meta` may nest at most {MAX_DEPTH} levels, the '
-            'object itself being level 0 and any value inside it one level down.'),
+            '`python -m eponine.schema`: edit the models, not this file. A few rules are not here, as '
+            f'JSON Schema cannot say them: a tool\'s `content` and `meta` may nest at most {MAX_DEPTH} levels, the '
+            'object itself being level 0 and any value inside it one level down; a number must be one JSON can '
+            'carry; an id is listed once; and a date is a real one.'),
         'x-api': API,
         'x-formats': formats(),
         'x-endpoints': endpoints(),

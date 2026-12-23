@@ -6,6 +6,14 @@ calls under `/v1/` keep working for existing clients throughout: a field may be
 added, never removed or given another meaning. `GET /v1/health` gives the
 version running, and `formats`, which changes whenever a message does.
 
+## Not yet released
+
+### Added
+
+- **Issue lists.** A tool can publish the ids, titles and states of a project's
+  issues, and its person's other programs can read them: `/v1/issue-lists`. Two
+  new kinds of key, `lists:publish` and `lists:read`, do that and nothing else.
+
 ## 0.2.0 (2026-12-23)
 
 The first numbered release since the project was named Eponine, and the first

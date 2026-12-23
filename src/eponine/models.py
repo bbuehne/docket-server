@@ -18,6 +18,7 @@ ECMAScript.
 
 from __future__ import annotations
 
+import datetime
 import sys
 from typing import Annotated, Any, Literal
 
@@ -76,6 +77,11 @@ type JsonValue = (
 Json = Annotated[dict[Annotated[str, _line(200)], JsonValue], AfterValidator(_plain)]
 
 
+#: What a client key may do. `see` and `answer` are about the docket; a key for
+#: issue lists publishes them or reads them, and does nothing else.
+Scope = Literal['see', 'answer', 'lists:publish', 'lists:read']
+
+
 class Strict(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
 
@@ -122,11 +128,11 @@ class ItemIn(Strict):
     meta: Json = Field(default_factory=dict)
 
 
-def _each_once(items: list[ItemIn]) -> list[ItemIn]:
+def _each_once(items: list[Any]) -> list[Any]:
     seen: set[str] = set()
     for item in items:
         if item.id in seen:
-            raise ValueError(f'{item.id} is in the queue twice')
+            raise ValueError(f'{item.id} is listed twice')
         seen.add(item.id)
     return items
 
@@ -246,11 +252,12 @@ class DeviceStartIn(Strict):
     list of keys, such as "Sam's desktop, Claude Code". A machine running
     Claude Code asks for a `session` key (the default); an app that shows and
     answers the docket, such as a phone's, for a `client` key with `see`, or
-    `see` and `answer`."""
+    `see` and `answer`; one that only publishes or reads issue lists, for
+    `lists:publish` or `lists:read`."""
 
     label: Annotated[str, _line(200, min_length=1)]
     kind: Literal['session', 'client'] = 'session'
-    scopes: Annotated[list[Literal['see', 'answer']], Field(max_length=2)] = Field(default_factory=list)
+    scopes: Annotated[list[Scope], Field(max_length=2)] = Field(default_factory=list)
 
 
 class DeviceTokenIn(Strict):
@@ -367,11 +374,13 @@ class SigningKeyIn(Strict):
 class KeyNewIn(Strict):
     """A key a person issues from the settings page: for a machine running
     Claude Code (`session`), or for a program that reads, and perhaps answers,
-    their docket (`client`, with `see`, or `see` and `answer`)."""
+    their docket (`client`, with `see`, or `see` and `answer`), or that only
+    publishes or reads issue lists (`client`, with `lists:publish` or
+    `lists:read`)."""
 
     label: Annotated[str, _line(200, min_length=1)]
     kind: Literal['session', 'client']
-    scopes: Annotated[list[Literal['see', 'answer']], Field(max_length=2)] = Field(default_factory=list)
+    scopes: Annotated[list[Scope], Field(max_length=2)] = Field(default_factory=list)
     expiresInDays: Annotated[int, Field(ge=1, le=3650)] | None = None
 
 
@@ -823,6 +832,78 @@ class DeviceRequest(Strict):
     expiresAt: float
 
 
+# -- issue lists -------------------------------------------------------------------------
+
+PROJECT_ID_PATTERN = r'^[A-Za-z0-9._:-]+$'
+
+
+def _real_time(value: str) -> str:
+    datetime.datetime.fromisoformat(value)  # ValueError for the 30th of February.
+    return value
+
+
+#: A moment in UTC, such as 2027-01-02T03:04:05Z. JSON Schema can't say that
+#: the date is a real one; the server checks it.
+Moment = Annotated[str, Field(pattern=r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$'),
+                   AfterValidator(_real_time)]
+
+
+class ListedIssue(Strict):
+    """One issue. `state` is any short lowercase word: show one you don't know
+    as it is."""
+
+    id: Annotated[str, _name(100)]
+    title: Annotated[str, _line(300)]
+    state: Annotated[str, Field(pattern=r'^[a-z][a-z0-9_-]*$', max_length=40)]
+
+
+class IssueListIn(Strict):
+    """One project's whole list, replacing the last. `asOf` is when the
+    publisher last knew it to be true, not when it was sent. `partial` says
+    issues were left out for room."""
+
+    format: Literal[1]
+    name: Annotated[str, _line(200, min_length=1)]
+    asOf: Moment
+    partial: bool = False
+    #: Each id once, as in a queue.
+    issues: Annotated[list[ListedIssue], Field(max_length=5000), AfterValidator(_each_once)]
+
+
+class IssueListTaken(Strict):
+    """`changed` is false when only `asOf` moved: then no event is sent."""
+
+    project: str
+    changed: bool
+
+
+class IssueListDeleted(Strict):
+    deleted: bool
+
+
+class IssueList(Strict):
+    """An issue list as it is read. A later version may add fields: ignore
+    ones you don't know. An id that isn't here is not in the list, which
+    doesn't mean there is no such issue."""
+
+    project: str
+    format: int
+    name: str
+    asOf: str
+    partial: bool
+    issues: list[ListedIssue]
+
+
+class IssueListSummary(Strict):
+    project: str
+    name: str
+    asOf: str
+
+
+class IssueLists(Strict):
+    lists: list[IssueListSummary]
+
+
 class DeviceDecided(Strict):
     approved: bool
 
@@ -846,6 +927,13 @@ class QueueChanged(Strict):
     items: list[Item]
 
 
+class IssueListChanged(Strict):
+    """A project's issue list is new, changed or gone: read it again. Sent only
+    to a key that reads issue lists, whose stream carries nothing else."""
+
+    project: str
+
+
 #: Each event's name on the stream, and what its data holds.
 EVENTS: dict[str, type[BaseModel]] = {
     'hello': Hello,
@@ -853,4 +941,5 @@ EVENTS: dict[str, type[BaseModel]] = {
     'queue': QueueChanged,
     'response': Response,
     'stakeholder': StakeholderChanged,
+    'issue-list': IssueListChanged,
 }

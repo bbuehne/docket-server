@@ -11,7 +11,7 @@ from ..callers import public_base
 from ..models import (
     DeviceDecided, DeviceDecideIn, DeviceRequest, DeviceStarted, DeviceStartIn, DeviceToken, DeviceTokenIn,
 )
-from ..store import Key
+from ..store import Key, odd_scopes
 from .server import Server
 
 #: How long a device code waits for its person, and how often to poll.
@@ -29,10 +29,9 @@ def add(app: FastAPI, server: Server) -> None:
     def device_start(body: DeviceStartIn, request: Request) -> dict[str, Any]:
         knock(request)
         scopes = set(body.scopes)
-        if body.kind == 'session' and scopes:
-            raise HTTPException(400, 'a session key has no scopes: it publishes its own sessions and takes their answers')
-        if body.kind == 'client' and 'see' not in scopes:
-            raise HTTPException(400, 'a client key needs see, or see and answer')
+        odd = odd_scopes(body.kind, scopes)
+        if odd is not None:
+            raise HTTPException(400, odd)
         device_code, user_code = store.start_device(body.label, DEVICE_LIFETIME, body.kind, scopes)
         return {'deviceCode': device_code, 'userCode': user_code,
                 'verificationUri': f'{public_base(request)}/docket/connect',

@@ -1,0 +1,146 @@
+{
+  "valid": [
+    {
+      "why": "A project's list",
+      "message": {
+        "format": 1,
+        "name": "Bookshelf",
+        "asOf": "2027-01-02T03:04:05Z",
+        "partial": false,
+        "issues": [
+          {
+            "id": "shelf-d64.6",
+            "title": "Sort by author",
+            "state": "in_progress"
+          },
+          {
+            "id": "shelf-d64.7",
+            "title": "Café labels print as boxes",
+            "state": "closed"
+          }
+        ]
+      }
+    },
+    {
+      "why": "Nothing in it yet, to the millisecond",
+      "message": {
+        "format": 1,
+        "name": "Bookshelf",
+        "asOf": "2027-01-02T03:04:05.678Z",
+        "issues": []
+      }
+    },
+    {
+      "why": "A state nobody has heard of yet",
+      "message": {
+        "format": 1,
+        "name": "Bookshelf",
+        "asOf": "2027-01-02T03:04:05Z",
+        "issues": [
+          {
+            "id": "a-1",
+            "title": "T",
+            "state": "on-hold"
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "why": "A title is one line",
+      "message": {
+        "format": 1,
+        "name": "B",
+        "asOf": "2027-01-02T03:04:05Z",
+        "issues": [
+          {
+            "id": "a-1",
+            "title": "two\nlines",
+            "state": "open"
+          }
+        ]
+      }
+    },
+    {
+      "why": "Fields the server doesn't know are refused",
+      "message": {
+        "format": 1,
+        "name": "B",
+        "asOf": "2027-01-02T03:04:05Z",
+        "issues": [
+          {
+            "id": "a-1",
+            "title": "T",
+            "state": "open",
+            "url": "https://example.com"
+          }
+        ]
+      }
+    },
+    {
+      "why": "asOf is in UTC, ending in Z",
+      "message": {
+        "format": 1,
+        "name": "B",
+        "asOf": "2027-01-02T03:04:05+01:00",
+        "issues": []
+      }
+    },
+    {
+      "why": "A state is a short lowercase word",
+      "message": {
+        "format": 1,
+        "name": "B",
+        "asOf": "2027-01-02T03:04:05Z",
+        "issues": [
+          {
+            "id": "a-1",
+            "title": "T",
+            "state": "In progress"
+          }
+        ]
+      }
+    },
+    {
+      "why": "A format the server doesn't know",
+      "message": {
+        "format": 2,
+        "name": "B",
+        "asOf": "2027-01-02T03:04:05Z",
+        "issues": []
+      }
+    },
+    {
+      "why": "One issue twice",
+      "serverOnly": "JSON Schema cannot compare the ids of two issues: only the server refuses this",
+      "message": {
+        "format": 1,
+        "name": "B",
+        "asOf": "2027-01-02T03:04:05Z",
+        "issues": [
+          {
+            "id": "a-1",
+            "title": "T",
+            "state": "open"
+          },
+          {
+            "id": "a-1",
+            "title": "U",
+            "state": "open"
+          }
+        ]
+      }
+    },
+    {
+      "why": "The 30th of February",
+      "serverOnly": "JSON Schema's pattern cannot know the calendar: only the server refuses this",
+      "message": {
+        "format": 1,
+        "name": "B",
+        "asOf": "2027-02-30T03:04:05Z",
+        "issues": []
+      }
+    }
+  ]
+}

@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "7c6067877671ece4"
+export declare const FORMATS: "db638f84385b3b34"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -157,7 +157,8 @@ export interface DeviceRequest {
  * list of keys, such as "Sam's desktop, Claude Code". A machine running
  * Claude Code asks for a `session` key (the default); an app that shows and
  * answers the docket, such as a phone's, for a `client` key with `see`, or
- * `see` and `answer`.
+ * `see` and `answer`; one that only publishes or reads issue lists, for
+ * `lists:publish` or `lists:read`.
  */
 export interface DeviceStartIn {
   /**
@@ -168,7 +169,7 @@ export interface DeviceStartIn {
   label: string
   kind?: "session" | "client"
   /** @maxItems 2 */
-  scopes?: Array<"see" | "answer">
+  scopes?: Array<"see" | "answer" | "lists:publish" | "lists:read">
 }
 
 /**
@@ -223,6 +224,68 @@ export interface Health {
 
 export interface Hello {
   api: number
+}
+
+/**
+ * An issue list as it is read. A later version may add fields: ignore
+ * ones you don't know. An id that isn't here is not in the list, which
+ * doesn't mean there is no such issue.
+ */
+export interface IssueList {
+  project: string
+  format: number
+  name: string
+  asOf: string
+  partial: boolean
+  issues: Array<ListedIssue>
+}
+
+/**
+ * A project's issue list is new, changed or gone: read it again. Sent only
+ * to a key that reads issue lists, whose stream carries nothing else.
+ */
+export interface IssueListChanged {
+  project: string
+}
+
+export interface IssueListDeleted {
+  deleted: boolean
+}
+
+/**
+ * One project's whole list, replacing the last. `asOf` is when the
+ * publisher last knew it to be true, not when it was sent. `partial` says
+ * issues were left out for room.
+ */
+export interface IssueListIn {
+  format: 1
+  /**
+   * @minLength 1
+   * @maxLength 200
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  name: string
+  /** @pattern ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$ */
+  asOf: string
+  partial?: boolean
+  /** @maxItems 5000 */
+  issues: Array<ListedIssue>
+}
+
+export interface IssueListSummary {
+  project: string
+  name: string
+  asOf: string
+}
+
+/** `changed` is false when only `asOf` moved: then no event is sent. */
+export interface IssueListTaken {
+  project: string
+  changed: boolean
+}
+
+export interface IssueLists {
+  lists: Array<IssueListSummary>
 }
 
 /**
@@ -304,7 +367,9 @@ export interface KeyIssued {
 /**
  * A key a person issues from the settings page: for a machine running
  * Claude Code (`session`), or for a program that reads, and perhaps answers,
- * their docket (`client`, with `see`, or `see` and `answer`).
+ * their docket (`client`, with `see`, or `see` and `answer`), or that only
+ * publishes or reads issue lists (`client`, with `lists:publish` or
+ * `lists:read`).
  */
 export interface KeyNewIn {
   /**
@@ -315,7 +380,7 @@ export interface KeyNewIn {
   label: string
   kind: "session" | "client"
   /** @maxItems 2 */
-  scopes?: Array<"see" | "answer">
+  scopes?: Array<"see" | "answer" | "lists:publish" | "lists:read">
   expiresInDays?: number | null
 }
 
@@ -325,6 +390,29 @@ export interface KeyRevoked {
 
 export interface Keys {
   keys: Array<KeyInfo>
+}
+
+/**
+ * One issue. `state` is any short lowercase word: show one you don't know
+ * as it is.
+ */
+export interface ListedIssue {
+  /**
+   * @minLength 1
+   * @maxLength 100
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  id: string
+  /**
+   * @maxLength 300
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  title: string
+  /**
+   * @maxLength 40
+   * @pattern ^[a-z][a-z0-9_-]*$
+   */
+  state: string
 }
 
 /** Who a key acts for, and what it may do. */
@@ -926,4 +1014,4 @@ export interface Teams {
 }
 
 /** Each event on the client stream, by name, and what its data holds. */
-export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response, stakeholder: StakeholderChanged }
+export interface Events { hello: Hello, target: Target, queue: QueueChanged, response: Response, stakeholder: StakeholderChanged, "issue-list": IssueListChanged }

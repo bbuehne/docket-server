@@ -29,6 +29,9 @@ DEFAULT_RETENTION_DAYS = 30
 #: A session not heard from for this long is taken to have ended without
 #: saying so. Long enough for a computer left closed over a holiday week.
 VANISHED_AFTER = 7 * 86400
+#: An issue list not refreshed for this long is deleted: its publisher
+#: refreshes it hourly, so it has been removed or turned off for good.
+LIST_FORGOTTEN_AFTER = 30 * 86400.0
 
 #: scrypt's cost: 2**14 rounds of 8-block mixing, about 16 MiB and tens of
 #: milliseconds a try. Kept in each hash, so it can rise without a migration.
@@ -54,6 +57,17 @@ class Key:
     kind: str
     scopes: frozenset[str]
     expires_at: float | None = None
+
+
+def odd_scopes(kind: str, scopes: Iterable[str]) -> str | None:
+    """What is wrong with asking for such a key, in words; None if nothing is.
+    Each client key is for one thing: the docket, or issue lists."""
+    if kind == 'session':
+        return ('a session key has no scopes: it publishes its own sessions and takes their answers'
+                if set(scopes) else None)
+    if set(scopes) in ({'see'}, {'see', 'answer'}, {'lists:publish'}, {'lists:read'}):
+        return None
+    return 'a client key needs see, or see and answer; or, for issue lists alone, lists:publish or lists:read'
 
 
 def hash_key(secret: str) -> str:
@@ -1131,6 +1145,33 @@ class Store:
                         ' WHERE m.person_id = ?', (person_id,))
         return int(row['days']) if row is not None and row['days'] is not None else DEFAULT_RETENTION_DAYS
 
+    # -- issue lists ----------------------------------------------------------------------
+
+    def issue_list(self, person_id: int, project: str) -> sqlite3.Row | None:
+        return self._one('SELECT * FROM issue_lists WHERE person_id = ? AND project = ?', (person_id, project))
+
+    def issue_lists(self, person_id: int) -> list[sqlite3.Row]:
+        """A person's lists, without their issues."""
+        return self._all("SELECT project, name, json_extract(body, '$.asOf') AS as_of_text FROM issue_lists"
+                         ' WHERE person_id = ? ORDER BY name COLLATE NOCASE, project', (person_id,))
+
+    def set_issue_list(self, key: Key, project: str, name: str, as_of: float, body: dict[str, Any], content: str,
+                       is_new: bool) -> None:
+        self._run('INSERT INTO issue_lists (person_id, project, name, as_of, body, content, received_at)'
+                  ' VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (person_id, project) DO UPDATE SET name = excluded.name,'
+                  ' as_of = excluded.as_of, body = excluded.body, content = excluded.content,'
+                  ' received_at = excluded.received_at',
+                  (key.person_id, project, name, as_of, json.dumps(body, ensure_ascii=False), content, self.now()))
+        if is_new:  # Not each refresh: there is one an hour.
+            self.audit('issue_list.add', person_id=key.person_id, key_id=key.id, detail={'project': project})
+
+    def delete_issue_list(self, key: Key, project: str) -> bool:
+        gone = self._run('DELETE FROM issue_lists WHERE person_id = ? AND project = ?',
+                         (key.person_id, project)).rowcount > 0
+        if gone:
+            self.audit('issue_list.delete', person_id=key.person_id, key_id=key.id, detail={'project': project})
+        return gone
+
     def purge(self) -> int:
         """Deletes what is older than its project keeps: settled responses, and
         targets that ended, with their items. A target not heard from for
@@ -1155,6 +1196,7 @@ class Store:
             removed += self._run(f'DELETE FROM {table} WHERE target_id NOT IN (SELECT id FROM targets)').rowcount
         removed += self._run('DELETE FROM audit WHERE at < ?', (now - self._longest_retention() * 86400,)).rowcount
         removed += self._run('DELETE FROM device_codes WHERE expires_at < ?', (now - 86400,)).rowcount
+        removed += self._run('DELETE FROM issue_lists WHERE received_at < ?', (now - LIST_FORGOTTEN_AFTER,)).rowcount
         return removed
 
     def _longest_retention(self) -> int:

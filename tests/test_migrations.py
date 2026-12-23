@@ -65,12 +65,28 @@ def test_a_database_from_just_before_numbering_only_gets_its_number(tmp_path: Pa
     store.add_person('sam')
     store.close()
     db = sqlite3.connect(path)
+    db.execute('DROP TABLE issue_lists')  # Newer than numbering: it wasn't there yet.
     db.execute('PRAGMA user_version = 0')
     db.close()
     store = Store(path)
     assert store.person_by_name('sam') is not None
     store.close()
     assert shape(path)['version'] == {len(MIGRATIONS)}
+
+
+def test_a_running_servers_database_gains_issue_lists_and_is_copied_first(tmp_path: Path) -> None:
+    path = tmp_path / 'e.sqlite3'
+    store = Store(path)
+    store.add_person('sam')
+    store.close()
+    db = sqlite3.connect(path)
+    db.execute('DROP TABLE issue_lists')
+    db.execute('PRAGMA user_version = 2')
+    db.close()
+    store = Store(path)
+    assert store.person_by_name('sam') is not None and store.issue_lists(1) == []
+    store.close()
+    assert 'issue_lists' not in shape(tmp_path / 'e.sqlite3.before-change-3')
 
 
 def test_a_change_that_fails_leaves_nothing_of_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, HTTPException
 
 from ..models import KeyIssued, KeyNewIn, KeyRevoked, Keys, SigningKey, SigningKeyIn
 from ..signing import fingerprint_of, public_key_of
-from ..store import Key
+from ..store import Key, odd_scopes
 from .server import Server
 
 
@@ -33,10 +33,9 @@ def add(app: FastAPI, server: Server) -> None:
     @app.post('/v1/keys', response_model=KeyIssued)
     def issue_key(body: KeyNewIn, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
         scopes = set(body.scopes)
-        if body.kind == 'session' and scopes:
-            raise HTTPException(400, 'a session key has no scopes: it publishes its own sessions and takes their answers')
-        if body.kind == 'client' and 'see' not in scopes:
-            raise HTTPException(400, 'a client key needs see, or see and answer')
+        odd = odd_scopes(body.kind, scopes)
+        if odd is not None:
+            raise HTTPException(400, odd)
         secret = ('dks_' if body.kind == 'session' else 'dkc_') + secrets.token_urlsafe(32)
         expires_at = None if body.expiresInDays is None else store.now() + body.expiresInDays * 86400
         key_id = store.add_key(key.person_id, body.label, body.kind, scopes, secret, expires_at=expires_at)

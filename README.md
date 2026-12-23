@@ -44,6 +44,9 @@ docket page, and a native iPhone app as its clients.
   straight to Claude; the owner's decision goes to the project's sessions.
 - **Notifications** to browsers (Web Push) and to a native iPhone app
   (Apple's push service), each device choosing which items notify it.
+- **Issue lists:** a tool can publish the ids, titles and states of a project's
+  issues, so its person's other programs can show what an id means. Only the
+  newest list is kept, and it is no part of the docket or of any share.
 - **Retention per project,** 30 days by default: settled responses and ended
   sessions are deleted after it, checked hourly.
 - **An audit log** of who did what, with which key.
@@ -78,6 +81,10 @@ uv run eponine key add sam --kind client --scopes see,answer --label "Sam's phon
 uv run eponine key add sam --kind client --scopes see --label Dashboard
 uv run eponine serve
 ```
+
+For issue lists alone, `--scopes lists:publish` makes a key for the tool that
+publishes them and `--scopes lists:read` one for a program that shows them.
+Neither can see the docket, nor do what the other does.
 
 `password` asks for a password twice, without echo (or reads one line from a
 pipe); it is what the docket page signs in with. Each `key add` prints the key once. Put it where it belongs; the server keeps
@@ -325,12 +332,16 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Browser | `GET /v1/signin/oidc` | Off to the provider to sign in; it comes back to `/v1/signin/oidc/callback`, then the docket. |
 | Browser | `POST /v1/signin/access` | Behind Cloudflare Access: checks its token, then the same as signing in. |
 | Any | `GET /v1/me` | Who the key acts for, its kind, scopes and expiry. |
-| Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. A machine running Claude Code gets a session key; an app asks for `kind: client` with `see`, or `see` and `answer`. |
+| Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. A machine running Claude Code gets a session key; an app asks for `kind: client` with `see`, or `see` and `answer`; or for issue lists alone, with `lists:publish` or `lists:read`. |
 | Machine | `POST /v1/device/token` | Poll: `pending`, `denied`, `expired`, or `approved` with the session key, once. |
 | Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only; `showText`, `notifyAt`), unsubscribe. Needs `see`. |
 | Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce`, `asked` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |
 | Client | `PUT /v1/push/apns`, `POST /v1/push/apns/remove` | A native app's device token from Apple (hex; `environment` production or sandbox; `showText`; `notifyAt` and `badge`, each kept when left out). 404 when the server has no Apple push key. Needs `see`. |
 | Client | `GET /v1/keys`, `POST /v1/keys`, `POST /v1/keys/{id}/revoke` | List the person's keys, issue one (shown once), revoke one. Needs `see` and `answer`. |
+| List publisher | `PUT /v1/issue-lists/{project}` | One project's whole issue list, replacing the last: `format` (1), `name`, `asOf` (UTC, when it was last known true), `partial`, and `issues` (`id`, `title`, `state`; at most 5,000, in 1 MiB). `{project}` is an id the tool and its readers share, such as beads' `project_id`. Refused if older than the one here (409) or over five minutes ahead (400). Answers `changed`: false when only `asOf` moved. Needs `lists:publish`. |
+| List publisher | `DELETE /v1/issue-lists/{project}` | Delete a list; answers the same if there is none. One not refreshed for 30 days is deleted too. Backups already made still hold it. Needs `lists:publish`. |
+| List reader | `GET /v1/issue-lists`, `GET /v1/issue-lists/{project}` | The person's lists by project, name and `asOf`; and one whole, with an `ETag` to send back as `If-None-Match` (304 when it is the same). Needs `lists:read`. |
+| List reader | `GET /v1/events` | With a `lists:read` key the stream carries only `issue-list` events, each naming the `project` whose list is new, changed or gone. None is sent when only `asOf` moved, so read again when your copy is over an hour old. |
 | Client | `GET /v1/device/{code}`, `POST /v1/device/decide` | See which machine asks, and approve or refuse it. Needs `answer`. |
 
 ## The message formats
@@ -355,9 +366,10 @@ uv run python -m eponine.schema
 The tests fail while the files are stale. They also check that the server
 and a standard JSON Schema validator reach the same verdict on every example,
 and that what the server really sends in a whole exchange fits the exported
-file. Three rules can't be written in JSON Schema, so only the server checks
+file. Four rules can't be written in JSON Schema, so only the server checks
 them: a tool's `content` and `meta` nest at most 8 levels deep; they hold no
-number too large for JSON to carry; and a queue names each item once.
+number too large for JSON to carry; a queue or an issue list names each id
+once; and a date is a real one.
 
 ## Where things are
 

@@ -288,10 +288,24 @@ def name_browser_keys_as_people_would(db: sqlite3.Connection) -> None:
         db.execute('UPDATE keys SET label = ? WHERE id = ?', (browser_name(label.split(': ', 1)[1]), key_id))
 
 
+def add_issue_lists(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE issue_lists (
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  as_of REAL NOT NULL,
+  body TEXT NOT NULL,
+  content TEXT NOT NULL,
+  received_at REAL NOT NULL,
+  PRIMARY KEY (person_id, project)
+)""")
+
+
 #: Each change, in order: a database's number is how many it has had.
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     as_first_numbered,
     name_browser_keys_as_people_would,
+    add_issue_lists,
 )
 
 

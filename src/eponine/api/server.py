@@ -81,6 +81,21 @@ class Server:
                 raise HTTPException(403, 'this needs a client key that can see')
             return key
 
+        def streaming(key: Annotated[Key, Depends(caller)]) -> Key:
+            if key.kind != 'client' or not key.scopes & {'see', 'lists:read'}:
+                raise HTTPException(403, 'this needs a client key that can see, or that reads issue lists')
+            return key
+
+        def publishing_lists(key: Annotated[Key, Depends(caller)]) -> Key:
+            if key.kind != 'client' or 'lists:publish' not in key.scopes:
+                raise HTTPException(403, 'this needs a key that publishes issue lists')
+            return key
+
+        def reading_lists(key: Annotated[Key, Depends(caller)]) -> Key:
+            if key.kind != 'client' or 'lists:read' not in key.scopes:
+                raise HTTPException(403, 'this needs a key that reads issue lists')
+            return key
+
         def answering(key: Annotated[Key, Depends(caller)]) -> Key:
             if key.kind != 'client' or 'answer' not in key.scopes:
                 raise HTTPException(403, 'this key cannot answer')
@@ -106,6 +121,9 @@ class Server:
         self.caller = caller
         self.as_target = as_target
         self.seeing = seeing
+        self.streaming = streaming
+        self.publishing_lists = publishing_lists
+        self.reading_lists = reading_lists
         self.answering = answering
         self.managing = managing
         self.knock = knock

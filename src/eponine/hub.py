@@ -22,6 +22,15 @@ from typing import Any
 from .models import EVENTS
 
 
+#: Whose streams: a person's, for their docket, or those of their keys that
+#: read issue lists. Kept apart, so nothing of the one can reach the other.
+type Audience = int | tuple[str, int]
+
+
+def lists_of(person_id: int) -> Audience:
+    return ('lists', person_id)
+
+
 def as_sent(event: str, data: dict[str, Any]) -> str:
     """An event as the stream carries it. Its data is checked against the
     event's model first: one whose shape has drifted from what is described
@@ -37,7 +46,7 @@ class Hub:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._targets: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
-        self._streams: dict[int, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[str | None]]]] = {}
+        self._streams: dict[Audience, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[str | None]]]] = {}
 
     def _add(self, where: dict[Any, set[Any]], who: Any, waiter: Any) -> None:
         with self._lock:
@@ -85,28 +94,31 @@ class Hub:
 
     # -- clients streaming a person's events -------------------------------------
 
-    def subscribe(self, person_id: int) -> asyncio.Queue[str | None]:
-        """A person's events from now on. None ends them: see publish."""
+    def subscribe(self, who: Audience) -> asyncio.Queue[str | None]:
+        """Their events from now on. None ends them: see publish."""
         queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=self.BACKLOG)
-        self._add(self._streams, person_id, (asyncio.get_running_loop(), queue))
+        self._add(self._streams, who, (asyncio.get_running_loop(), queue))
         return queue
 
-    def unsubscribe(self, person_id: int, queue: asyncio.Queue[str | None]) -> None:
-        self._discard(self._streams, person_id, (asyncio.get_running_loop(), queue))
+    def unsubscribe(self, who: Audience, queue: asyncio.Queue[str | None]) -> None:
+        self._discard(self._streams, who, (asyncio.get_running_loop(), queue))
 
-    def publish(self, person_id: int, event: str, data: dict[str, Any]) -> None:
-        """One Server-Sent Event to every stream the person has open. A stream
+    def publish(self, who: Audience, event: str, data: dict[str, Any]) -> None:
+        """One Server-Sent Event to every stream they have open. A stream
         too far behind to hold it is ended instead: its client connects again
         and reads everything afresh, rather than go on with something missing."""
         message = as_sent(event, data)
 
         def put(queue: asyncio.Queue[str | None]) -> None:
             if queue.full():
-                self._end(person_id, queue)
+                self._end(who, queue)
             else:
                 queue.put_nowait(message)
 
-        self._tell(self._streams, person_id, put)
+        self._tell(self._streams, who, put)
+
+    def publish_lists(self, person_id: int, data: dict[str, Any]) -> None:
+        self.publish(lists_of(person_id), 'issue-list', data)
 
     def read_again(self, person_id: int) -> None:
         """What this person may see has changed, not just something in it.
@@ -114,8 +126,8 @@ class Hub:
         connects again and reads what they may see now."""
         self._tell(self._streams, person_id, lambda queue: self._end(person_id, queue))
 
-    def _end(self, person_id: int, queue: asyncio.Queue[str | None]) -> None:
-        self.unsubscribe(person_id, queue)
+    def _end(self, who: Audience, queue: asyncio.Queue[str | None]) -> None:
+        self.unsubscribe(who, queue)
         while not queue.empty():
             queue.get_nowait()
         queue.put_nowait(None)

@@ -9,10 +9,14 @@ const KIND_WORDS = {
   session: 'Claude Code on a machine',
   see: 'sees the docket',
   answer: 'sees and answers',
+  'lists:publish': 'publishes issue lists, nothing else',
+  'lists:read': 'reads issue lists, nothing else',
 };
 
 function describeKey(key) {
   if (key.kind === 'session') return KIND_WORDS.session;
+  const lists = key.scopes.find(scope => scope.startsWith('lists:'));
+  if (lists) return KIND_WORDS[lists];
   return key.scopes.includes('answer') ? KIND_WORDS.answer : KIND_WORDS.see;
 }
 
@@ -93,7 +97,7 @@ export async function issueKey() {
   if (!label) return;
   const body = choice === 'session'
     ? { label, kind: 'session', scopes: [] }
-    : { label, kind: 'client', scopes: choice === 'answer' ? ['see', 'answer'] : ['see'] };
+    : { label, kind: 'client', scopes: choice === 'answer' ? ['see', 'answer'] : [choice] };
   if (days) body.expiresInDays = Number(days);
   $('keys-error').textContent = '';
   let made;

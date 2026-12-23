@@ -6,7 +6,7 @@ queue for people, to wherever those people answer them, and back.
     eponine person email NAME EMAIL   (the email Cloudflare Access signs them in as)
     eponine person discord NAME ID|none (their Discord user id, to mention them in a project's channel)
     eponine password NAME         (asks for it; or reads one line from a pipe)
-    eponine key add NAME --kind session|client [--scopes see,answer] --label LABEL
+    eponine key add NAME --kind session|client [--scopes see,answer|lists:publish|lists:read] --label LABEL
     eponine key list NAME
     eponine key revoke ID
     eponine retention NAME ROOT DAYS
@@ -42,14 +42,13 @@ from .access import AccessGate
 from .migrations import DatabaseNotWritable, DatabaseTooNew
 from .oidc import OidcProvider
 from .settings import env, env_name
-from .store import Store
+from .store import Store, odd_scopes
 
 PREFIX = {'session': 'dks_', 'client': 'dkc_'}
 #: The shortest password the server takes.
 MIN_PASSWORD = 12
 #: Away from 8765 and the ports common tools default to, which are often taken.
 DEFAULT_PORT = 7390
-SCOPES = {'see', 'answer'}
 #: How long a stopping server gives open requests to end, in seconds. A page
 #: holds one open for as long as it is shown, and Docker allows ten in all.
 STOP_WITHIN = 3
@@ -159,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     key_add = key.add_parser('add')
     key_add.add_argument('name', help='the person the key acts for')
     key_add.add_argument('--kind', choices=sorted(PREFIX), required=True)
-    key_add.add_argument('--scopes', default='', help='for a client key: see, or see,answer')
+    key_add.add_argument('--scopes', default='', help='for a client key: see, or see,answer; for issue lists alone, lists:publish or lists:read')
     key_add.add_argument('--label', required=True, help='which device or program holds it')
     key.add_parser('list').add_argument('name')
     key.add_parser('revoke').add_argument('id', type=int)
@@ -352,11 +351,9 @@ def admin(store: Store, args: argparse.Namespace) -> int:
         return 0
 
     scopes = {scope for scope in args.scopes.split(',') if scope}
-    if args.kind == 'session' and scopes:
-        print('A session key has no scopes: it publishes its own sessions and takes their answers.', file=sys.stderr)
-        return 1
-    if args.kind == 'client' and (not scopes or not scopes <= SCOPES or ('answer' in scopes and 'see' not in scopes)):
-        print('A client key needs --scopes see, or see,answer.', file=sys.stderr)
+    odd = odd_scopes(args.kind, scopes)
+    if odd is not None:
+        print(f'{odd[0].upper()}{odd[1:]}.', file=sys.stderr)
         return 1
     secret = PREFIX[args.kind] + secrets.token_urlsafe(32)
     key_id = store.add_key(found['id'], args.label, args.kind, scopes, secret)

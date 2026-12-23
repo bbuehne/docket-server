@@ -11,6 +11,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from ..hub import lists_of
 from ..models import API, Hello, Muted, MuteIn, Targets
 from ..store import Key, project_of, same_project
 from .server import Server
@@ -31,10 +32,13 @@ def add(app: FastAPI, server: Server) -> None:
     @app.get('/v1/events')
     async def events(
         request: Request,
-        key: Annotated[Key, Depends(seeing)],
+        key: Annotated[Key, Depends(server.streaming)],
         maxSeconds: Annotated[float | None, Query(gt=0)] = None,
     ) -> StreamingResponse:
-        queue = hub.subscribe(key.person_id)
+        # A key for issue lists hears of those alone: the docket's events are
+        # never put on its stream.
+        whose = key.person_id if 'see' in key.scopes else lists_of(key.person_id)
+        queue = hub.subscribe(whose)
 
         async def stream() -> AsyncIterator[str]:
             began = time.monotonic()
@@ -59,7 +63,7 @@ def add(app: FastAPI, server: Server) -> None:
                         return
                     yield message
             finally:
-                hub.unsubscribe(key.person_id, queue)
+                hub.unsubscribe(whose, queue)
 
         return StreamingResponse(stream(), media_type='text/event-stream',
                                  headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
