@@ -167,6 +167,21 @@ def test_a_machine_is_let_in_from_the_connect_page(page, live: Live) -> None:
     assert got['status'] == 'approved' and got['key'].startswith('dks_')
 
 
+def test_a_key_for_issue_lists_is_named_for_all_it_can_do(page, live: Live) -> None:
+    sign_in(page, live, '/docket/keys')
+    page.get_by_label('Name it for where it goes').fill('Tracker')
+    page.get_by_label('What it is for').select_option('lists:publish')
+    page.get_by_role('button', name='Issue').click()
+    page.get_by_text('Copy this key now').wait_for()
+    page.locator('.key-row', has_text='Tracker').get_by_text('publishes issue lists, nothing else').wait_for()
+    assert [row['scopes'] for row in live.store.keys_of(1) if row['label'] == 'Tracker'] == ['lists:publish']
+
+    with httpx2.Client(base_url=live.url) as http:
+        started = http.post('/v1/device', json={'label': 'Editor', 'kind': 'client', 'scopes': ['lists:read']}).json()
+    page.goto(f"{live.url}/docket/connect?code={started['userCode']}")
+    page.get_by_text("It may read the lists of your projects' issues, and nothing else.").wait_for()
+
+
 def test_one_answer_at_a_time_and_the_header_says_whose_docket(page, live: Live) -> None:
     target = queue(live, question())
     sign_in(page, live)
