@@ -182,10 +182,13 @@ def test_a_lists_reader_hears_of_lists_and_nothing_of_the_docket(server: Server)
     opened = {who: threading.Event() for who in heard}
 
     def listen(who: str) -> None:
-        with httpx2.stream('GET', server.url + '/v1/events', headers=server.as_(who), timeout=15) as stream:
-            for line in stream.iter_lines():
-                heard[who].append(line)
-                opened[who].set()
+        try:
+            with httpx2.stream('GET', server.url + '/v1/events', headers=server.as_(who), timeout=15) as stream:
+                for line in stream.iter_lines():
+                    heard[who].append(line)
+                    opened[who].set()
+        except httpx2.HTTPError:
+            pass  # Quiet once the test is over: what it heard is checked below.
 
     for who in heard:
         threading.Thread(target=listen, args=(who,), daemon=True).start()

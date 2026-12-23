@@ -10,8 +10,9 @@ a certificate of its own (`--tls-cert`, `--tls-key`), or you tell it that only
 a proxy or tunnel that encrypts can reach it (`--behind-proxy`).
 
 **Status of each recipe.** The Cloudflare Tunnel and Access recipe is in
-daily use. The others are written but not yet run end to end; each says what
-has been checked.
+daily use. The Caddy and local network recipes have been run whole in a test
+network, but not on a public name or with a phone. The Tailscale one hasn't
+been run. Each says what has been checked.
 
 ## Running it
 
@@ -202,9 +203,7 @@ server, and Tailscale gives it an HTTPS name and certificate.
 
 Tailscale Serve forwards from the machine itself, so the server's default of
 listening on `127.0.0.1` is right (Tailscale's own advice for a service
-behind Serve), and no `--behind-proxy` is needed. Every caller then arrives
-from the machine itself, so the limits on failed sign-ins are shared by all
-your devices; on a tailnet of your own that is fine.
+behind Serve), and no `--behind-proxy` is needed.
 
 *Not yet checked.*
 
@@ -221,14 +220,23 @@ docket.example.com {
 }
 ```
 
-Run the server on `127.0.0.1:7390`. If the proxy runs elsewhere than the
-server (another container, another machine), run the server with
+Run the server on `127.0.0.1:7390`, on the same machine as Caddy; it takes
+each caller's address from Caddy. If the proxy runs elsewhere than the
+server (another container, another machine), put the server's address in place
+of `127.0.0.1` in the `Caddyfile`, run the server with
 `--behind-proxy` and make sure nothing but the proxy can reach its port: with
 it, the server takes the last address in `X-Forwarded-For`, the one the proxy
 added, as each caller's, for its limits on sign-in attempts. A caller who
 could reach the server directly could name any address.
 
-*Not yet checked.*
+*Checked:* in containers, with Caddy 2 beside the server and apart from it.
+Caddy got its certificate by itself, from a test certificate authority (Let's
+Encrypt's Pebble), and sent plain HTTP on to HTTPS. Signing in worked in a
+browser, a question reached the event stream at once, an answer woke a waiting
+session, and an empty wait of 90 seconds came back whole. A caller guessing
+passwords was cut off, even when it sent a false `X-Forwarded-For`, and a
+second caller was not. Not checked: a public name with a certificate from Let's
+Encrypt itself.
 
 ### Local network only, for one person at home
 
@@ -244,7 +252,9 @@ the clear, so the server gets a certificate your devices trust:
    `serve --host 0.0.0.0 --tls-cert docket.home+1.pem --tls-key docket.home+1-key.pem`
 4. Open `https://192.168.1.20:7390/docket` on the phone.
 
-*Not yet checked.*
+*Checked:* in containers, with a certificate made by mkcert: a program that
+trusts mkcert's root connects by the server's name, and the same calls work as
+for Caddy above. Not checked: installing the root on a phone.
 
 ## Notifications to a native iPhone or iPad app
 

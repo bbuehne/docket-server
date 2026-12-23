@@ -14,6 +14,11 @@ version running, and `formats`, which changes whenever a message does.
   issues, and its person's other programs can read them: `/v1/issue-lists`. Two
   new kinds of key, `lists:publish` and `lists:read`, do that and nothing else.
 
+### Fixed
+
+- A container serving with a certificate of its own was reported "unhealthy"
+  while it worked.
+
 ## 0.2.0 (2026-12-23)
 
 The first numbered release since the project was named Eponine, and the first

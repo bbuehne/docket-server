@@ -38,7 +38,9 @@ def address_of(request: Request, behind_proxy: bool = False, cloudflare: bool = 
     can't write is believed: Cloudflare's own when requests come through
     Cloudflare; else the last address in X-Forwarded-For, which the proxy
     itself added after whatever the caller sent. Either only from this machine,
-    or when the server is told it is behind a proxy."""
+    or when the server is told it is behind a proxy. (For a proxy on this
+    machine uvicorn has already put the address it forwards in
+    `request.client`.)"""
     direct = request.client.host if request.client is not None else 'unknown'
     named = None
     if cloudflare and (behind_proxy or is_loopback_address(direct)):

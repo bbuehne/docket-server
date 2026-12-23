@@ -14,6 +14,7 @@ import httpx2
 import pytest
 import uvicorn
 
+from eponine.api.signin import SIGN_IN_FAILURES
 from eponine.app import create_app
 from eponine.store import Store
 from test_server import make_key, question
@@ -179,3 +180,16 @@ def test_a_decision_taken_by_a_dropped_connection_is_offered_again(server: Serve
     assert seen.json() == {'seen': 1}
     time.sleep(1.2)
     assert poll() == []
+
+
+def test_a_proxy_on_this_machine_names_each_caller(server: Server) -> None:
+    """Without --behind-proxy: the web server itself takes the address that a
+    proxy on this machine forwards, so one caller's guesses don't lock out
+    everyone who comes through it."""
+    def guess(address: str, n: int) -> int:
+        return httpx2.post(server.url + '/v1/signin', json={'name': f'{address}-{n}', 'password': 'wrong'},
+                           headers={'X-Forwarded-For': f'198.51.100.{n}, {address}'}, timeout=15).status_code
+
+    codes = [guess('203.0.113.7', n) for n in range(SIGN_IN_FAILURES + 1)]
+    assert codes == [401] * SIGN_IN_FAILURES + [429]
+    assert guess('203.0.113.8', 0) == 401

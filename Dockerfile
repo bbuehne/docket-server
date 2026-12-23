@@ -35,8 +35,10 @@ USER eponine
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 7390
+# Over HTTPS when it has a certificate of its own: whose name that is doesn't
+# matter here, only that the server answers.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7390/v1/health', timeout=4)"]
+  CMD ["python", "-c", "import ssl, urllib.request as web\ntry: web.urlopen('http://127.0.0.1:7390/v1/health', timeout=2)\nexcept OSError: web.urlopen('https://127.0.0.1:7390/v1/health', timeout=2, context=ssl._create_unverified_context())"]
 # Inside the container the server listens on every address, which is only
 # safe because nothing but a proxy or tunnel can reach it: compose.yaml
 # publishes the port to 127.0.0.1 alone. --behind-proxy says so.
