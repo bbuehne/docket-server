@@ -197,3 +197,32 @@ def test_the_server_backs_itself_up_once_a_day(tmp_path: Path, monkeypatch: pyte
             time.sleep(0.02)
         time.sleep(0.3)
     assert len(list(folder.glob('eponine-*.sqlite3'))) == 1, 'one a day, however often it looks'
+
+
+# -- a queue that can't be taken -------------------------------------------------------
+
+
+def test_a_queue_that_fails_part_way_leaves_the_one_before_it(world: World) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question(), question('q2', 'Which port?'))
+    store: Store = world.http.app.state.store  # type: ignore[attr-defined]
+    store._db.execute("CREATE TRIGGER disk_full BEFORE INSERT ON items WHEN NEW.id = 'q4'"
+                      " BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+    with pytest.raises(sqlite3.Error):
+        store.replace_items(target, [question('q3', 'A new one'), question('q4', 'Another')])
+    assert [item['id'] for item in store.items_of(target)] == ['q1', 'q2']
+
+    # And the next one is taken as if nothing had happened.
+    store._db.execute('DROP TRIGGER disk_full')
+    send_queue(world, target, question('q3', 'A new one'))
+    assert [item['id'] for item in store.items_of(target)] == ['q3']
+
+
+def test_a_queue_naming_one_item_twice_is_refused_in_words(world: World) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question())
+    twice = world.http.put(f'/v1/targets/{target}/items', headers=world.as_('session'),
+                           json={'items': [question('q2', 'One'), question('q2', 'Another')]})
+    assert twice.status_code == 422 and 'q2' in twice.text
+    store: Store = world.http.app.state.store  # type: ignore[attr-defined]
+    assert [item['id'] for item in store.items_of(target)] == ['q1']

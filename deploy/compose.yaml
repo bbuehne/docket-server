@@ -1,0 +1,38 @@
+# Eponine from its published image: this file is all you need.
+#
+#   mkdir eponine && cd eponine
+#   curl -O https://raw.githubusercontent.com/bbuehne/eponine/main/deploy/compose.yaml
+#   docker compose up -d
+#   docker compose exec eponine eponine person add sam
+#   docker compose exec eponine eponine password sam
+#
+# Then open http://127.0.0.1:7390/docket on this machine. The port is
+# published to 127.0.0.1 only: to reach it from a phone, put a tunnel or a
+# proxy that encrypts in front of it (docs/self-hosting.md in the repository).
+#
+# Settings (EPONINE_CLOUDFLARE and the rest) go in a .env file beside this one.
+# To upgrade: docker compose pull && docker compose up -d
+
+services:
+  eponine:
+    # Fixes to 0.2 arrive with `docker compose pull`. Moving to the next
+    # version is up to you: change the number, once CHANGELOG.md says how.
+    image: ghcr.io/bbuehne/eponine:0.2
+    restart: unless-stopped
+    # Room to spare for normal use, and a bound on what trouble can take.
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+    ports:
+      - "127.0.0.1:7390:7390"
+    volumes:
+      - eponine-data:/data
+    environment:
+      # Set to 1 behind a Cloudflare Tunnel without Access (Access implies it).
+      EPONINE_CLOUDFLARE: ${EPONINE_CLOUDFLARE:-}
+      EPONINE_ACCESS_TEAM: ${EPONINE_ACCESS_TEAM:-}
+      EPONINE_ACCESS_AUD: ${EPONINE_ACCESS_AUD:-}
+
+volumes:
+  eponine-data:

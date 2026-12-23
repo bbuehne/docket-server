@@ -29,13 +29,17 @@ database is `~/.eponine/eponine.sqlite3` (`--db`, or `EPONINE_DB`).
 
 ### As a container
 
+From the ready-made image, with only
+[`deploy/compose.yaml`](../deploy/compose.yaml) in a folder of its own, or
+built from a clone of this repository with the `compose.yaml` at its root:
+
 ```
 docker compose up -d
 docker compose exec eponine eponine person add sam
 docker compose exec eponine eponine password sam
 ```
 
-`compose.yaml` publishes the port to `127.0.0.1:7390` only, and keeps the
+Either file publishes the port to `127.0.0.1:7390` only, and keeps the
 database on the `eponine-data` volume. Inside the container the server listens
 on every address with `--behind-proxy`, which is safe only because of that
 publishing: don't change it to `7390:7390`, which would serve plain HTTP to
@@ -84,8 +88,8 @@ that is itself down warns of nothing.
 ### Restoring a backup
 
 This replaces the server's database with a copy. On a new machine, first put
-the settings files back, then run `docker compose up -d --build` once to make
-the volume. The old database is kept, in a `/data/replaced-...` folder:
+the settings files back, then run `docker compose up -d` once to make the
+volume. The old database is kept, in a `/data/replaced-...` folder:
 
 ```
 docker compose stop
@@ -103,6 +107,11 @@ place, and start again. Keys, passwords and devices work as they did when the
 copy was made; whatever was answered since is lost.
 
 ### Upgrading
+
+Read [CHANGELOG.md](../CHANGELOG.md) first. With the ready-made image,
+`docker compose pull && docker compose up -d` brings fixes to the version the
+file names; for a newer one, change the number in it. From a clone, `git pull`
+and `docker compose up -d --build`.
 
 Start the new version: it changes the database as it needs to, once, having
 first copied it beside itself (`eponine.sqlite3.before-change-3`, say). To go

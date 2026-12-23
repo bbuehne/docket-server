@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call: # by a release, before anything is published
   schedule:
     # A new vulnerability in a dependency needs no push to matter.
     - cron: "17 6 * * 1"

@@ -37,9 +37,18 @@ export function credentialsOf() {
     : { headers: {}, credentials: 'same-origin' };
 }
 
+// A browser says only "Failed to fetch" when there is no server to answer.
+async function reach(path, how) {
+  try {
+    return await fetch(path, how);
+  } catch {
+    throw new Error("The server can't be reached just now. Try again once this page says Live.");
+  }
+}
+
 export async function call(method, path, body, quiet) {
   const how = credentialsOf();
-  const answer = await fetch(path, {
+  const answer = await reach(path, {
     method,
     headers: {
       ...how.headers,

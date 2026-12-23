@@ -122,8 +122,18 @@ class ItemIn(Strict):
     meta: Json = Field(default_factory=dict)
 
 
+def _each_once(items: list[ItemIn]) -> list[ItemIn]:
+    seen: set[str] = set()
+    for item in items:
+        if item.id in seen:
+            raise ValueError(f'{item.id} is in the queue twice')
+        seen.add(item.id)
+    return items
+
+
 class QueueIn(Strict):
-    items: Annotated[list[ItemIn], Field(max_length=500)]
+    #: Each id once. JSON Schema can't say this; the server checks it.
+    items: Annotated[list[ItemIn], Field(max_length=500), AfterValidator(_each_once)]
 
 
 class MuteIn(Strict):

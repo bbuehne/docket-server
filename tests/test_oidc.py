@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from eponine import main
 from eponine.app import create_app
-from eponine.oidc import STATE_LIFETIME, OidcProvider
+from eponine.oidc import STATE_LIFETIME, OidcProvider, OidcUnavailable
 
 ISSUER = 'https://idp.example.com'
 CLIENT = 'docket-client'
@@ -138,6 +138,22 @@ def test_a_provider_that_names_another_issuer_is_not_used(setup) -> None:
     fake.issuer = 'https://evil.example.com'
     provider._discovery = None
     assert http.get('/v1/signin/oidc', follow_redirects=False).headers['location'] == '/docket?signin=provider-unavailable'
+
+
+@pytest.mark.parametrize('when', ['leaving', 'coming back'])
+def test_a_provider_that_cannot_be_reached_is_said_so(setup, when: str) -> None:
+    http, fake, provider = setup
+    query = leave_for_provider(http, fake) if when == 'coming back' else {}
+
+    def unreachable(url: str, form: dict[str, str] | None = None) -> dict[str, Any]:
+        raise OidcUnavailable('no route to host')
+
+    provider._discovery = None
+    provider.fetch = unreachable
+    answer = (come_back(http, query['state']) if when == 'coming back'
+              else http.get('/v1/signin/oidc', follow_redirects=False))
+    assert answer.headers['location'] == '/docket?signin=provider-unavailable'
+    assert 'set-cookie' not in answer.headers
 
 
 def test_without_a_provider_there_is_no_such_sign_in(tmp_path) -> None:

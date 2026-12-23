@@ -1,0 +1,40 @@
+# Changelog
+
+Versions are `major.minor.patch`. Until 1.0, a new minor version may change
+how the server is set up or run, and says so here; a patch only mends. The
+calls under `/v1/` keep working for existing clients throughout: a field may be
+added, never removed or given another meaning. `GET /v1/health` gives the
+version running, and `formats`, which changes whenever a message does.
+
+## 0.2.0 (2026-12-23)
+
+The first numbered release since the project was named Eponine, and the first
+with a ready-made image.
+
+### Added
+
+- **A ready-made image** for x86-64 and ARM, `ghcr.io/bbuehne/eponine`, and one
+  file to start it with: `deploy/compose.yaml`.
+- **Signatures cover the question's own words** (`asked`), so a session can
+  tell that the person was shown what it asked. Worked examples for other
+  clients are in `schema/v1/signing-vectors.json`. Clients that don't send it
+  keep working.
+- Sharing a project with a person or a team, stakeholder questions, notices to
+  a Discord channel, native iPhone notifications, sign-in through Cloudflare
+  Access or an OpenID Connect provider, and signing a machine in by code.
+- Daily backups, and a notification when they stop.
+- Database changes are numbered, and the database is copied before each.
+
+### Changed
+
+- **docket-server is now Eponine.** Old settings and database names are still
+  read; docs/self-hosting.md says how to move a container's data across.
+- A queue that names one item twice, or holds a number JSON can't carry (such
+  as NaN), is refused with the reason. Such a number used to stop its person's
+  whole list from loading.
+- A refused message no longer repeats what was sent.
+- The page says so in words when it can't reach the server.
+
+## 0.1.0 (2026-12-18)
+
+The first version, as docket-server.

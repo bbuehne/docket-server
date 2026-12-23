@@ -13,6 +13,7 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,8 @@ from .api import (
 from .api.server import Server
 from .backup import backup, is_due, warn_if_late
 
-VERSION = '0.1.0'
+#: As pyproject.toml says it, the one place it is written.
+VERSION = version('eponine')
 
 log = logging.getLogger(__name__)
 

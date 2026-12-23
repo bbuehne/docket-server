@@ -34,9 +34,31 @@ PASSWORD = 'correct horse battery'
 
 @dataclass
 class Live:
-    url: str
-    store: Store
-    session_key: str
+    db: Path
+    port: int
+    session_key: str = ''
+
+    def start(self) -> None:
+        app = create_app(self.db)
+        self.store: Store = app.state.store
+        self.server = uvicorn.Server(uvicorn.Config(
+            app, host='127.0.0.1', port=self.port, log_level='critical',
+            # As `eponine serve` does, so a page left open doesn't hold it up.
+            timeout_graceful_shutdown=1))
+        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        self.thread.start()
+        for _ in range(100):
+            if self.server.started:
+                break
+            time.sleep(0.05)
+
+    def stop(self) -> None:
+        self.server.should_exit = True
+        self.thread.join(timeout=5)
+
+    @property
+    def url(self) -> str:
+        return f'http://127.0.0.1:{self.port}'
 
     def as_session(self) -> dict[str, str]:
         return {'Authorization': f'Bearer {self.session_key}'}
@@ -50,23 +72,14 @@ def free_port() -> int:
 
 @pytest.fixture
 def live(tmp_path: Path) -> Iterator[Live]:
-    app = create_app(tmp_path / 'docket.sqlite3')
-    store: Store = app.state.store
-    barry = store.add_person('barry')
-    store.set_password(barry, PASSWORD)
-    session_key = 'dks_' + secrets.token_urlsafe(16)
-    store.add_key(barry, 'test session', 'session', set(), session_key)
-    port = free_port()
-    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    for _ in range(100):
-        if server.started:
-            break
-        time.sleep(0.05)
-    yield Live(f'http://127.0.0.1:{port}', store, session_key)
-    server.should_exit = True
-    thread.join(timeout=5)
+    server = Live(tmp_path / 'docket.sqlite3', free_port())
+    server.start()
+    barry = server.store.add_person('barry')
+    server.store.set_password(barry, PASSWORD)
+    server.session_key = 'dks_' + secrets.token_urlsafe(16)
+    server.store.add_key(barry, 'test session', 'session', set(), server.session_key)
+    yield server
+    server.stop()
 
 
 def queue(live: Live, *items: dict) -> str:
@@ -378,6 +391,26 @@ def test_an_answer_given_at_once_waits_to_be_signed(page, live: Live) -> None:
     page.get_by_text('You: Spaces').wait_for()
     [given] = take(live, target)
     assert given['signature'] is not None
+
+
+def test_a_server_that_goes_away_and_comes_back(page, live: Live) -> None:
+    target = queue(live, question())
+    sign_in(page, live)
+    page.get_by_text('Live', exact=True).wait_for()
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
+
+    live.stop()
+    page.get_by_text('Reconnecting in').wait_for()
+    page.get_by_role('button', name='Spaces').click()
+    page.get_by_text("The server can't be reached just now.").wait_for()
+    assert page.get_by_role('button', name='Spaces').is_enabled(), 'it can be tried again'
+
+    live.start()
+    page.get_by_text('Live', exact=True).wait_for()
+    page.get_by_role('button', name='Spaces').click()
+    page.get_by_text('You: Spaces').wait_for()
+    [given] = take(live, target)
+    assert given['body']['choices'] == ['Spaces'], 'sent once'
 
 
 def test_a_link_to_an_item_opens_it_past_the_filters(page, live: Live) -> None:

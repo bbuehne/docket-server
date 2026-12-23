@@ -126,9 +126,10 @@ def outcome(world: World, target: str, response: str, accepted: bool, **extra: o
 
 
 def test_every_call_but_health_needs_a_key_of_the_right_kind(world: World) -> None:
+    from eponine.app import VERSION
     from eponine.schema import formats
 
-    assert world.http.get('/v1/health').json() == {'ok': True, 'api': 1, 'version': '0.1.0', 'formats': formats()}
+    assert world.http.get('/v1/health').json() == {'ok': True, 'api': 1, 'version': VERSION, 'formats': formats()}
     assert world.http.get('/v1/targets').status_code == 401
     assert world.http.get('/v1/targets', headers={'Authorization': 'Bearer dkc_nope'}).status_code == 401
     # A session key can't act as a client, nor a client as a session.

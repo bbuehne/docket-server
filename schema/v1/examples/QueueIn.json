@@ -101,6 +101,16 @@
             "content": { "deep": [[[[[[[["end"]]]]]]]] } }
         ]
       }
+    },
+    {
+      "why": "One item twice",
+      "serverOnly": "JSON Schema cannot compare the ids of two items: only the server refuses this",
+      "message": {
+        "items": [
+          { "id": "q1", "kind": "question", "title": "One", "status": "open" },
+          { "id": "q1", "kind": "question", "title": "Another", "status": "open" }
+        ]
+      }
     }
   ]
 }

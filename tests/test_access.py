@@ -115,6 +115,16 @@ def test_access_signs_in_nobody_without_a_good_token_and_a_known_email(http: Tes
     assert access_sign_in(http, token(), Origin='https://evil.example').status_code == 403
 
 
+def test_access_being_unreachable_is_said_so_and_signs_nobody_in(tmp_path) -> None:
+    def unreachable(_token: str) -> Any:
+        raise jwt.PyJWKClientConnectionError('no route to host')
+
+    with TestClient(create_app(tmp_path / 'docket.sqlite3', access=gate(unreachable))) as client:
+        answer = access_sign_in(client, token())
+        assert answer.status_code == 503 and 'try again shortly' in answer.json()['detail']
+        assert 'set-cookie' not in answer.headers
+
+
 def test_without_access_set_up_the_call_is_not_there(tmp_path) -> None:
     with TestClient(create_app(tmp_path / 'docket.sqlite3')) as client:
         assert access_sign_in(client, token()).status_code == 404

@@ -54,7 +54,20 @@ docket page, and a native iPhone app as its clients.
 
 ## Running it
 
-It needs [uv](https://docs.astral.sh/uv/).
+The quickest way is the ready-made image, with Docker:
+
+```
+mkdir eponine && cd eponine
+curl -O https://raw.githubusercontent.com/bbuehne/eponine/main/deploy/compose.yaml
+docker compose up -d
+docker compose exec eponine eponine person add sam
+docker compose exec eponine eponine password sam
+```
+
+Then open `http://127.0.0.1:7390/docket` on that machine and sign in as `sam`.
+[CHANGELOG.md](CHANGELOG.md) says what each version changes.
+
+From the code, it needs [uv](https://docs.astral.sh/uv/).
 
 ```
 uv sync
@@ -74,7 +87,7 @@ only its hash. `key list` and `key revoke` manage them, and
 The database is `~/.eponine/eponine.sqlite3` (or `~/.docket-server/docket.sqlite3`
 where one was made before the rename), or `--db PATH`, or the `EPONINE_DB`
 variable. Every setting is an `EPONINE_...` variable; its name from before the
-rename, `EPONINE_...`, is still read when the new one isn't set.
+rename, `DOCKET_...`, is still read when the new one isn't set.
 
 `serve` listens on `127.0.0.1:7390`; `--port` or the `EPONINE_PORT`
 variable changes the port, and a port already in use is refused in words. It
@@ -342,8 +355,9 @@ uv run python -m eponine.schema
 The tests fail while the files are stale. They also check that the server
 and a standard JSON Schema validator reach the same verdict on every example,
 and that what the server really sends in a whole exchange fits the exported
-file. One rule can't be written in JSON Schema, so only the server checks it:
-a tool's `content` and `meta` nest at most 8 levels deep.
+file. Three rules can't be written in JSON Schema, so only the server checks
+them: a tool's `content` and `meta` nest at most 8 levels deep; they hold no
+number too large for JSON to carry; and a queue names each item once.
 
 ## Where things are
 
@@ -365,6 +379,16 @@ The browser tests drive the docket page in Playwright's Chromium against a
 real server on a free port; without the browser installed they are skipped.
 Deprecation warnings fail the tests. All of it, and a check of the
 dependencies for known vulnerabilities, runs on GitHub for every push.
+
+## Releasing
+
+Set the version in `pyproject.toml`, run `uv lock`, give it a part of its own
+at the top of `CHANGELOG.md`, and match the image in `deploy/compose.yaml` when
+the minor version changes. Once that is on `main`, push a tag named for it
+(`git push origin v0.2.0`): GitHub runs every check, publishes the image for
+x86-64 and ARM, and makes the release.
+
+To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## Not done yet
 
