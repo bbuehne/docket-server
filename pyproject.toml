@@ -1,6 +1,6 @@
 [project]
 name = "eponine"
-version = "0.2.0"
+version = "0.3.0"
 description = "A server that relays questions from Claude Code sessions and other tools to the people who answer them"
 readme = "README.md"
 license = "MIT"

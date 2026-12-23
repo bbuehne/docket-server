@@ -6,7 +6,9 @@ calls under `/v1/` keep working for existing clients throughout: a field may be
 added, never removed or given another meaning. `GET /v1/health` gives the
 version running, and `formats`, which changes whenever a message does.
 
-## Not yet released
+## 0.3.0 (2026-12-23)
+
+Upgrading changes the database once (to change 3), having first copied it.
 
 ### Added
 
@@ -18,6 +20,12 @@ version running, and `formats`, which changes whenever a message does.
 
 - A container serving with a certificate of its own was reported "unhealthy"
   while it worked.
+
+### Changed
+
+- The hosting guide says what was run for Caddy and for a home network, and
+  what wasn't.
+- Dependencies updated.
 
 ## 0.2.0 (2026-12-23)
 
