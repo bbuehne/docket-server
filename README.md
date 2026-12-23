@@ -188,9 +188,20 @@ P-256 key it can't export, registers the public half, and shows its
 fingerprint on `/docket/keys`; the server checks each signature and relays
 the signed text and signature untouched. A session approves each device's
 fingerprint (in CC-Docket's pane), after which a server can relay answers but
-not forge them. The signature covers the answer and which question it is for (its
-id and revision), not yet the question's words: a dishonest server could still
-show a device different words from those the session asked. A session learns of a new device as soon as it registers
+not forge them.
+
+The signature also covers the question's own words, as `asked`: a digest of the
+item's kind, title and content as the device showed them. The session compares
+it with what it asked, so an answer to other words than its own is found out.
+Two limits. What stands beside a question (a tool's recommendation, say, sent
+in `meta`) isn't covered. And the page is itself served by the server, so this
+protects against a dishonest server only for a client that didn't come from
+it, such as an installed app; for the page it catches mistakes and tampering
+along the way. A session that finds no `asked` in an answer is hearing from a
+client that doesn't send one yet. To write a client, start from the worked
+examples in `schema/v1/signing-vectors.json`.
+
+A session learns of a new device as soon as it registers
 (`GET /v1/devices`, and `devicesAt` on its replies), so it can be trusted
 before any answer is spent on it. An answer from a device not yet trusted is
 held, not refused: the page shows it as waiting for the device to be trusted
@@ -304,7 +315,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Machine | `POST /v1/device` | Start a device code: `deviceCode` (kept), `userCode` (shown), where to type it. A machine running Claude Code gets a session key; an app asks for `kind: client` with `see`, or `see` and `answer`. |
 | Machine | `POST /v1/device/token` | Poll: `pending`, `denied`, `expired`, or `approved` with the session key, once. |
 | Client | `GET /v1/push/key`, `PUT /v1/push/subscription`, `POST /v1/push/unsubscribe` | Notifications to this device: the server's VAPID key, subscribe (to a browser push service only; `showText`, `notifyAt`), unsubscribe. Needs `see`. |
-| Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |
+| Client | `GET /v1/signing-key`, `PUT /v1/signing-key` | This device's public signing key, by fingerprint. A response may then carry `nonce`, `asked` and `signature`, checked here and relayed as `signed` and `signature`. Needs `answer`. |
 | Client | `PUT /v1/push/apns`, `POST /v1/push/apns/remove` | A native app's device token from Apple (hex; `environment` production or sandbox; `showText`; `notifyAt` and `badge`, each kept when left out). 404 when the server has no Apple push key. Needs `see`. |
 | Client | `GET /v1/keys`, `POST /v1/keys`, `POST /v1/keys/{id}/revoke` | List the person's keys, issue one (shown once), revoke one. Needs `see` and `answer`. |
 | Client | `GET /v1/device/{code}`, `POST /v1/device/decide` | See which machine asks, and approve or refuse it. Needs `answer`. |

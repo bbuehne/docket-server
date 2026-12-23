@@ -11,6 +11,11 @@ them itself against keys its person approved there, on first sight of each
 What is signed is the text `signed_text` makes: the response's own fields as
 JSON, keys sorted, no spaces, UTF-8. A client must make the same bytes. It
 carries a nonce, so a session can refuse the same signed answer twice.
+
+It may also carry `asked`: a digest of the question as the device showed it
+(`asked_digest`). The session compares that with its own question, so a server
+that showed the person other words is found out. The files under `schema/`
+hold worked examples of both, for clients in other languages.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ import hashlib
 import json
 from typing import Any
 
+import rfc8785
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -61,9 +67,35 @@ def _as_javascript_writes(value: Any) -> Any:
     return value
 
 
+def _as_javascript_reads(value: Any) -> Any:
+    """A whole number too large for JavaScript to hold exactly, as the nearest
+    one it can: that is what a device was given to show."""
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) >= 2**53:
+        return float(value)
+    if isinstance(value, list):
+        return [_as_javascript_reads(one) for one in value]
+    if isinstance(value, dict):
+        return {name: _as_javascript_reads(one) for name, one in value.items()}
+    return value
+
+
+def asked_text(item: dict[str, Any]) -> bytes:
+    """The words a person answers, in JSON's one canonical form (RFC 8785):
+    the item's kind, title and content, which are what its revision counts."""
+    words = {'kind': item['kind'], 'title': item['title'], 'content': item.get('content') or {}}
+    return rfc8785.dumps(_as_javascript_reads(words))
+
+
+def asked_digest(item: dict[str, Any]) -> str:
+    return hashlib.sha256(asked_text(item)).hexdigest()
+
+
 def signed_text(target: str, item: str, fields: dict[str, Any]) -> str:
     material = {'target': target, 'item': item, **{name: _as_javascript_writes(fields.get(name))
                                                     for name in SIGNED_FIELDS if name not in ('target', 'item')}}
+    if fields.get('asked') is not None:
+        # Only when there is one: a device that doesn't send it signs as before.
+        material['asked'] = fields['asked']
     return json.dumps(material, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 
 

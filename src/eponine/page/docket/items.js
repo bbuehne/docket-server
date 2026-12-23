@@ -48,7 +48,7 @@ export async function respond(target, item, action, extra) {
       client: CLIENT,
       sentAt: Date.now() / 1000,
       ...extra,
-    });
+    }, item);
     const response = await call('POST', `/v1/targets/${encodeURIComponent(target.id)}/items/${encodeURIComponent(item.id)}/responses`, body);
     fromReply(response);
     if (action === 'answer' || action === 'finish') state.drafts.delete(key);

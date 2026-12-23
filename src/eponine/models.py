@@ -18,6 +18,7 @@ ECMAScript.
 
 from __future__ import annotations
 
+import sys
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -48,15 +49,20 @@ def _name(max_length: int) -> Any:
     return Field(pattern=NAME_PATTERN, min_length=1, max_length=max_length)
 
 
-def _depth(value: Any, at: int = 0) -> Any:
+def _plain(value: Any, at: int = 0) -> Any:
+    """Not nested too deeply, and holding only numbers every reader of JSON
+    can hold: Python reads NaN, Infinity and 1e999, but could never write them
+    in a reply, so one would stop its person's whole list from loading."""
     if at > MAX_DEPTH:
         raise ValueError('nested too deeply')
+    if isinstance(value, int | float) and not abs(value) <= sys.float_info.max:
+        raise ValueError('a number JSON cannot carry')
     if isinstance(value, list):
         for one in value:
-            _depth(one, at + 1)
+            _plain(one, at + 1)
     elif isinstance(value, dict):
         for one in value.values():
-            _depth(one, at + 1)
+            _plain(one, at + 1)
     return value
 
 
@@ -67,11 +73,11 @@ type JsonValue = (
     | list[JsonValue]
     | dict[Annotated[str, _line(200)], JsonValue]
 )
-Json = Annotated[dict[Annotated[str, _line(200)], JsonValue], AfterValidator(_depth)]
+Json = Annotated[dict[Annotated[str, _line(200)], JsonValue], AfterValidator(_plain)]
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra='forbid')
+    model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
 
 
 # -- what a target sends ---------------------------------------------------------
@@ -177,6 +183,10 @@ class RespondIn(Strict):
     #: With a signature: a value of the device's choosing, used once, so a
     #: session can refuse a signed answer sent to it twice.
     nonce: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{16,64}$')] | None = None
+    #: The SHA-256, in hex, of the item's kind, title and content as this
+    #: device showed them, as canonical JSON (RFC 8785). Covered by the
+    #: signature, so the session can check it was its own question.
+    asked: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = None
     signature: Signature | None = None
 
 
@@ -197,6 +207,10 @@ class ResolveIn(Strict):
     decision: Literal['send', 'dismiss']
     sentAt: float | None = None
     nonce: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{16,64}$')] | None = None
+    #: The SHA-256, in hex, of the item's kind, title and content as the
+    #: device shows them now, as canonical JSON (RFC 8785). Covered by the
+    #: signature, so the session can check it was its own question.
+    asked: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = None
     signature: Signature | None = None
 
 

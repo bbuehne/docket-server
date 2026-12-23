@@ -26,7 +26,7 @@ import uvicorn  # noqa: E402
 from playwright.sync_api import expect  # noqa: E402
 
 from eponine.app import create_app  # noqa: E402
-from eponine.signing import verifies  # noqa: E402
+from eponine.signing import asked_digest, verifies  # noqa: E402
 from eponine.store import Store  # noqa: E402
 
 PASSWORD = 'correct horse battery'
@@ -112,6 +112,7 @@ def test_a_person_signs_in_answers_and_the_session_gets_a_signed_answer(page, li
     assert answer['signature'] is not None, 'the page signs what it sends'
     assert verifies(answer['signerKey'], answer['signed'], answer['signature']['value'])
     assert json.loads(answer['signed'])['choices'] == ['Spaces']
+    assert json.loads(answer['signed'])['asked'] == asked_digest(question()), 'over the words it showed'
 
 
 def test_signing_out_ends_this_browsers_key(page, live: Live) -> None:

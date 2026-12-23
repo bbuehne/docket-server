@@ -5,13 +5,20 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import secrets
+import shutil
+import subprocess
+from pathlib import Path
 
+import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from eponine.signing import fingerprint_of, signed_text, verifies
+import eponine
+from eponine.schema import SCHEMA_DIR
+from eponine.signing import asked_digest, asked_text, fingerprint_of, signed_text, verifies
 from test_server import World, connect, poll, question, send_queue, world  # noqa: F401
 
 
@@ -191,3 +198,110 @@ def test_an_unsigned_resend_drops_the_old_signature(world: World) -> None:  # no
                            json={'decision': 'send'}).status_code == 200
     given = poll(world, target)[0]
     assert given['signed'] is None and given['signature'] is None and given['signerKey'] is None
+
+
+# -- the question's own words --------------------------------------------------------
+
+VECTORS = json.loads((SCHEMA_DIR / 'signing-vectors.json').read_text(encoding='utf-8'))
+
+
+@pytest.mark.parametrize('case', VECTORS['asked'], ids=lambda case: case['why'])
+def test_a_question_has_one_canonical_form(case: dict) -> None:
+    assert asked_text(case['item']).decode('utf-8') == case['canonical']
+    assert asked_digest(case['item']) == case['asked']
+
+
+@pytest.mark.parametrize('case', VECTORS['signed'], ids=lambda case: case['why'])
+def test_the_worked_signatures_hold(case: dict) -> None:
+    assert signed_text(case['target'], case['item'], case['fields']) == case['text']
+    assert ('"asked"' in case['text']) == ('asked' in case['fields'])
+    assert fingerprint_of(case['publicKey']) == case['fingerprint']
+    assert verifies(case['publicKey'], case['text'], case['signature'])
+
+
+def test_the_page_makes_the_same_digests_as_the_server() -> None:
+    node = shutil.which('node')
+    if node is None:
+        if os.environ.get('CI'):
+            pytest.fail('the checks need Node to compare the page with the server')
+        pytest.skip('needs Node')
+    module = Path(eponine.__file__).parent / 'page' / 'shared' / 'canonical.js'
+    script = (f'import {{ askedDigest }} from {json.dumps(module.as_uri())};\n'
+              "import { readFileSync } from 'node:fs';\n"
+              "const cases = JSON.parse(readFileSync(0, 'utf8')).asked;\n"
+              'const made = [];\n'
+              'for (const { item } of cases) made.push(await askedDigest(item));\n'
+              'console.log(JSON.stringify(made));')
+    ran = subprocess.run([node, '--input-type=module', '-e', script], input=json.dumps(VECTORS).encode('utf-8'),
+                         capture_output=True, timeout=60)
+    assert ran.returncode == 0, ran.stderr.decode('utf-8', 'replace')
+    assert json.loads(ran.stdout) == [case['asked'] for case in VECTORS['asked']]
+
+
+def test_a_signature_can_cover_the_question_as_it_was_shown(world: World) -> None:  # noqa: F811
+    device = SigningDevice()
+    register(world, device)
+    target = connect(world)
+    send_queue(world, target, question())
+    url = f'/v1/targets/{target}/items/q1/responses'
+
+    other_words = device.response(target, asked=asked_digest(question(title='Delete everything?')))
+    refused = world.http.post(url, headers=world.as_('phone'), json=other_words)
+    assert refused.status_code == 409 and 'other words' in refused.json()['detail']
+    assert poll(world, target) == []
+
+    unsaid = device.response(target)
+    unsaid['asked'] = asked_digest(question())
+    assert world.http.post(url, headers=world.as_('phone'), json=unsaid).status_code == 400, 'not what was signed'
+
+    sent = world.http.post(url, headers=world.as_('phone'), json=device.response(target, asked=asked_digest(question())))
+    assert sent.status_code == 200, sent.text
+    given = poll(world, target)[0]
+    # The session compares this with the question it holds itself.
+    assert json.loads(given['signed'])['asked'] == asked_digest(question())
+    assert verifies(device.public, given['signed'], given['signature']['value'])
+    assert 'asked' not in given['body']
+
+
+def test_an_answer_to_words_since_changed_is_held_not_refused(world: World) -> None:  # noqa: F811
+    device = SigningDevice()
+    register(world, device)
+    target = connect(world)
+    send_queue(world, target, question())
+    reworded = question(title='Tabs or spaces, reworded?')
+    send_queue(world, target, reworded)
+    held = world.http.post(f'/v1/targets/{target}/items/q1/responses', headers=world.as_('phone'),
+                           json=device.response(target, asked=asked_digest(question()))).json()
+    assert held['conflict'] == 'changed'
+
+    # Sent on, it is signed over the words as they are now.
+    def resend(shown: dict):
+        asked = asked_digest(shown)
+        return world.http.post(f'/v1/responses/{held["id"]}/resolve', headers=world.as_('phone'),
+                               json={**resend_body(device, target, asked=asked), 'asked': asked})
+
+    assert resend(question()).status_code == 409, 'the old words'
+    assert resend(reworded).status_code == 200
+    assert json.loads(poll(world, target)[0]['signed'])['asked'] == asked_digest(reworded)
+
+
+@pytest.mark.parametrize('number', ['NaN', 'Infinity', '1' + '0' * 400, '1e999'])
+def test_a_number_json_cannot_carry_is_refused_when_it_is_sent(world: World, number: str) -> None:  # noqa: F811
+    target = connect(world)
+    body = json.dumps({'items': [question()]}).replace('["Tabs", "Spaces"]', number)
+    sent = world.http.put(f'/v1/targets/{target}/items', content=body,
+                          headers={**world.as_('session'), 'Content-Type': 'application/json'})
+    assert 400 <= sent.status_code < 500, sent.text
+    assert 'input' not in sent.text, 'what was sent is not repeated'
+
+    send_queue(world, target, question())
+    answer = '{"action": "answer", "itemRevision": 1, "client": "phone", "choices": ["Tabs"], "sentAt": %s}' % number
+    said = world.http.post(f'/v1/targets/{target}/items/q1/responses', content=answer,
+                           headers={**world.as_('phone'), 'Content-Type': 'application/json'})
+    assert 400 <= said.status_code < 500, said.text
+    assert world.http.get('/v1/targets', headers=world.as_('phone')).status_code == 200
+
+
+def test_a_number_too_long_for_javascript_is_covered_as_it_is_shown() -> None:
+    big = {'kind': 'question', 'title': 'Which id?', 'content': {'id': 2**53 + 1}}
+    assert b'9007199254740992' in asked_text(big)

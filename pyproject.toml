@@ -14,6 +14,7 @@ dependencies = [
     "httpx2[http2]>=2.0.0",
     "pyjwt[crypto]>=2.10",
     "pywebpush>=2.0",
+    "rfc8785>=0.1.4",
     "uvicorn[standard]>=0.58.0",
 ]
 

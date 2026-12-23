@@ -1,0 +1,138 @@
+{
+  "about": "Worked examples for signing an answer, for clients in any language. `asked` is the SHA-256, in hex, of `canonical` (UTF-8): the item's kind, title and content as RFC 8785 JSON. `text` is what a device signs; `asked` is in it only when the device sends one. `signature` holds over `text` with `publicKey` (ECDSA P-256 with SHA-256, r and s, base64url); a signature differs each time it is made, so check it, don't compare it.",
+  "asked": [
+    {
+      "why": "A question as CC-Docket sends one",
+      "item": {
+        "kind": "question",
+        "title": "Tabs or spaces?",
+        "content": {
+          "options": [
+            "Tabs",
+            "Spaces"
+          ]
+        }
+      },
+      "canonical": "{\"content\":{\"options\":[\"Tabs\",\"Spaces\"]},\"kind\":\"question\",\"title\":\"Tabs or spaces?\"}",
+      "asked": "51f0b11cbd36947eca21a532c47a07d9b5d6c38f8053ab09465f4d1ad537d2db"
+    },
+    {
+      "why": "No content: an empty object",
+      "item": {
+        "kind": "task",
+        "title": "Plug in the scanner",
+        "content": {}
+      },
+      "canonical": "{\"content\":{},\"kind\":\"task\",\"title\":\"Plug in the scanner\"}",
+      "asked": "a3b2db1a2cad63e676a95ed8c14581f17dac5b66aa8b774faafe50a030ac6cdc"
+    },
+    {
+      "why": "Keys are sorted at every level, by UTF-16 code unit; keys that look like numbers are only text",
+      "item": {
+        "kind": "question",
+        "title": "Which row?",
+        "content": {
+          "b": 1,
+          "a": {
+            "10": "ten",
+            "9": "nine",
+            "Z": true,
+            "z": null
+          },
+          "😀": "after the BMP letters below U+D800, before U+FB01",
+          "ﬁ": "a ligature",
+          "é": "accented"
+        }
+      },
+      "canonical": "{\"content\":{\"a\":{\"10\":\"ten\",\"9\":\"nine\",\"Z\":true,\"z\":null},\"b\":1,\"é\":\"accented\",\"😀\":\"after the BMP letters below U+D800, before U+FB01\",\"ﬁ\":\"a ligature\"},\"kind\":\"question\",\"title\":\"Which row?\"}",
+      "asked": "f5268f8c26ffd11583a33039fb194f7bd12e0cc035c28fae13d9a7ba490f6005"
+    },
+    {
+      "why": "Text stays as it is, but for quotes, backslashes and control characters; slashes are not escaped",
+      "item": {
+        "kind": "question",
+        "title": "Café “menu” 日本 😀 </script>",
+        "content": {
+          "context": "line one\nline two\ttabbed \"quoted\" C:\\work end"
+        }
+      },
+      "canonical": "{\"content\":{\"context\":\"line one\\nline two\\ttabbed \\\"quoted\\\" C:\\\\work end\"},\"kind\":\"question\",\"title\":\"Café “menu” 日本 😀 </script>\"}",
+      "asked": "5a294dc7798b47b4aea5b90c4b902ad02fc8b674b11437edc2eb5cc4e25f3733"
+    },
+    {
+      "why": "Numbers as JavaScript writes them",
+      "item": {
+        "kind": "question",
+        "title": "How many?",
+        "content": {
+          "options": [
+            1,
+            1.0,
+            0.5,
+            -0.0,
+            1e-06,
+            1e-07,
+            1e+20,
+            1e+21,
+            1.5e+16,
+            123456789.125,
+            9007199254740991
+          ]
+        }
+      },
+      "canonical": "{\"content\":{\"options\":[1,1,0.5,0,0.000001,1e-7,100000000000000000000,1e+21,15000000000000000,123456789.125,9007199254740991]},\"kind\":\"question\",\"title\":\"How many?\"}",
+      "asked": "7bacd6c4fcf34a6923b18685464c5ec561377288345879bd5c853390c9d8e9ad"
+    }
+  ],
+  "signed": [
+    {
+      "why": "With the question it answers",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "action": "answer",
+        "itemRevision": 1,
+        "client": "phone",
+        "choices": [
+          "Spaces"
+        ],
+        "text": "Café\nline two",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": false,
+        "sentAt": 1800000000.5,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAA",
+        "asked": "51f0b11cbd36947eca21a532c47a07d9b5d6c38f8053ab09465f4d1ad537d2db"
+      },
+      "text": "{\"action\":\"answer\",\"asCorrection\":false,\"asked\":\"51f0b11cbd36947eca21a532c47a07d9b5d6c38f8053ab09465f4d1ad537d2db\",\"choices\":[\"Spaces\"],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":1,\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAAAA\",\"sentAt\":1800000000.5,\"target\":\"t1\",\"text\":\"Café\\nline two\"}",
+      "publicKey": "BGiMUcoNrGfoWJMSUGBAeELHR821LDI9ut75S4ifSE98kts8wDU9jV9u-KRSv85jIL2_llIGKPBcGLpndMRoIrU",
+      "fingerprint": "CE5A-F5CF-9322-D46C-9960",
+      "signature": "5osYAJCJ7Cxj3XOX7wgoH1pg7JUJ5_N7r2hlEzmtvLAqOAMVNhPv16hx_JAkJcGs3Pe8Sahb1SrO1pJLKfvEAA"
+    },
+    {
+      "why": "From a device that does not send `asked`: the field is left out, not null",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "action": "answer",
+        "itemRevision": 1,
+        "client": "phone",
+        "choices": [
+          "Spaces"
+        ],
+        "text": "Café\nline two",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": false,
+        "sentAt": 1800000000.0,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "text": "{\"action\":\"answer\",\"asCorrection\":false,\"choices\":[\"Spaces\"],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":1,\"nonce\":\"AAAAAAAAAAAAAAAAAAAAAAAA\",\"sentAt\":1800000000,\"target\":\"t1\",\"text\":\"Café\\nline two\"}",
+      "publicKey": "BGiMUcoNrGfoWJMSUGBAeELHR821LDI9ut75S4ifSE98kts8wDU9jV9u-KRSv85jIL2_llIGKPBcGLpndMRoIrU",
+      "fingerprint": "CE5A-F5CF-9322-D46C-9960",
+      "signature": "CG3TbO06dkKwISMUZyysVR6y92BQH_d8dUfinxyN1_y_wBHaqB_JWg_suKFfYcpkUjCyvq94TBxwWfoeIKIGBg"
+    }
+  ]
+}

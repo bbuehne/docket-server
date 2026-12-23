@@ -16,7 +16,8 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .access import AccessGate
@@ -94,6 +95,13 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     app.state.badge_pool = server.badge_pool
     app.state.hub = server.hub
     app.add_middleware(BodyCap)
+
+    @app.exception_handler(RequestValidationError)
+    def failed_checks(request: Request, error: RequestValidationError) -> JSONResponse:
+        """What failed and where, without repeating what was sent: that may be
+        a password, or a number JSON can't carry back."""
+        return JSONResponse({'detail': [{'type': one['type'], 'loc': list(one['loc']), 'msg': one['msg']}
+                                        for one in error.errors()]}, status_code=422)
 
     @app.get('/v1/health', response_model=Health)
     def health() -> dict[str, Any]:

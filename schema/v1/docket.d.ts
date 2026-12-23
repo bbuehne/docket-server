@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "46e2f51781efa3c3"
+export declare const FORMATS: "7c6067877671ece4"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -449,6 +449,8 @@ export interface ResolveIn {
   sentAt?: number | null
   /** @pattern ^[A-Za-z0-9_-]{16,64}$ */
   nonce?: string | null
+  /** @pattern ^[0-9a-f]{64}$ */
+  asked?: string | null
   signature?: Signature | null
 }
 
@@ -487,6 +489,8 @@ export interface RespondIn {
   sentAt?: number | null
   /** @pattern ^[A-Za-z0-9_-]{16,64}$ */
   nonce?: string | null
+  /** @pattern ^[0-9a-f]{64}$ */
+  asked?: string | null
   signature?: Signature | null
 }
 

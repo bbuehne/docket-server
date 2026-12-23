@@ -1,6 +1,7 @@
 // Answers signed by this device, so a session can tell they are its person's.
 
 import { session } from '../shared/api.js';
+import { askedDigest } from '../shared/canonical.js';
 import { base64Url, settleSigning } from '../shared/signing.js';
 import { state } from './state.js';
 
@@ -12,16 +13,23 @@ function signedText(target, item, fields) {
   const material = { ...SIGNED_DEFAULTS, ...fields, target, item };
   const names = ['action', 'asCorrection', 'choices', 'client', 'group', 'isDeferred', 'isDone', 'item',
     'itemRevision', 'nonce', 'sentAt', 'target', 'text'];
+  // Named only when there is one, so a signature without it reads as it always has.
+  if (material.asked) names.splice(names.indexOf('asCorrection') + 1, 0, 'asked');
   const sorted = {};
   for (const name of names) sorted[name] = material[name] === undefined ? null : material[name];
   return JSON.stringify(sorted);
 }
 
-export async function signed(target, item, fields) {
+// `shown` is the item as this page drew it: the signature then covers its
+// words too, so the session can tell whether it is the question it asked.
+export async function signed(target, item, fields, shown) {
+  // Taken before anything is waited for, while it is still what was on screen.
+  const words = shown ? { kind: shown.kind, title: shown.title, content: shown.content } : null;
   await settleSigning();
   if (!session.signing) return fields;
   const nonce = base64Url(crypto.getRandomValues(new Uint8Array(18)));
   const body = { ...SIGNED_DEFAULTS, ...fields, nonce };
+  if (words) body.asked = await askedDigest(words);
   const text = signedText(target, item, body);
   const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, session.signing.pair.privateKey,
     new TextEncoder().encode(text));
@@ -49,7 +57,10 @@ export async function signedResend(response) {
     asCorrection: true,
     sentAt: Date.now() / 1000,
   };
-  const made = await signed(response.target, response.item, fields);
+  const made = await signed(response.target, response.item, fields, item);
   if (!made.signature) return { decision: 'send' };
-  return { decision: 'send', sentAt: made.sentAt, nonce: made.nonce, signature: made.signature };
+  return {
+    decision: 'send', sentAt: made.sentAt, nonce: made.nonce, signature: made.signature,
+    ...(made.asked ? { asked: made.asked } : {}),
+  };
 }

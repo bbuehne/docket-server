@@ -8,7 +8,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException
 
 from ..models import ResolveIn, RespondIn, Response as ResponseOut, Responses, Settings, SettingsIn
-from ..signing import signed_text, verifies
+from ..signing import asked_digest, signed_text, verifies
 from ..store import Key, Store
 from .server import Server
 
@@ -48,6 +48,7 @@ def add(app: FastAPI, server: Server) -> None:
                 raise HTTPException(400, 'the signature does not match the response')
             signature, signer, signer_key = body.signature.value, body.signature.key, registered['public_key']
         with deciding:
+            shown_as_asked(store.item(target_id, item_id), body.itemRevision, body.asked)
             state, conflict, reason = check(store, target_id, item_id, body, person['moved_on'] if person else 'review')
             if state == 'pending' and access['role'] == 'shared' and not access['through']:
                 # Someone else's answer is a prompt to the owner's Claude: it waits
@@ -59,7 +60,7 @@ def add(app: FastAPI, server: Server) -> None:
                 target_id=target_id, item_id=item_id, item_revision=body.itemRevision, key=key, client=body.client,
                 action=body.action,
                 body=body.model_dump(exclude={'action', 'itemRevision', 'client', 'asCorrection', 'sentAt', 'nonce',
-                                              'signature'}),
+                                              'asked', 'signature'}),
                 signed=signed, signature=signature, signer=signer, signer_key=signer_key,
                 as_correction=body.asCorrection, sent_at=body.sentAt, state=state, conflict=conflict, reason=reason,
             )
@@ -114,6 +115,7 @@ def add(app: FastAPI, server: Server) -> None:
         # the item as it is now, as a correction. A signature must cover that.
         action = 'followup' if item is None or response['conflict'] == 'rejected' else response['action']
         revision = response['itemRevision'] if item is None else item['revision']
+        shown_as_asked(item, revision, body.asked)
         signed = signature = signer = signer_key = None
         if body.signature is not None:
             registered = store.signing_key(key.id)
@@ -123,7 +125,8 @@ def add(app: FastAPI, server: Server) -> None:
                 raise HTTPException(400, 'a signed resend needs a nonce')
             signed = signed_text(target_id, item_id, {
                 **response['body'], 'action': action, 'itemRevision': revision, 'client': response['client'],
-                'asCorrection': True, 'sentAt': body.sentAt, 'nonce': body.nonce})
+                'asCorrection': True, 'sentAt': body.sentAt, 'nonce': body.nonce,
+                'asked': body.asked})
             if not verifies(registered['public_key'], signed, body.signature.value):
                 raise HTTPException(409, 'the signature does not match what would be sent (the item may have '
                                          'changed): look again')
@@ -147,6 +150,16 @@ def add(app: FastAPI, server: Server) -> None:
     def settings(body: SettingsIn, key: Annotated[Key, Depends(answering)]) -> dict[str, Any]:
         store.set_moved_on(key.person_id, body.movedOn)
         return {'movedOn': body.movedOn}
+
+
+def shown_as_asked(item: dict[str, Any] | None, revision: int, asked: str | None) -> None:
+    """Refuses an answer to other words than the item's, at the revision it
+    names. This finds a device's mistake early; the session checks for itself.
+    A gone item, or one changed since, has nothing here to compare with."""
+    if asked is None or item is None or item['revision'] != revision:
+        return
+    if asked != asked_digest(item):
+        raise HTTPException(409, 'this device showed other words than the session asked: reload, then look again')
 
 
 def check(store: Store, target_id: str, item_id: str, body: RespondIn, moved_on: str) -> tuple[str, str | None, str | None]:
