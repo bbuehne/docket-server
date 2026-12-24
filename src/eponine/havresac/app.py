@@ -8,6 +8,7 @@ here, so a page elsewhere can't use anybody's sign-in to reach a file.
 import asyncio
 import contextlib
 import hashlib
+import html
 import json
 import logging
 import time
@@ -22,6 +23,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.exceptions import HTTPException as AnyHTTPException
 
 from ..bodycap import BodyCap
 from ..callers import address_of
@@ -127,14 +129,29 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
     app.add_middleware(BodyCap, limit=digest.PIECE + 1024)
 
     @app.exception_handler(Refused)
-    def refused(request: Request, error: Refused) -> JSONResponse:
+    def refused(request: Request, error: Refused) -> Response:
+        if for_a_person(request):
+            if error.status == 401:
+                return message(401, 'This link has run out', 'A link to a file works for a few hours.',
+                               'Open the file again from where you found it.')
+            if error.status == 404:
+                return nothing_here()
+            return message(error.status, 'That did not work', 'The file can\'t be opened just now.', 'Try again in a minute.')
         return JSONResponse({'code': error.code, 'detail': str(error)}, status_code=error.status, headers=OPEN)
 
     @app.exception_handler(Unreachable)
-    def unreachable(request: Request, error: Unreachable) -> JSONResponse:
+    def unreachable(request: Request, error: Unreachable) -> Response:
         log.warning('Eponine could not be asked: %s', error)
+        if for_a_person(request):
+            return message(503, 'That did not work', 'The file can\'t be opened just now.', 'Try again in a minute.')
         return JSONResponse({'code': 'try_later', 'detail': 'the server that knows you can\'t be asked just now'},
                             status_code=503, headers=OPEN)
+
+    @app.exception_handler(AnyHTTPException)
+    def not_a_page(request: Request, error: AnyHTTPException) -> Response:
+        if error.status_code == 404 and for_a_person(request):
+            return nothing_here()
+        return JSONResponse({'detail': error.detail}, status_code=error.status_code, headers=error.headers)
 
     @app.exception_handler(RequestValidationError)
     def malformed(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -334,6 +351,12 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         _remove(bundle, 'deleted')
         return {'gone': True}
 
+    @app.get('/')
+    def home() -> Response:
+        return message(200, 'Havresac', 'This is where files wait for the people they are meant for: recordings, pictures, '
+                       'documents and videos.', 'There is nothing to browse here. A file opens from the place it was '
+                       'shared with you, and is deleted once it is no longer needed.')
+
     @app.get('/stored')
     def stored_page() -> Response:
         return page_file('stored.html', 'text/html; charset=utf-8')
@@ -366,6 +389,25 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         return {'ok': True}
 
     return app
+
+
+def for_a_person(request: Request) -> bool:
+    """Whether a browser is opening this as a page, rather than a program or a
+    player asking."""
+    return not request.url.path.startswith('/v1/') and 'text/html' in request.headers.get('accept', '')
+
+
+def message(status: int, title: str, words: str, more: str) -> Response:
+    """A few words for whoever opened an address here. It names nobody."""
+    page = resources.files('eponine').joinpath('havresac', 'page', 'message.html').read_text(encoding='utf-8')
+    for name, text in (('title', title), ('words', words), ('more', more)):
+        page = page.replace(f'{{{name}}}', html.escape(text))
+    return Response(page, status_code=status, media_type='text/html; charset=utf-8', headers=PAGE_HEADERS)
+
+
+def nothing_here() -> Response:
+    return message(404, 'There is nothing here', 'The file has been deleted, or the address is not quite right.',
+                   'Files are deleted once they are no longer needed.')
 
 
 #: On what another page may read: a ticket is what opens it, so whose page asks

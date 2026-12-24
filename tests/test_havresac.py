@@ -544,6 +544,24 @@ def test_the_stored_page_is_locked_down(world: World) -> None:
     assert 'Disallow: /' in world.havresac.get('/robots.txt').text
 
 
+def test_whoever_opens_an_address_here_reads_words_not_code(world: World) -> None:
+    browser = {'Accept': 'text/html,application/xhtml+xml,*/*;q=0.8'}
+    for path, status, words in [('/', 200, 'There is nothing to browse here'), ('/nowhere', 404, 'There is nothing here'),
+                                (f'/f/{new_id()}/0?t=old', 401, 'This link has run out')]:
+        page = world.havresac.get(path, headers=browser)
+        assert (page.status_code, page.headers['content-type']) == (status, 'text/html; charset=utf-8'), path
+        assert words in page.text and '{' not in page.text
+        assert "default-src 'none'" in page.headers['content-security-policy']
+    bundle = put(world, world.key('sam'))
+    owner = manage(world, 'sam')['Authorization'].removeprefix('Bearer ')
+    assert 'There is nothing here' in world.havresac.get(f'/f/{new_id()}/0?t={owner}', headers=browser).text
+    world.to_eponine.is_down = True
+    assert 'Try again in a minute' in world.havresac.get(f'/f/{bundle}/0?t={owner}', headers=browser).text
+    # A program and a player still get what they can read.
+    assert world.havresac.get('/nowhere').json() == {'detail': 'Not Found'}
+    assert world.havresac.get('/v1/nowhere', headers=browser).json() == {'detail': 'Not Found'}
+
+
 def test_a_person_is_told_once_before_flagged_files_go(world: World) -> None:
     key = world.key('sam')
     bundles = [put(world, key, attached=False), put(world, key, MP3, 'audio/mpeg', attached=False)]
