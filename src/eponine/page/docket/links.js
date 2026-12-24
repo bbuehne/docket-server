@@ -16,6 +16,12 @@ export function showLinked() {
     const question = document.getElementById(kind);
     if (!question) return;
     state.linked = null;
+    // A decided one is in a list that is closed until it is asked for.
+    const list = question.closest('details');
+    if (list) {
+      list.open = true;
+      state.decidedOpen = true;
+    }
     question.scrollIntoView({ block: 'start' });
     return;
   }

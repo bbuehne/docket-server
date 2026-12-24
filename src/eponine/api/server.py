@@ -208,8 +208,21 @@ class Server:
             target = None if response is None else self.store.target(response['target'])
             if response is not None and target is not None:
                 self.broadcast(target, 'response', response)
+                # Whoever sent it hears what became of it, also when the
+                # project is no longer shared with them.
+                sender = self.store.response_sender(response_id)
+                if sender is not None and sender not in self.store.audience_of(target):
+                    self.hub.publish(sender, 'response', response)
         if response is not None and target is not None:
             self.badges_later(self.store.to_notify(target))
+
+    def announce_queue(self, target_id: str) -> None:
+        """A target's items changed. They carry their answers, so they are read
+        and told in turn with those (see announce_response)."""
+        with self.announcing:
+            target = self.store.target(target_id)
+            if target is not None:
+                self.broadcast(target, 'queue', {'target': target_id, 'items': self.items_with_answers(target_id)})
 
     def badges_later(self, people: Any) -> None:
         """Brings these people's app badges up to date, off the request."""

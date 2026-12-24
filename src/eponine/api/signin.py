@@ -14,12 +14,14 @@ from fastapi.responses import RedirectResponse, Response
 from ..access import AccessUnavailable, HEADER as ACCESS_HEADER
 from ..callers import browser_name, is_local, public_base, same_origin
 from ..models import Ended, Me, SignedIn, SignInIn, SignInMethods
-from ..oidc import OidcUnavailable
+from ..oidc import OidcUnavailable, STATE_LIFETIME
 from ..store import Key
 from .server import Server
 
 #: The cookie a signed-in browser holds its key in.
 COOKIE = 'docket_key'
+#: Knows a browser again when a provider sends it back; signs nobody in.
+SIGN_IN_COOKIE = 'docket_signin'
 
 #: How long a browser stays signed in.
 BROWSER_DAYS = 30
@@ -70,19 +72,27 @@ def add(app: FastAPI, server: Server) -> None:
         return {'password': True, 'access': access is not None, 'oidc': None if oidc is None else oidc.name}
 
     @app.get('/v1/signin/oidc', include_in_schema=False)
-    def sign_in_with_oidc(request: Request) -> RedirectResponse:
-        """Sends the browser to the provider to sign in."""
+    def sign_in_with_oidc(request: Request, docket_signin: Annotated[str | None, Cookie()] = None) -> RedirectResponse:
+        """Sends the browser to the provider to sign in, with a cookie to know
+        it by when it comes back. One it already has serves, so signing in
+        from two tabs works."""
         knock(request)
         if oidc is None:
             raise HTTPException(404, 'this server does not sign in through an identity provider')
+        browser = docket_signin or secrets.token_urlsafe(24)
         try:
-            where = oidc.start(f'{public_base(request)}/v1/signin/oidc/callback')
+            where = oidc.start(f'{public_base(request)}/v1/signin/oidc/callback', browser)
         except OidcUnavailable:
             return RedirectResponse('/docket?signin=provider-unavailable', status_code=303)
-        return RedirectResponse(where, status_code=302)
+        leaving = RedirectResponse(where, status_code=302)
+        # Lax, not strict: the provider's site sends the browser back.
+        leaving.set_cookie(SIGN_IN_COOKIE, browser, max_age=int(STATE_LIFETIME), httponly=True, samesite='lax',
+                           secure=not is_local(request), path='/v1/signin/oidc')
+        return leaving
 
     @app.get('/v1/signin/oidc/callback', include_in_schema=False)
-    def oidc_callback(request: Request, state: str = '', code: str = '') -> RedirectResponse:
+    def oidc_callback(request: Request, state: str = '', code: str = '',
+                      docket_signin: Annotated[str | None, Cookie()] = None) -> RedirectResponse:
         """Where the provider sends the browser back. Whatever happens, it
         lands on the docket page, with a word on what went wrong, if anything:
         never anywhere the request names."""
@@ -90,7 +100,7 @@ def add(app: FastAPI, server: Server) -> None:
         if oidc is None:
             raise HTTPException(404, 'this server does not sign in through an identity provider')
         try:
-            email = oidc.finish(state, code)
+            email = oidc.finish(state, code, docket_signin or '')
         except OidcUnavailable:
             return RedirectResponse('/docket?signin=provider-unavailable', status_code=303)
         if email is None:

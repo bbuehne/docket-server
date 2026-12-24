@@ -72,10 +72,11 @@ function searchable(target, item) {
     target.name, projectOf(target).name, ...options, ...steps].map(asText).join('\n').toLowerCase();
 }
 
-export function passes(target, item) {
+// `isAnyMoved` leaves out the switch that hides what Claude moved on from.
+export function passes(target, item, isAnyMoved = false) {
   const view = state.view;
   if (view.kind !== 'all' && item.kind !== view.kind) return false;
-  if (view.hideMoved && isMovedOn(item)) return false;
+  if (view.hideMoved && !isAnyMoved && isMovedOn(item)) return false;
   if (view.hideDeferred && isDeferred(item)) return false;
   const words = view.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length) {

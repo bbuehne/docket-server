@@ -12,7 +12,7 @@ from typing import Annotated, Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 
-from ..callers import public_base
+from ..callers import is_local, public_base
 from ..discord import is_webhook
 from ..models import (
     StakeholderAnswerIn, StakeholderDecideIn, StakeholderEditIn, StakeholderQuestion, StakeholderQuestionIn,
@@ -73,7 +73,38 @@ def add(app: FastAPI, server: Server) -> None:
         """A notification to a person's devices about a stakeholder question,
         titled by what it is about (push.PURPOSES)."""
         item = {'id': f's{row["id"]}', 'title': title, 'meta': {}}
-        background.add_task(push.notify, person_id, [item], server.project_name_of(row['root']), None, purpose)
+
+        def still() -> bool:
+            # Asked before a notification that failed is tried again.
+            now = store.stakeholder_question(row['id'])
+            if now is None:
+                return False
+            if purpose == 'stakeholder-draft':
+                return now['state'] == 'draft'
+            if purpose == 'stakeholder-question':
+                return (now['state'] == 'out' and is_for(now, person_id)
+                        and all(one['person_id'] != person_id for one in store.stakeholder_answers(row['id'])))
+            return now['state'] == 'out'
+
+        background.add_task(push.notify, person_id, [item], server.project_name_of(row['root']), None, purpose, still=still)
+
+    def is_for(row: Any, person_id: int) -> bool:
+        """Whether a question was sent to someone who still is a stakeholder."""
+        return (person_id in json.loads(row['addressees'])
+                and person_id in store.stakeholders_of(row['owner_id'], row['machine'], row['root']))
+
+    def address_for(owner_id: int, request: Request) -> str:
+        """This server's address as people reach it, for a link sent elsewhere.
+        A session may call from this machine or its own network, by a name
+        that means nothing to anyone else: so it is the one its owner's own
+        page last used, where that is known."""
+        return store.noted(f'address:{owner_id}') or public_base(request)
+
+    def note_address(owner_id: int, request: Request) -> None:
+        name, address = f'address:{owner_id}', public_base(request)
+        known = store.noted(name)
+        if address != known and (known is None or not is_local(request)):
+            store.note(name, address)
 
     def owned_question(question_id: int, key: Key) -> Any:
         row = store.stakeholder_question(question_id)
@@ -92,7 +123,7 @@ def add(app: FastAPI, server: Server) -> None:
             people = [store.person(one) for one in addressees]
             mentions = [person['discord_id'] for person in people if person and person['discord_id']]
             owner = store.person(row['owner_id'])
-            link = f"{public_base(request)}/docket#s{row['id']}"
+            link = f"{address_for(row['owner_id'], request)}/docket#s{row['id']}"
             background.add_task(notices.send, webhook, server.project_name_of(row['root']),
                                 owner['name'] if owner else '', mentions, link)
 
@@ -130,6 +161,7 @@ def add(app: FastAPI, server: Server) -> None:
                                   background: BackgroundTasks, request: Request) -> dict[str, Any]:
         """The owner sends a draft, with any edits."""
         row = owned_question(question_id, key)
+        note_address(key.person_id, request)
         if row['state'] != 'draft':
             raise HTTPException(409, f'this question is {row["state"]}, not a draft')
         names = body.to if body.to is not None else names_of(json.loads(row['addressees']))
@@ -162,9 +194,7 @@ def add(app: FastAPI, server: Server) -> None:
                                     background: BackgroundTasks) -> dict[str, Any]:
         """A stakeholder's answer. It goes to the owner, never to a session."""
         row = store.stakeholder_question(question_id)
-        addressed = (row is not None and key.person_id in json.loads(row['addressees'])
-                     and key.person_id in store.stakeholders_of(row['owner_id'], row['machine'], row['root']))
-        if row is None or not addressed:
+        if row is None or not is_for(row, key.person_id):
             raise HTTPException(404, 'no such stakeholder question for you')
         if row['state'] != 'out':
             raise HTTPException(409, f'this question is {row["state"]}: it takes no more answers')
@@ -172,7 +202,8 @@ def add(app: FastAPI, server: Server) -> None:
             raise HTTPException(400, 'an answer needs one of the options or some words')
         if body.choice is not None and body.choice not in json.loads(row['options']):
             raise HTTPException(400, 'that is not one of the options')
-        store.answer_stakeholder_question(question_id, key, body.choice, body.text.strip())
+        if not store.answer_stakeholder_question(question_id, key, body.choice, body.text.strip()):
+            raise HTTPException(409, 'this question was decided or withdrawn meanwhile')
         person = store.person(key.person_id)
         tell(background, row['owner_id'], row, f'{person["name"] if person else "A stakeholder"} answered: {row["title"]}',
              'stakeholder-answer')
@@ -192,13 +223,13 @@ def add(app: FastAPI, server: Server) -> None:
         if body.answer is not None:
             given = next((one for one in store.stakeholder_answers(question_id) if one['id'] == body.answer), None)
             if given is None:
-                raise HTTPException(404, 'no such answer to this question')
+                raise HTTPException(404, 'no such answer to this question: it may have been changed since, so read it again')
             if not decision:
                 decision = ': '.join(part for part in (given['choice'], given['text']) if part)
         if not decision:
             raise HTTPException(400, 'a decision needs an answer to accept or some words')
         if not store.decide_stakeholder_question(question_id, decision, body.answer, key.person_id):
-            raise HTTPException(409, 'this question was decided or withdrawn meanwhile')
+            raise HTTPException(409, 'this question or that answer changed meanwhile: read it again')
         row = owned_question(question_id, key)
         for target in store.targets_of(key.person_id):
             if (target['ended_at'] is None and target['machine'] == row['machine']
@@ -208,10 +239,12 @@ def add(app: FastAPI, server: Server) -> None:
         return question_view(row, key.person_id)
 
     @app.get('/v1/targets/{target_id}/stakeholder-settings', response_model=StakeholderSettings)
-    def get_stakeholder_settings(target_id: str, key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+    def get_stakeholder_settings(target_id: str, key: Annotated[Key, Depends(managing)],
+                                 request: Request) -> dict[str, Any]:
         target, access = server.visible_target(target_id, key)
         if access['role'] != 'owner':
             raise HTTPException(403, "only the project's owner sets how its stakeholder questions go out")
+        note_address(key.person_id, request)
         root = project_of(target)
         stakeholders = store.stakeholders_of(key.person_id, target['machine'], root)
         people = [store.person(one) for one in stakeholders]
@@ -222,7 +255,7 @@ def add(app: FastAPI, server: Server) -> None:
 
     @app.put('/v1/targets/{target_id}/stakeholder-settings', response_model=StakeholderSettings)
     def put_stakeholder_settings(target_id: str, body: StakeholderSettingsIn,
-                                 key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+                                 key: Annotated[Key, Depends(managing)], request: Request) -> dict[str, Any]:
         target, access = server.visible_target(target_id, key)
         if access['role'] != 'owner':
             raise HTTPException(403, "only the project's owner sets how its stakeholder questions go out")
@@ -235,7 +268,7 @@ def add(app: FastAPI, server: Server) -> None:
             store.set_discord_webhook(key.person_id, target['machine'], root, webhook or None)
         if body.approveEach is not None:
             store.set_approves_each(key.person_id, target['machine'], root, body.approveEach)
-        return get_stakeholder_settings(target_id, key)
+        return get_stakeholder_settings(target_id, key, request)
 
 
 def decision_view(store: Store, row: Any) -> dict[str, Any]:

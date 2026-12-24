@@ -1,7 +1,8 @@
 // Notifications on this device, from the browser's own push service.
 
-import { call } from '../shared/api.js';
+import { call, session } from '../shared/api.js';
 import { $, asText } from '../shared/dom.js';
+import { endPush, PUSH_FOR, pushSubscription } from '../shared/push.js';
 
 const PUSH_TEXT = 'docket.pushText';
 const PUSH_AT = 'docket.pushAt';
@@ -12,11 +13,30 @@ function fromBase64Url(text) {
   return Uint8Array.from(atob(padded), char => char.charCodeAt(0));
 }
 
-async function pushSubscription() {
-  const registration = await navigator.serviceWorker.getRegistration('/docket/');
-  return registration ? registration.pushManager.getSubscription() : null;
+// Its own worker, running: the page itself is outside the worker's part of the
+// site, so the browser's own "ready" would never come.
+function running(registration) {
+  const worker = registration.active || registration.waiting || registration.installing;
+  if (!worker || worker.state === 'activated') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    worker.addEventListener('statechange', () => {
+      if (worker.state === 'activated') resolve();
+      else if (worker.state === 'redundant') reject(new Error('the browser did not keep what shows them'));
+    });
+  });
 }
 
+function turnedOnBy() {
+  try {
+    return localStorage.getItem(PUSH_FOR);
+  } catch {
+    return null;
+  }
+}
+
+// Shown once it is known who is signed in. The server holds a device's
+// notifications for the sign-in that turned them on, so a new sign-in of the
+// same person takes them over; anyone else's here are ended.
 export async function showNotify() {
   if (!canPush()) return;
   $('notify').hidden = false;
@@ -28,6 +48,19 @@ export async function showNotify() {
     $('notify-text').checked = false;
   }
   const subscription = await pushSubscription().catch(() => null);
+  if (subscription && turnedOnBy() !== session.me) {
+    await endPush();
+    drawNotify(false);
+    return;
+  }
+  if (subscription) {
+    try {
+      await sendSubscription(subscription);
+    } catch (error) {
+      drawNotify(false, `Not on just now: ${asText(error.message)}`);
+      return;
+    }
+  }
   drawNotify(Boolean(subscription));
 }
 
@@ -52,11 +85,7 @@ export async function toggleNotify() {
   $('notify-toggle').disabled = true;
   try {
     if ($('notify-toggle').dataset.on === 'yes') {
-      const subscription = await pushSubscription();
-      if (subscription) {
-        await call('POST', '/v1/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => undefined);
-        await subscription.unsubscribe();
-      }
+      await endPush();
       drawNotify(false);
       return;
     }
@@ -66,13 +95,18 @@ export async function toggleNotify() {
       return;
     }
     const registration = await navigator.serviceWorker.register('/docket/sw.js', { scope: '/docket/' });
-    await navigator.serviceWorker.ready;
+    await running(registration);
     const { publicKey } = await call('GET', '/v1/push/key');
     const subscription = await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: fromBase64Url(publicKey),
     });
     await sendSubscription(subscription);
+    try {
+      localStorage.setItem(PUSH_FOR, session.me);
+    } catch {
+      // On until the next visit then.
+    }
     drawNotify(true);
   } catch (error) {
     drawNotify(false, `Could not turn notifications on: ${asText(error.message)}`);

@@ -66,6 +66,52 @@ export function since(when) {
   return `${Math.floor(minutes / (24 * 60))}d`;
 }
 
+// The same words as ago(), in a node that keeps up as time passes (tick()).
+export function agoNode(when, props) {
+  const at = toMillis(when);
+  if (at === null) return null;
+  return el('time', { ...props, datetime: new Date(at).toISOString(), 'data-ago': at, text: ago(at) });
+}
+
+// Brings every such node up to date where it is: nothing is drawn again, so
+// nobody loses their place in what they are reading or writing.
+export function tick() {
+  for (const node of document.querySelectorAll('[data-ago]')) {
+    const words = ago(Number(node.dataset.ago));
+    if (node.textContent !== words) node.textContent = words;
+  }
+}
+
+// Draws again, and puts the person back where they were: on the same control,
+// with the cursor and the selection as they had them. A control that is gone,
+// or can't be used just now, leaves them on the card it was on.
+export function keepPlace(draw) {
+  const held = document.activeElement;
+  const name = held && held.dataset ? held.dataset.focus : null;
+  const card = held && held.closest ? held.closest('[data-key]') : null;
+  const key = card ? card.dataset.key : null;
+  const isText = Boolean(name) && typeof held.selectionStart === 'number';
+  const place = isText ? [held.selectionStart, held.selectionEnd, held.selectionDirection, held.scrollTop] : null;
+  draw();
+  if (!name && !key) return;
+  if (document.activeElement === held && document.contains(held)) return;
+  const again = name ? document.querySelector(`[data-focus="${CSS.escape(name)}"]`) : null;
+  if (again) again.focus({ preventScroll: true });
+  if (again && document.activeElement === again) {
+    if (place) {
+      again.setSelectionRange(place[0], place[1], place[2]);
+      again.scrollTop = place[3];
+    }
+    return;
+  }
+  focusCard(key);
+}
+
+export function focusCard(key) {
+  const card = key ? document.querySelector(`[data-key="${CSS.escape(key)}"]`) : null;
+  if (card) card.focus({ preventScroll: true });
+}
+
 export function ago(when) {
   const at = toMillis(when);
   if (at === null) return '';

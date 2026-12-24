@@ -4,9 +4,17 @@
 import { call, Refused } from '../shared/api.js';
 import { $, asText } from '../shared/dom.js';
 
+// The code whose machine is shown: what Approve and Refuse are about.
+let lookedUp = null;
+
+function hideRequest() {
+  lookedUp = null;
+  $('connect-request').hidden = true;
+}
+
 export function showConnect() {
   $('connect').hidden = false;
-  $('connect-request').hidden = true;
+  hideRequest();
   $('connect-result').textContent = '';
   $('connect-error').textContent = '';
   const given = new URLSearchParams(location.search).get('code');
@@ -26,12 +34,14 @@ function mayDo({ kind, scopes }) {
 
 export async function lookUpCode() {
   const code = $('user-code').value.trim();
-  $('connect-request').hidden = true;
+  hideRequest();
   $('connect-result').textContent = '';
   $('connect-error').textContent = '';
   if (!code) return;
   try {
     const request = await call('GET', `/v1/device/${encodeURIComponent(code)}`);
+    if ($('user-code').value.trim() !== code) return;  // Another was typed meanwhile.
+    lookedUp = code;
     $('connect-label').textContent = asText(request.label);
     $('connect-may').textContent = mayDo(request);
     $('connect-request').hidden = false;
@@ -43,11 +53,12 @@ export async function lookUpCode() {
 }
 
 export async function decideCode(approve) {
-  const code = $('user-code').value.trim();
+  const code = lookedUp;
+  if (!code) return;
   $('connect-error').textContent = '';
   try {
     await call('POST', '/v1/device/decide', { userCode: code, approve });
-    $('connect-request').hidden = true;
+    hideRequest();
     $('user-code').value = '';
     $('connect-result').textContent = approve
       ? 'Approved. The machine is signed in; it says so within a few seconds.'
@@ -57,8 +68,13 @@ export async function decideCode(approve) {
   }
 }
 
+// Another code typed: the machine shown is no longer the one it names.
+export function codeChanged() {
+  if ($('user-code').value.trim() !== lookedUp) hideRequest();
+}
+
 export function forgetCode() {
-  $('connect-request').hidden = true;
+  hideRequest();
   $('user-code').value = '';
   $('connect-result').textContent = '';
 }

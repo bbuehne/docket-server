@@ -5,6 +5,7 @@
 import { KEY_STORE, Refused, call, connected, onRefused, session } from './api.js';
 import { $, asText } from './dom.js';
 import { applyTheme, currentTheme, nextTheme, showLink } from './header.js';
+import { endPush } from './push.js';
 import { readySigning } from './signing.js';
 
 let page = {
@@ -183,6 +184,9 @@ async function signInWithAccess() {
 }
 
 async function leave() {
+  // This browser's notifications go with them: the next to use it may be
+  // someone else. A push service that is slow to answer isn't waited for.
+  await Promise.race([endPush(), new Promise(resolve => setTimeout(resolve, 3000))]);
   if (session.signedIn) {
     try {
       await call('POST', '/v1/signout', undefined, true);

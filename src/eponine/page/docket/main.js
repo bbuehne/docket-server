@@ -2,12 +2,12 @@
 // any other: it reads and answers through the server's /v1 calls alone.
 
 import { connected } from '../shared/api.js';
-import { $ } from '../shared/dom.js';
+import { $, keepPlace, tick } from '../shared/dom.js';
 import { startPage } from '../shared/signin.js';
 import { clearMovedOn, drawFilters } from './filters.js';
 import { openLinked, showLinked } from './links.js';
 import { drawHeld, drawProject } from './list.js';
-import { listen, loadAll } from './live.js';
+import { listen, loadAll, lookAgain } from './live.js';
 import { changeNotifyText, showNotify, toggleNotify } from './notifications.js';
 import { assignColors, groupByProject, loadView, passes, projectOf, readProjectFromAddress, saveView, showProject } from './projects.js';
 import { drawStakeholder } from './stakeholders.js';
@@ -15,8 +15,6 @@ import { drawWith, forget, keyOf, render, state } from './state.js';
 
 function draw() {
   if (!connected()) return;
-  const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.focus : null;
-
   const withItems = [...state.targets.values()]
     .filter(target => Array.isArray(target.items) && target.items.length > 0);
   const projects = groupByProject(withItems);
@@ -45,12 +43,8 @@ function draw() {
 
   const live = new Set(withItems.flatMap(target => target.items.map(item => keyOf(target.id, item.id))));
   for (const key of state.cards.keys()) if (!live.has(key)) state.cards.delete(key);
-
-  if (focused) {
-    const again = document.querySelector(`[data-focus="${CSS.escape(focused)}"]`);
-    if (again && again !== document.activeElement) again.focus();
-  }
-  showLinked();
+  // What was being written stays a while, in case the item comes back.
+  for (const [key, draft] of state.drafts) if (!live.has(key)) draft.isGone = true;
 }
 
 function closed() {
@@ -115,17 +109,23 @@ function addresses() {
   }
 }
 
-drawWith(draw);
+drawWith(() => {
+  keepPlace(draw);
+  tick();
+  showLinked();
+});
 loadView();
 controls();
 addresses();
 // Times like "5 min ago" move on even when nothing else does.
 setInterval(render, 60000);
+window.addEventListener('online', () => lookAgain());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) lookAgain(); });
 startPage({
   title: 'Docket',
   load: loadAll,
-  opened: () => { listen(); showNotify(); },
+  opened: () => listen(),
   closed,
-  knowsWho: render,
+  knowsWho: () => { render(); showNotify(); },
   cannotLoad: 'This key cannot see a docket. Use a client key with the see scope (and answer, to answer).',
 });

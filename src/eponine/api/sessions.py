@@ -45,6 +45,8 @@ def add(app: FastAPI, server: Server) -> None:
             store.register_service(key.person_id, body.tool, body.service.name)
         target = server.owned_target(target_id, key)
         server.broadcast(target, 'target', None)
+        for response_id in store.offer_again(target_id):
+            server.announce_response(key.person_id, response_id)
         owner = store.person(key.person_id)
         # All of them, each time: a session that didn't get this reply connects
         # again, so what it lists needs no word back.
@@ -82,7 +84,7 @@ def add(app: FastAPI, server: Server) -> None:
         # Items came, went or changed: badges follow, after any notification
         # (which carries its own badge).
         background.add_task(push.update_badges, store.to_notify(target))
-        server.broadcast(target, 'queue', {'target': target_id, 'items': server.items_with_answers(target_id)})
+        server.announce_queue(target_id)
         return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
 
     @app.get('/v1/targets/{target_id}/responses', response_model=Responses)

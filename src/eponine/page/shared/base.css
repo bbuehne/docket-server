@@ -144,5 +144,8 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
   .bar .nav, .bar button { margin-right: 0; }
   .bar button { padding: 0.25rem 0.5rem; font-size: 0.85rem; }
 }
+@media (max-width: 22rem) {
+  .bar { flex-wrap: wrap; }
+}
 
 .theme-toggle { font-size: 0.85rem; padding: 0.25rem 0.6rem; margin-right: 0.5rem; }

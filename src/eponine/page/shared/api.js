@@ -46,6 +46,14 @@ async function reach(path, how) {
   }
 }
 
+// What the server said was wrong with a message, by the name of the part.
+function whatIsWrong(detail) {
+  const [first] = Array.isArray(detail) ? detail : [];
+  if (!first || typeof first.msg !== 'string') return null;
+  const part = Array.isArray(first.loc) ? first.loc.filter(one => one !== 'body').join(' ') : '';
+  return `The server could not take that: ${part ? `${part}: ` : ''}${first.msg}.`;
+}
+
 export async function call(method, path, body, quiet) {
   const how = credentialsOf();
   const answer = await reach(path, {
@@ -71,7 +79,7 @@ export async function call(method, path, body, quiet) {
   }
   if (!answer.ok) {
     const detail = data && data.detail;
-    throw new Refused(answer.status, typeof detail === 'string' ? detail : `The server answered ${answer.status}.`);
+    throw new Refused(answer.status, typeof detail === 'string' ? detail : whatIsWrong(detail) ?? `The server answered ${answer.status}.`);
   }
   return data;
 }

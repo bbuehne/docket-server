@@ -6,7 +6,7 @@ import { call } from '../shared/api.js';
 import { $ } from '../shared/dom.js';
 import { showLink } from '../shared/header.js';
 import { startPage } from '../shared/signin.js';
-import { decideCode, forgetCode, lookUpCode, showConnect } from './connect.js';
+import { codeChanged, decideCode, forgetCode, lookUpCode, showConnect } from './connect.js';
 import { copyNewKey, forgetKeys, hideNewKey, issueKey, showKeys } from './keys.js';
 
 const connecting = location.pathname.replace(/\/+$/, '') === '/docket/connect';
@@ -17,6 +17,7 @@ const onSubmit = (form, what) => $(form).addEventListener('submit', event => {
 });
 onSubmit('connect-form', lookUpCode);
 onSubmit('key-form', issueKey);
+$('user-code').addEventListener('input', () => codeChanged());
 $('connect-approve').addEventListener('click', () => decideCode(true));
 $('connect-refuse').addEventListener('click', () => decideCode(false));
 $('key-copy').addEventListener('click', () => copyNewKey());

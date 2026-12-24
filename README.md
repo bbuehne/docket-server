@@ -233,13 +233,15 @@ for a machine running Claude Code or for a program that sees, or sees and
 answers, the docket (shown once), and revokes any of them. It needs a key
 that can see and answer: a signed-in browser, or a desktop app with both scopes.
 
-Or through an OpenID Connect provider (Google, Microsoft, a company's own):
+Or through an OpenID Connect provider (Google, or a company's own):
 register an app there with the redirect address
 `https://YOUR-SERVER/v1/signin/oidc/callback`, then start the server with
 `--oidc-issuer https://... --oidc-client-id ID --oidc-name Google` and the
 secret in `EPONINE_OIDC_SECRET` (never on the command line). The page then
 offers "Sign in with Google"; the person whose verified email the provider
-names is signed in, so give each person theirs with `person email`.
+names is signed in, so give each person theirs with `person email`. The
+provider must say that the email is verified (`email_verified` in its ID
+token); one that doesn't signs nobody in.
 
 **Teams.** The operator makes a team and its first admin
 (`team add lighting`, `team member lighting sam --admin`); from then on its
@@ -281,7 +283,8 @@ items.
    (on its page: "Send this project's stakeholder questions without asking me
    first"). A project with no stakeholders keeps it as a draft.
 3. **Stakeholders answer on the page,** signed in: an option, words, or both.
-   They are notified when one is sent to them.
+   They are notified when one is sent to them, on devices set to notify at
+   medium priority or below: these questions count as medium.
 4. **Every answer comes to the owner,** named, and to no session. The owner
    accepts one as given, or decides in their own words.
 5. **The decision goes to the project's sessions:** each open one at once

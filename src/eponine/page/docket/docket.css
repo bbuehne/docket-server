@@ -196,3 +196,7 @@ button.project-banner { cursor: pointer; }
   .segmented button { flex: 1 1 auto; text-align: center; padding: 0.35rem 0.5rem; }
   .item, .stakeholder-q { scroll-margin-top: 10rem; }
 }
+
+/* Names and reasons a tool made up may be one long word: they break. */
+.group-head > span, .chip { min-width: 0; overflow-wrap: anywhere; }
+.group-head button { flex: 0 0 auto; }

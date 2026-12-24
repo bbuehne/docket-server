@@ -78,7 +78,9 @@ def add(app: FastAPI, server: Server) -> None:
                                    stakeholder=body.stakeholder)
         if not body.stakeholder:
             server.wake_sessions_of(key.person_id)  # Whose devices may answer may have changed.
-        row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
+        row = next((one for one in store.shares_given(key.person_id) if one['id'] == share_id), None)
+        if row is None:
+            raise HTTPException(409, 'this share was removed at that moment: share it again')
         sees_differently(row, store.people_of_share(row))
         return share_view(row, True)
 

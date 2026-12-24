@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import itertools
 import json
 import re
 import secrets
@@ -433,8 +434,9 @@ class Store:
         for known in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ? AND person_id IS ? AND team_id IS ?'
                                ' AND stakeholder = ?', (owner_id, machine, person_id, team_id, int(stakeholder))):
             if same_project(known['root'], root):
-                self._run('UPDATE shares SET can_answer = ?, straight_through = ? WHERE id = ?',
-                          (int(can_answer), int(can_answer and straight_through), known['id']))
+                if not self._run('UPDATE shares SET can_answer = ?, straight_through = ? WHERE id = ?',
+                                 (int(can_answer), int(can_answer and straight_through), known['id'])).rowcount:
+                    continue  # Removed at this moment: it is made anew.
                 if bool(known['can_answer']) != can_answer:
                     self.answerers_changed(owner_id)
                 self.audit('share.change', person_id=owner_id, detail={'share': known['id'], 'answer': can_answer,
@@ -679,12 +681,18 @@ class Store:
         return changed > 0
 
     def answer_stakeholder_question(self, question_id: int, key: Key, choice: str | None, text: str) -> int:
-        """A stakeholder's answer; a second one from them replaces the first."""
-        self._run('INSERT INTO stakeholder_answers (question_id, person_id, key_id, choice, text, answered_at)'
-                  ' VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (question_id, person_id) DO UPDATE SET'
-                  ' key_id = excluded.key_id, choice = excluded.choice, text = excluded.text,'
+        """A stakeholder's answer, or 0 when the question takes no more. A second
+        one from them replaces the first, under a new id: the owner accepts an
+        answer by its id, so never one that changed after they read it."""
+        given = self._run(
+                  'INSERT INTO stakeholder_answers (question_id, person_id, key_id, choice, text, answered_at)'
+                  " SELECT id, ?, ?, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
+                  ' ON CONFLICT (question_id, person_id) DO UPDATE SET'
+                  ' id = (SELECT MAX(id) + 1 FROM stakeholder_answers), key_id = excluded.key_id, choice = excluded.choice, text = excluded.text,'
                   ' answered_at = excluded.answered_at',
-                  (question_id, key.person_id, key.id, choice, text, self.now()))
+                  (key.person_id, key.id, choice, text, self.now(), question_id)).rowcount
+        if not given:
+            return 0
         row = self._one('SELECT id FROM stakeholder_answers WHERE question_id = ? AND person_id = ?',
                         (question_id, key.person_id))
         self.audit('stakeholder.answer', person_id=key.person_id, key_id=key.id, detail={'question': question_id})
@@ -698,8 +706,10 @@ class Store:
         """The owner's decision, in their words or a stakeholder's. Only a
         question that is out can be decided, once."""
         changed = self._run("UPDATE stakeholder_questions SET state = 'decided', decided_at = ?, decision = ?,"
-                            " decided_from = ? WHERE id = ? AND state = 'out'",
-                            (self.now(), decision, from_answer, question_id)).rowcount
+                            " decided_from = ? WHERE id = ? AND state = 'out' AND (? IS NULL OR EXISTS"
+                            ' (SELECT 1 FROM stakeholder_answers WHERE id = ? AND question_id = ?))',
+                            (self.now(), decision, from_answer, question_id, from_answer, from_answer,
+                             question_id)).rowcount
         if changed:
             self.audit('stakeholder.decide', person_id=by, detail={'question': question_id, 'from': from_answer})
         return changed > 0
@@ -708,12 +718,12 @@ class Store:
         """A person's own projects' questions, and those sent to them as a
         stakeholder (while they still are one)."""
         own = self._all('SELECT * FROM stakeholder_questions WHERE owner_id = ? ORDER BY id DESC LIMIT 500', (person_id,))
-        theirs = [row for row in self._all(
+        # Only then the newest of them: other people's never crowd theirs out.
+        theirs = (row for row in self._all(
             "SELECT * FROM stakeholder_questions WHERE owner_id != ? AND state IN ('out', 'decided')"
-            ' ORDER BY id DESC LIMIT 500', (person_id,))
-            if person_id in json.loads(row['addressees'])
-            and person_id in self.stakeholders_of(row['owner_id'], row['machine'], row['root'])]
-        return own + theirs
+            ' AND EXISTS (SELECT 1 FROM json_each(addressees) WHERE value = ?) ORDER BY id DESC', (person_id, person_id))
+            if person_id in self.stakeholders_of(row['owner_id'], row['machine'], row['root']))
+        return own + list(itertools.islice(theirs, 500))
 
     def decisions_of(self, owner_id: int, machine: str, root: str, limit: int = 50) -> list[sqlite3.Row]:
         """A project's decisions, oldest first: the latest `limit` of them."""
@@ -963,12 +973,18 @@ class Store:
             (target_id, key.person_id, tool, session_id, name, cwd, root, repo_root, machine, project, key.id,
              now, now),
         )
-        # What the target held when it last ran, it may have lost: offer it again.
-        self._run('UPDATE responses SET state = ?, delivered_at = NULL'
-                  ' WHERE target_id = ? AND state = ? AND waiting IS NOT NULL', ('pending', target_id, 'delivered'))
         self.audit('target.connect', person_id=key.person_id, key_id=key.id, target_id=target_id,
                    detail={'tool': tool, 'name': name, 'machine': machine})
         return target_id
+
+    def offer_again(self, target_id: str) -> list[str]:
+        """What a target held when it last ran, it may have lost: it is offered
+        again, still saying what it waits for. Returns which responses those are."""
+        with self._lock:
+            return [row['id'] for row in self._db.execute(
+                'UPDATE responses SET state = ?, delivered_at = NULL'
+                ' WHERE target_id = ? AND state = ? AND waiting IS NOT NULL RETURNING id',
+                ('pending', target_id, 'delivered')).fetchall()]
 
     def target(self, target_id: str) -> sqlite3.Row | None:
         return self._one('SELECT * FROM targets WHERE id = ?', (target_id,))
@@ -1078,7 +1094,7 @@ class Store:
         """What waits for a target: every pending response, oldest first, and any
         delivered so long ago with no outcome that the target likely lost it.
         One the target said it holds (`waiting`) is not offered again on a
-        timer: only when the target connects again (see connect_target)."""
+        timer: only when the target connects again (see offer_again)."""
         now = self.now()
         # Found and taken in one step: one that is withdrawn, replaced or
         # settled at this moment is either taken or not, never both.

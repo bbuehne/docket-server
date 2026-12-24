@@ -28,6 +28,38 @@ version running, and `formats`, which changes whenever a message does.
   after an earlier upgrade was gone back from.
 - An issue list deleted because nobody refreshed it is told of like any other
   change.
+- "Turn on" for a browser's notifications never finished. It does; they last
+  through a new sign-in, and end when their person signs out or forgets the key.
+- A sign-in through an identity provider counts only in the browser that began
+  it.
+- The owner of a stakeholder question can accept only the answer they read. One
+  changed since is refused, and shown as it is now.
+- What is being written under a stakeholder question stays when any of them
+  changes or a reading fails, and a button pressed twice sends once.
+- A notification that failed is tried again only for someone it still concerns:
+  not after a share ended, a project was muted or a question was answered.
+- A link told to a Discord channel is to the address the owner's page uses, not
+  the one the session happens to call.
+- Many questions between other people no longer push a stakeholder's own out of
+  their list.
+- The docket page notices a connection that has died without saying so, and
+  connects again at once when the network returns.
+- An option picked, then taken away by the session, is no longer sent. Words
+  written while an answer is on its way are kept. An option too long to be sent
+  says so.
+- The keyboard keeps its place on the page: the cursor in what is typed, and the
+  button or card it was on, also as the minutes pass and when a row is opened.
+- "Clear all moved-on" clears only what the search and the filters leave.
+- A link to a decided question shows it.
+- Approving a machine lets in the one shown, not another whose code was typed
+  since.
+- Whoever answered hears what became of it, also once the project is no longer
+  shared with them. Clients hear when a session that came back is offered an
+  answer again, and a queue is never told with an older answer than was told
+  before.
+- An address that is none, given for a browser's notifications, and a share
+  removed as it was made again, were answered with a server error.
+- Long names no longer run off a narrow screen.
 
 ## 0.3.0 (2026-12-23)
 

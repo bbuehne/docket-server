@@ -8,16 +8,19 @@ import { keyOf, state, unsettled } from './state.js';
 
 // The bar of filters: each project as a chip with how many of its items pass
 // the other filters; the counts beside the switches say what they hide.
-// Clears every item Claude moved on from that is in view and has nothing on
-// its way: each is its own response, signed like any other.
+// What "Clear all moved-on" clears: every item Claude moved on from that the
+// project, the search and the other filters leave, and has nothing on its way.
+const clearable = (target, item) => isMovedOn(item) && passes(target, item, true)
+  && (!state.view.project || projectOf(target).key === state.view.project)
+  && !unsettled(state.latest.get(keyOf(target.id, item.id)));
+
+// Each is its own response, signed like any other.
 export async function clearMovedOn() {
   const view = state.view;
-  const targets = [...state.targets.values()].filter(target => !view.project || projectOf(target).key === view.project);
-  const due = targets.flatMap(target => (target.items || [])
-    .filter(item => isMovedOn(item) && !unsettled(state.latest.get(keyOf(target.id, item.id))))
-    .map(item => [target, item]));
+  const due = [...state.targets.values()].flatMap(target => (target.items || [])
+    .filter(item => clearable(target, item)).map(item => [target, item]));
   if (!due.length) return;
-  const where = view.project ? ` in ${projectOf(targets[0]).label}` : '';
+  const where = view.project ? ` in ${projectOf(due[0][0]).label}` : '';
   if (!window.confirm(`Clear ${due.length} item${due.length === 1 ? '' : 's'} Claude moved on from${where}? Each session keeps what it went with.`)) return;
   for (const [target, item] of due) await respond(target, item, 'keep', {});
 }
@@ -30,8 +33,7 @@ export function drawFilters(projects) {
     return passes(target, item);
   };
   const countFor = project => project.sessions.reduce((sum, target) => sum + target.items.filter(item => counted(target, item)).length, 0);
-  const movedOn = all.filter(([target, item]) => isMovedOn(item) && !unsettled(state.latest.get(keyOf(target.id, item.id)))
-    && (!view.project || projectOf(target).key === view.project)).length;
+  const movedOn = all.filter(([target, item]) => clearable(target, item)).length;
   $('moved-count').textContent = `(${all.filter(([, item]) => isMovedOn(item)).length})`;
   $('clear-moved').hidden = movedOn === 0;
   $('clear-moved').textContent = `Clear all moved-on (${movedOn})`;

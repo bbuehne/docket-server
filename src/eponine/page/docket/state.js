@@ -7,9 +7,13 @@ export const state = {
   targets: new Map(),   // target id -> target, with its items
   review: [],           // responses held for the person's review
   stakeholder: [],      // stakeholder questions: the person's own projects', and those sent to them
-  stakeholderDrawn: null, // what the stakeholder section was last drawn from
+  stakeholderDrafts: new Map(), // question id -> what is being written or picked under it
+  stakeholderCards: new Map(),  // question id -> { signature, node }, kept across renders
+  stakeholderBusy: new Set(),   // question id with a request on its way
+  stakeholderErrors: new Map(), // question id -> a refusal to show under it
+  decidedOpen: false,   // whether the list of decided questions is open
   latest: new Map(),    // "target/item" -> the newest response to it
-  drafts: new Map(),    // "target/item" -> { text, picks } the person is composing
+  drafts: new Map(),    // "target/item" -> { text, picks, asked, isGone } the person is composing
   busy: new Set(),      // "target/item" with a request on its way
   errors: new Map(),    // "target/item" -> a refusal to show under the item
   cards: new Map(),     // "target/item" -> { signature, node }: cards kept across renders
@@ -29,12 +33,13 @@ export function forget() {
   if (state.stream) state.stream.abort();
   state.stream = null;
   state.live = false;
-  for (const kept of [state.targets, state.latest, state.drafts, state.busy, state.errors, state.cards, state.opened]) {
+  for (const kept of [state.targets, state.latest, state.drafts, state.busy, state.errors, state.cards, state.opened,
+    state.stakeholderDrafts, state.stakeholderCards, state.stakeholderBusy, state.stakeholderErrors]) {
     kept.clear();
   }
   state.review = [];
   state.stakeholder = [];
-  state.stakeholderDrawn = null;
+  state.decidedOpen = false;
   state.headFor = null;
   state.view.search = '';
 }

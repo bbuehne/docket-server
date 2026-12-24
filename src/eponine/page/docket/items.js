@@ -1,7 +1,7 @@
 // One question or task, opened: what it says, and every way to answer it.
 
 import { call, session } from '../shared/api.js';
-import { ago, asText, el } from '../shared/dom.js';
+import { agoNode, asText, el } from '../shared/dom.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
@@ -38,6 +38,8 @@ export function said(response) {
 export async function respond(target, item, action, extra) {
   const key = keyOf(target.id, item.id);
   if (state.busy.has(key)) return;
+  const draft = state.drafts.get(key);
+  const sent = draft ? draft.text : '';
   state.busy.add(key);
   state.errors.delete(key);
   render();
@@ -51,7 +53,11 @@ export async function respond(target, item, action, extra) {
     }, item);
     const response = await call('POST', `/v1/targets/${encodeURIComponent(target.id)}/items/${encodeURIComponent(item.id)}/responses`, body);
     fromReply(response);
-    if (action === 'answer' || action === 'finish') state.drafts.delete(key);
+    if (action === 'answer' || action === 'finish') {
+      // What was written while it was on its way was not sent: it stays.
+      if (draft && draft.text !== sent) draft.picks = [];
+      else state.drafts.delete(key);
+    }
   } catch (error) {
     state.errors.set(key, error.message);
   } finally {
@@ -71,7 +77,16 @@ function confirmCorrection(item) {
   return { ok, extra: { asCorrection: true } };
 }
 
+// The server takes a choice of one line, at most this long.
+const CHOICE_MAX = 300;
+
 function answer(target, item, choices, text) {
+  if (choices.some(one => [...one].length > CHOICE_MAX || /[\u0000-\u001f\u007f]/.test(one))) {
+    state.errors.set(keyOf(target.id, item.id),
+      `That option can't be sent as a choice: it has more than one line, or more than ${CHOICE_MAX} characters. Write which one you mean instead.`);
+    render();
+    return;
+  }
   const { ok, extra } = confirmCorrection(item);
   if (!ok) return;
   respond(target, item, 'answer', { choices, text, ...extra });
@@ -116,13 +131,29 @@ function responseNote(response) {
   return el('p', { class: `note ${words[1]}` }, `${from}: ${said(response)}. ${words[0]}${reason}`);
 }
 
+// What the person is writing or picking under an item. Picks are of the
+// question as it was asked: asked anew, they are let go. Words stay, unless the
+// item went and another came back under its id.
+function draftOf(key, item) {
+  const asked = JSON.stringify([item.kind, item.title, item.content]);
+  let draft = state.drafts.get(key);
+  if (!draft || (draft.isGone && draft.asked !== asked)) draft = { text: '', picks: [], asked };
+  if (draft.asked !== asked) draft.picks = [];
+  draft.asked = asked;
+  draft.isGone = false;
+  state.drafts.set(key, draft);
+  return draft;
+}
+
 export function drawItem(target, item) {
   const key = keyOf(target.id, item.id);
   const content = item.content || {};
   const meta = item.meta || {};
   const busy = state.busy.has(key);
-  const draft = state.drafts.get(key) || { text: '', picks: [] };
-  state.drafts.set(key, draft);
+  const draft = draftOf(key, item);
+  // Every control is named, so a card drawn again leaves the person on it; and
+  // the card itself can be moved to, as when it is opened.
+  const named = name => `${key}/${name}`;
   const assumed = item.status === 'assumed';
   const deferred = meta.isDeferred === true;
 
@@ -133,7 +164,7 @@ export function drawItem(target, item) {
   if (item.kind === 'task') chips.push(el('span', { class: 'chip', text: 'for you to do' }));
   if (deferred) chips.push(el('span', { class: 'chip', text: 'set aside' }));
   if (meta.askedBy) chips.push(el('span', { class: 'chip', text: `asked by ${asText(meta.askedBy)}` }));
-  if (meta.askedAt) chips.push(el('span', { class: 'chip', text: ago(meta.askedAt) }));
+  if (meta.askedAt) chips.push(agoNode(meta.askedAt, { class: 'chip' }));
 
   const parts = [
     // Folds the card back to its one-line row. Only the view changes: it
@@ -142,7 +173,13 @@ export function drawItem(target, item) {
       type: 'button', class: 'quiet collapse-item', 'aria-expanded': 'true',
       'aria-label': 'Collapse to one line (nothing is sent)', title: 'Show as one line again. Nothing is sent.',
       text: '▴ Collapse',
-      onclick: () => { state.opened.delete(key); render(); },
+      'data-focus': named('collapse'),
+      onclick: () => {
+        state.opened.delete(key);
+        render();
+        const row = document.querySelector(`[data-focus="${CSS.escape(named('row'))}"]`);
+        if (row) row.focus({ preventScroll: true });
+      },
     }),
     el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
     chips.length ? el('div', { class: 'chips' }, chips) : null,
@@ -178,17 +215,17 @@ export function drawItem(target, item) {
       // it, or it can be taken back here.
       const busy = state.busy.has(`review/${waiting.id}`);
       parts.push(el('div', { class: 'row' }, [
-        el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Withdraw this answer',
+        el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Withdraw this answer', 'data-focus': named('withdraw'),
           onclick: () => resolve(waiting, 'dismiss') }),
       ]));
       const error = state.errors.get(`review/${waiting.id}`);
       if (error) parts.push(el('p', { class: 'note bad', role: 'alert', text: error }));
     }
-    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
+    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
   }
   if (target.access === 'see') {
     parts.push(el('p', { class: 'muted', text: `Shared with you by ${asText(target.owner)} to see, not to answer.` }));
-    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
+    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
   }
   if (target.endedAt) {
     parts.push(el('p', { class: 'muted', text: 'This session has ended. An answer waits for it until it resumes.' }));
@@ -215,6 +252,7 @@ export function drawItem(target, item) {
           class: `option${picked ? ' picked' : ''}${label === recommended ? ' recommended' : ''}`,
           'aria-pressed': isMulti ? String(picked) : undefined,
           disabled: busy,
+          'data-focus': named(`option/${label}`),
           text: label,
           onclick: () => {
             if (!isMulti) {
@@ -232,6 +270,7 @@ export function drawItem(target, item) {
       el('button', {
         type: 'button',
         disabled: busy,
+        'data-focus': named('send'),
         text: isMulti && options.length ? 'Send' : 'Send answer',
         onclick: () => {
           const words = draft.text.trim();
@@ -248,8 +287,8 @@ export function drawItem(target, item) {
   } else if (item.kind === 'task') {
     parts.push(text);
     parts.push(el('div', { class: 'row' }, [
-      el('button', { type: 'button', disabled: busy, text: 'Done', onclick: () => respond(target, item, 'finish', { isDone: true, text: draft.text.trim() }) }),
-      el('button', { type: 'button', class: 'quiet', disabled: busy, text: "Can't do it", onclick: () => respond(target, item, 'finish', { isDone: false, text: draft.text.trim() }) }),
+      el('button', { type: 'button', disabled: busy, 'data-focus': named('done'), text: 'Done', onclick: () => respond(target, item, 'finish', { isDone: true, text: draft.text.trim() }) }),
+      el('button', { type: 'button', class: 'quiet', disabled: busy, 'data-focus': named('cannot'), text: "Can't do it", onclick: () => respond(target, item, 'finish', { isDone: false, text: draft.text.trim() }) }),
     ]));
   } else {
     parts.push(el('p', { class: 'muted', text: `This page doesn't know "${asText(item.kind)}" items. Its content:` }));
@@ -260,6 +299,7 @@ export function drawItem(target, item) {
     assumed ? el('button', {
       type: 'button',
       disabled: busy,
+      'data-focus': named('keep'),
       text: 'Clear: keep what Claude went with',
       onclick: () => respond(target, item, 'keep', {}),
     }) : null,
@@ -267,6 +307,7 @@ export function drawItem(target, item) {
       type: 'button',
       class: 'quiet',
       disabled: busy,
+      'data-focus': named('discuss'),
       text: "Let's discuss",
       onclick: () => respond(target, item, 'discuss', assumed ? { asCorrection: true } : {}),
     }),
@@ -276,6 +317,7 @@ export function drawItem(target, item) {
       type: 'button',
       class: 'quiet',
       disabled: busy,
+      'data-focus': named('defer'),
       text: deferred ? 'Bring back' : 'Defer',
       onclick: () => respond(target, item, 'defer', { isDeferred: !deferred }),
     }));
@@ -288,5 +330,5 @@ export function drawItem(target, item) {
   const refusal = state.errors.get(key);
   if (refusal) parts.push(el('p', { class: 'note bad', role: 'alert', text: refusal }));
 
-  return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key }, parts);
+  return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
 }

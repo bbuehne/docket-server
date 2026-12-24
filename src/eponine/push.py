@@ -47,9 +47,12 @@ TTL = 12 * 3600
 
 
 def is_push_service(endpoint: str) -> bool:
-    parts = urlsplit(endpoint)
-    host = (parts.hostname or '').lower()
-    return (parts.scheme == 'https' and parts.port in (None, 443) and not parts.username
+    try:
+        parts = urlsplit(endpoint)
+        host, port = (parts.hostname or '').lower(), parts.port
+    except ValueError:  # Not an address at all, or no such port.
+        return False
+    return (parts.scheme == 'https' and port in (None, 443) and not parts.username
             and any(host == service or host.endswith('.' + service) for service in PUSH_SERVICES))
 
 
@@ -197,11 +200,15 @@ class Pusher:
         for timer in list(self._waiting):
             timer.cancel()
 
-    def still_waiting(self, items: list[dict[str, Any]], target: str | None) -> list[dict[str, Any]]:
+    def still_waiting(self, person_id: int, items: list[dict[str, Any]], target: str | None) -> list[dict[str, Any]]:
         """Those of a target's items that still wait for an answer, as they are
-        now: what is worth telling of when a notification is tried again."""
+        now: what is worth telling of when a notification is tried again. None
+        of them if the person may no longer answer them, or muted them."""
         if target is None:
             return items
+        row = self.store.target(target)
+        if row is None or person_id not in self.store.to_notify(row):
+            return []
         now = {item['id']: item for item in self.store.items_of(target)}
         return [now[item['id']] for item in items if item['id'] in now and now[item['id']]['status'] == 'open'
                 and self.store.unsettled_response_for(target, item['id']) is None]
@@ -290,12 +297,15 @@ class Pusher:
                                                   serialization.PublicFormat.UncompressedPoint))
 
     def notify(self, person_id: int, items: Iterable[dict[str, Any]], where: str, target: str | None = None,
-               purpose: str = 'docket', service: str | None = None, only: set[str] | None = None, tries: int = 0) -> int:
+               purpose: str = 'docket', service: str | None = None, only: set[str] | None = None, tries: int = 0,
+               still: Callable[[], bool] | None = None) -> int:
         """Tells each of the person's subscribed devices that items wait.
         A subscription the push service says is gone is dropped. Devices it
         failed to reach (`only` those, the next time) are tried again after
-        each of RETRY_AFTER, of what still waits then. Returns how many were
-        sent."""
+        each of RETRY_AFTER, of what still waits then; for what is no session's
+        item, `still` says whether it does. Returns how many were sent."""
+        if tries and still is not None and not still():
+            return 0
         waiting = list(items)
         if not waiting:
             return 0
@@ -304,7 +314,8 @@ class Pusher:
         sent += self._notify_browsers(person_id, waiting, where, target, purpose, service, only, failed)
         if failed and tries < len(RETRY_AFTER):
             self.later(RETRY_AFTER[tries], lambda: self.notify(
-                person_id, self.still_waiting(waiting, target), where, target, purpose, service, failed, tries + 1))
+                person_id, self.still_waiting(person_id, waiting, target), where, target, purpose, service, failed, tries + 1,
+                still))
         return sent
 
     def _notify_browsers(self, person_id: int, waiting: list[dict[str, Any]], where: str, target: str | None,

@@ -2,7 +2,7 @@
 // session and its project; and what is held for the person to look at.
 
 import { session } from '../shared/api.js';
-import { ago, asText, clock, el, since, toMillis } from '../shared/dom.js';
+import { agoNode, asText, clock, el, focusCard, since, toMillis } from '../shared/dom.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
@@ -40,7 +40,8 @@ function compactRow(target, item) {
     class: 'item-row',
     'aria-expanded': 'false',
     title: 'Open to answer',
-    onclick: () => { state.opened.add(key); render(); },
+    'data-focus': `${key}/row`,
+    onclick: () => { state.opened.add(key); render(); focusCard(key); },
   }, [
     el('span', { class: 'row-title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
     el('span', { class: 'row-marks' }, [...marks, askedAt(item), el('span', { class: 'row-open', 'aria-hidden': 'true', text: '▾' })]),
@@ -53,7 +54,7 @@ function card(target, item) {
   const draft = state.drafts.get(key);
   const signature = JSON.stringify([
     item, target.endedAt || null, state.view.project, state.view.openAll, colorOf(projectOf(target).key), state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
-    draft ? draft.picks : [], Math.floor(Date.now() / 60000),
+    draft ? draft.picks : [],
   ]);
   const kept = state.cards.get(key);
   if (kept && kept.signature === signature) return kept.node;
@@ -70,6 +71,7 @@ function drawGroup(target, name, items) {
       type: 'button',
       class: 'quiet',
       disabled: !open,
+      'data-focus': `${target.id}/group/${name}`,
       text: 'Send what I have',
       onclick: () => respond(target, open, 'send', { group: name }),
     }),
@@ -113,14 +115,14 @@ export function drawHeld(response) {
     target ? projectPill(projectOf(target)) : null,
     el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(response.item) }),
       item ? asText(item.title) : '(no longer queued)']),
-    el('p', { class: 'muted', text: [target ? target.name : 'A session',
+    el('p', { class: 'muted' }, [[target ? target.name : 'A session',
       response.person && response.person !== session.me ? `answered by ${asText(response.person)}` : null,
-      asText(response.client), ago(response.receivedAt)].filter(Boolean).join(' · ') }),
+      asText(response.client)].filter(Boolean).join(' · '), ' · ', agoNode(response.receivedAt)]),
     el('p', { class: 'text', text: `Said: ${said(response)}` }),
     response.reason ? el('p', { class: 'note warn', text: asText(response.reason) }) : null,
     el('div', { class: 'row' }, [
-      el('button', { type: 'button', disabled: busy, text: send, onclick: () => resolve(response, 'send') }),
-      el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Dismiss', onclick: () => resolve(response, 'dismiss') }),
+      el('button', { type: 'button', disabled: busy, text: send, 'data-focus': `${key}/send`, onclick: () => resolve(response, 'send') }),
+      el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Dismiss', 'data-focus': `${key}/dismiss`, onclick: () => resolve(response, 'dismiss') }),
     ]),
     refusal ? el('p', { class: 'note bad', role: 'alert', text: refusal }) : null,
   ]);
@@ -133,6 +135,7 @@ export function drawProject(project) {
     type: 'button',
     class: `project-banner pc-${colorOf(project.key)}`,
     title: `Show only ${project.label}`,
+    'data-focus': `${project.key}/banner`,
     onclick: () => showProject(project.key),
   }, [el('span', { class: 'project-name', text: project.label }), el('span', { class: 'count', text: `${count}` })]);
   return el('section', { class: 'project' }, [banner, ...project.sessions.map(one => drawTarget(one.target, one.items, several))]);
