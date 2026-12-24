@@ -17,7 +17,7 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -28,10 +28,12 @@ from .oidc import OidcProvider
 from .push import Pusher
 from .store import Store
 from .api import (
-    answers, clients, issue_lists, keys, machines, notifications, pages, sessions, sharing, signin, stakeholders, teams,
+    answers, clients, files as file_calls, issue_lists, keys, machines, notifications, pages, sessions, sharing, signin, stakeholders, teams,
 )
 from .api.server import Server
+from .api.files import Files
 from .backup import backup, is_due, warn_if_late
+from .bodycap import BodyCap
 
 #: As pyproject.toml says it, the one place it is written.
 VERSION = version('eponine')
@@ -44,23 +46,23 @@ PURGE_EVERY = 3600.0
 #: In the order their paths are tried: the pages come last, since one of theirs
 #: takes any path under /docket/.
 CALLS = (sessions, clients, answers, signin, machines, keys, teams, sharing, stakeholders, notifications, issue_lists,
-         pages)
+         file_calls, pages)
 
 
 def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access: AccessGate | None = None,
                behind_proxy: bool = False, pusher: Pusher | None = None, oidc: OidcProvider | None = None,
                discord: DiscordNotices | None = None, backups: str | Path | None = None,
-               cloudflare: bool = False) -> FastAPI:
+               cloudflare: bool = False, files: Files | None = None) -> FastAPI:
     """`behind_proxy`: every request comes through a proxy or tunnel that
     names the real caller in a header, so that header is trusted for the
     caller's address (the limits on attempts are per caller). `backups`: a
     folder to copy the database into once a day. `cloudflare`: requests come
     through Cloudflare, whose own header then names the caller; with `access`
-    they always do."""
+    they always do. `files`: the Havresac that holds items' files, if any."""
     store = Store(db_path, now=now)
     push = pusher or Pusher(store)
     push.store = store
-    server = Server(store, push, discord or DiscordNotices(), access, oidc, behind_proxy, cloudflare)
+    server = Server(store, push, discord or DiscordNotices(), access, oidc, behind_proxy, cloudflare, files)
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -84,6 +86,11 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                     await asyncio.to_thread(warn_if_late, store, push, backups)
                 except Exception:
                     log.exception('checking on the backups failed')
+                try:
+                    if files is not None:
+                        await asyncio.to_thread(files.pass_on, store, push)
+                except Exception:
+                    log.exception('passing on what Havresac has to say failed')
                 await asyncio.sleep(PURGE_EVERY)
 
         task = asyncio.create_task(purge_now_and_then())
@@ -93,13 +100,15 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         finally:
             task.cancel()
             push.close()
+            if files is not None:
+                files.close()
             store.close()
 
     app = FastAPI(title='Eponine', version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
     app.state.badge_pool = server.badge_pool
     app.state.hub = server.hub
-    app.add_middleware(BodyCap)
+    app.add_middleware(BodyCap, limit=MAX_BODY)
 
     @app.exception_handler(RequestValidationError)
     def failed_checks(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -123,32 +132,3 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     for calls in CALLS:
         calls.add(app, server)
     return app
-
-
-class BodyCap:
-    """Refuses a request larger than MAX_BODY: at once when it says so, else
-    as soon as it has sent that much. It comes before anything reads the
-    request, so before its key is checked: anyone can send one."""
-
-    def __init__(self, app: Any) -> None:
-        self.app = app
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope['type'] != 'http':
-            await self.app(scope, receive, send)
-            return
-        length = dict(scope['headers']).get(b'content-length', b'')
-        if length.isdigit() and int(length) > MAX_BODY:
-            await JSONResponse({'detail': 'request too large'}, status_code=413)(scope, receive, send)
-            return
-        read = 0
-
-        async def counted() -> Any:
-            nonlocal read
-            message = await receive()
-            read += len(message.get('body', b''))
-            if read > MAX_BODY:
-                raise HTTPException(413, 'request too large')
-            return message
-
-        await self.app(scope, counted, send)

@@ -102,11 +102,21 @@ def page_bytes(name: str) -> bytes:
     return text.encode('utf-8')
 
 
-def page_file(name: str, version: str | None = None) -> Response:
-    headers = PAGE_HEADERS
+def with_files(address: str | None) -> dict[str, str]:
+    """The pages' headers, letting them also show files Havresac holds: only
+    pictures, recordings and what it says of them, never a script of its."""
+    if address is None:
+        return PAGE_HEADERS
+    policy = PAGE_HEADERS['Content-Security-Policy']
+    for what in ('connect-src', 'img-src'):
+        policy = policy.replace(f"{what} 'self'", f"{what} 'self' {address}")
+    return {**PAGE_HEADERS, 'Content-Security-Policy': f'{policy}; media-src {address}'}
+
+
+def page_file(name: str, version: str | None = None, headers: dict[str, str] = PAGE_HEADERS) -> Response:
     if version is not None and version == page_stamp(name):
         # This address will only ever mean these contents.
-        headers = {**PAGE_HEADERS, 'Cache-Control': 'public, max-age=31536000, immutable'}
+        headers = {**headers, 'Cache-Control': 'public, max-age=31536000, immutable'}
     return Response(page_bytes(name), media_type=PAGE_TYPES[PurePosixPath(name).suffix], headers=headers)
 
 
@@ -117,7 +127,7 @@ def add(app: FastAPI, server: Server) -> None:
 
     @app.get('/docket', include_in_schema=False)
     def docket_page() -> Response:
-        return page_file('docket/index.html')
+        return page_file('docket/index.html', headers=with_files(server.files.address if server.files else None))
 
     @app.get('/docket/connect', include_in_schema=False)
     @app.get('/docket/keys', include_in_schema=False)

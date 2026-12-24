@@ -3,6 +3,7 @@
 
 import { session } from '../shared/api.js';
 import { agoNode, asText, clock, el, focusCard, since, toMillis } from '../shared/dom.js';
+import { countWords, filesOf } from './files.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
@@ -31,6 +32,8 @@ function compactRow(target, item) {
   marks.push(el('span', { class: 'chip', text: item.kind === 'task' ? 'task' : 'question' }));
   if (meta.priority) marks.push(el('span', { class: `chip ${asText(meta.priority)}`, text: asText(meta.priority) }));
   if (meta.ifUnanswered === 'blocked') marks.push(el('span', { class: 'chip blocked', text: 'blocked' }));
+  const files = filesOf(item).length;
+  if (files) marks.push(el('span', { class: 'chip', text: countWords(files) }));
   if (isMovedOn(item)) marks.push(el('span', { class: 'chip', text: 'moved on' }));
   if (isDeferred(item)) marks.push(el('span', { class: 'chip', text: 'set aside' }));
   const waiting = state.latest.get(key);

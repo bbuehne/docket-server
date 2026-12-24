@@ -1,0 +1,24 @@
+# Havresac's settings (docs/havresac.md). Every line but `address` may be left
+# out: what is shown is what it is then. `havresac check` reads this file and
+# says what is in force.
+
+[server]
+address = "https://files.example.com"    # as browsers reach it
+eponine = "http://127.0.0.1:7390"        # as Havresac reaches Eponine; in compose, http://eponine:7390
+
+[sizes]
+attached_file_mb = 200        # the largest file
+total_per_person_gb = 10
+leave_free_gb = 5             # take nothing more when the disk has less free than this
+
+[keep]
+after_answer_days = 7         # after what a file was for is settled
+unanswered_days = 90          # while it still waits
+shared_days = 30              # a file shared by itself
+unfinished_upload_hours = 24
+notice_days = 3               # how long before, for those who asked to be told
+longer_choices_days = [30, 90]
+reminder_days = 90            # how often to mention files kept for good
+
+[types]
+attached = ["audio", "picture", "pdf", "video"]

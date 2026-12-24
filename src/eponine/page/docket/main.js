@@ -4,6 +4,7 @@
 import { connected } from '../shared/api.js';
 import { $, keepPlace, tick } from '../shared/dom.js';
 import { startPage } from '../shared/signin.js';
+import { forgetFiles, offerFiles } from './files.js';
 import { clearMovedOn, drawFilters } from './filters.js';
 import { openLinked, showLinked } from './links.js';
 import { drawHeld, drawProject } from './list.js';
@@ -49,6 +50,7 @@ function draw() {
 
 function closed() {
   forget();
+  forgetFiles();
   $('search').value = '';
   for (const id of ['sessions', 'review-list', 'stakeholder-list', 'project-head', 'project-chips']) $(id).replaceChildren();
   for (const id of ['review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty', 'notify']) $(id).hidden = true;
@@ -110,10 +112,13 @@ function addresses() {
 }
 
 drawWith(() => {
+  // Drawing again would take a video out of full screen: it waits till then.
+  if (document.fullscreenElement) return;
   keepPlace(draw);
   tick();
   showLinked();
 });
+document.addEventListener('fullscreenchange', () => render());
 loadView();
 controls();
 addresses();
@@ -126,6 +131,6 @@ startPage({
   load: loadAll,
   opened: () => listen(),
   closed,
-  knowsWho: () => { render(); showNotify(); },
+  knowsWho: () => { render(); showNotify(); offerFiles(); },
   cannotLoad: 'This key cannot see a docket. Use a client key with the see scope (and answer, to answer).',
 });

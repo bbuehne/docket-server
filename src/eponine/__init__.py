@@ -22,7 +22,8 @@ Every command takes --db PATH first; the default is
 was made before the rename), or EPONINE_DB. serve's port is EPONINE_PORT
 when it is set; its Cloudflare Access team and AUD tag are
 EPONINE_ACCESS_TEAM and EPONINE_ACCESS_AUD. With EPONINE_BACKUPS set to a
-folder, it copies its database there once a day. Each setting's former name,
+folder, it copies its database there once a day. With EPONINE_FILES_URL set
+to a Havresac's address, items can have files (docs/havresac.md). Each setting's former name,
 DOCKET_..., is still read when the new one isn't set.
 """
 
@@ -41,7 +42,7 @@ from pathlib import Path
 from .access import AccessGate
 from .migrations import DatabaseNotWritable, DatabaseTooNew
 from .oidc import OidcProvider
-from .settings import env, env_name
+from .settings import env, env_name, origin
 from .store import Store, odd_scopes
 
 PREFIX = {'session': 'dks_', 'client': 'dkc_'}
@@ -533,8 +534,16 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
     if apple is False:
         return 1
 
+    try:
+        address = env('FILES_URL') and origin(env('FILES_URL'))
+        inner = env('FILES_INNER') and origin(env('FILES_INNER'))
+    except ValueError as error:
+        print(f'EPONINE_FILES_URL or EPONINE_FILES_INNER {error}, and is not.', file=sys.stderr)
+        return 1
+
     import uvicorn
 
+    from .api.files import Files
     from .app import create_app
 
     from .push import Pusher
@@ -542,7 +551,7 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
 
     pusher = Pusher(_Store(':memory:'), apns=apple or None)
     uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None, pusher=pusher,
-                           backups=env('BACKUPS') or None,
+                           backups=env('BACKUPS') or None, files=Files(address, inner or None) if address else None,
                            cloudflare=bool(args.cloudflare) or env('CLOUDFLARE') in ('1', 'true', 'yes')),
                 timeout_graceful_shutdown=STOP_WITHIN, host=args.host, port=port,
                 ssl_certfile=args.tls_cert, ssl_keyfile=args.tls_key, log_level='info')

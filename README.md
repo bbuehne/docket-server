@@ -266,6 +266,13 @@ as text: the page builds no markup from it, follows no links in it, and is
 served with a policy that lets it run only its own script and talk only to
 this server.
 
+## Files
+
+A question or task can come with files: a recording to play, a picture to look
+at, a PDF or a video. They are held by Havresac, an optional service that runs
+beside Eponine and deletes them once they are no longer needed. See
+[docs/havresac.md](docs/havresac.md).
+
 ## Stakeholder questions
 
 Questions about what to build, for people who decide features but don't see
@@ -380,7 +387,8 @@ In `src/eponine/`: `app.py` puts the server together; `api/` has its calls, a
 module for each kind (sessions, answers, sharing, sign-in and so on), and in
 `server.py` what they share: who may call what, and see what. `store.py` is
 the database, and `migrations.py` every change to its shape. `page/` is what
-a browser is given.
+a browser is given. `havresac/` is the service that holds files; it reaches
+Eponine only through its calls.
 
 ## Tests
 

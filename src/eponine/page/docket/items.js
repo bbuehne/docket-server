@@ -2,6 +2,7 @@
 
 import { call, session } from '../shared/api.js';
 import { agoNode, asText, el } from '../shared/dom.js';
+import { drawFiles } from './files.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
@@ -185,6 +186,7 @@ export function drawItem(target, item) {
     chips.length ? el('div', { class: 'chips' }, chips) : null,
   ];
   if (content.context) parts.push(el('p', { class: 'text', text: content.context }));
+  parts.push(drawFiles(target, item));
   if (assumed) {
     parts.push(el('p', { class: 'note warn', text: `Claude moved on${meta.assumption ? `, going with: ${asText(meta.assumption)}` : '.'}` }));
   }

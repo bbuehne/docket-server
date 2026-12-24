@@ -4,7 +4,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request
 
@@ -15,6 +15,9 @@ from ..hub import Hub
 from ..oidc import OidcProvider
 from ..push import Pusher
 from ..store import Key, project_of, Store
+
+if TYPE_CHECKING:
+    from .files import Files
 
 RATE_PER_MINUTE = 240
 #: Calls allowed per address per minute to what needs no key: signing in,
@@ -27,12 +30,15 @@ class Server:
     who may call what; and what a person may see of a target."""
 
     def __init__(self, store: Store, push: Pusher, notices: DiscordNotices, access: AccessGate | None,
-                 oidc: OidcProvider | None, behind_proxy: bool, cloudflare: bool) -> None:
+                 oidc: OidcProvider | None, behind_proxy: bool, cloudflare: bool,
+                 files: 'Files | None' = None) -> None:
         self.store = store
         self.push = push
         self.notices = notices
         self.access = access
         self.oidc = oidc
+        #: The Havresac that holds items' files; None when there is none.
+        self.files = files
         self.hub = Hub()
         self.behind_proxy = behind_proxy
         self.through_cloudflare = cloudflare or access is not None

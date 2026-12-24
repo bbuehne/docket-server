@@ -18,8 +18,8 @@ self.addEventListener('push', event => {
   event.waitUntil(self.registration.showNotification(title, {
     body,
     data: { url },
-    // A backup warning stands beside a docket notice, not in its place.
-    tag: message.tag === 'backup' ? 'backup' : 'docket',
+    // The server's own notices stand beside a docket notice, not in its place.
+    tag: ['backup', 'files'].includes(message.tag) ? message.tag : 'docket',
     renotify: true,
     icon: '/docket/icon.svg',
     badge: '/docket/icon.svg',

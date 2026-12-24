@@ -78,6 +78,7 @@ PURPOSES: dict[str, tuple[str, str]] = {
     'stakeholder-draft': ('Stakeholder question to send', 'A stakeholder question waits for you to send it.'),
     # The server's own words, with nothing private in them: always shown.
     'backup': ('Backup warning', ''),
+    'files': ('Stored files', ''),
 }
 
 
@@ -93,10 +94,10 @@ def what_waits(items: list[dict[str, Any]], where: str, show_text: bool, target:
     say nothing of the question, so they go whatever show_text says."""
     count = len(items)
     title, plain = PURPOSES[purpose]
-    if purpose == 'backup':
+    if purpose in ('backup', 'files'):
         # Not about anything in the docket, so it opens nothing there, and its
         # own tag keeps it from taking the place of a notice that is.
-        return {'title': title, 'body': str(items[0]['title'])[:300], 'url': '/docket', 'tag': 'backup'}
+        return {'title': title, 'body': str(items[0]['title'])[:300], 'url': '/docket', 'tag': purpose}
     title = title or service or 'New items'
     if show_text:
         first = str(items[0].get('title', ''))

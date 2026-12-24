@@ -30,7 +30,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     EPONINE_DB=/data/eponine.sqlite3 \
     EPONINE_PORT=7390 \
-    EPONINE_BACKUPS=/data/backups
+    EPONINE_BACKUPS=/data/backups \
+    HAVRESAC_CONFIG=/config/havresac.toml \
+    HAVRESAC_DATA=/data
 USER eponine
 WORKDIR /data
 VOLUME ["/data"]

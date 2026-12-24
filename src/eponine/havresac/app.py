@@ -1,0 +1,373 @@
+"""Havresac's HTTP interface: files, for any tool and the people it works for.
+
+A **tool** sends its Eponine key and puts files here. A **browser** brings a
+ticket, which Eponine gives to a person who may see them. There are no cookies
+here, so a page elsewhere can't use anybody's sign-in to reach a file.
+"""
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import logging
+import time
+from collections import defaultdict
+from collections.abc import AsyncIterator, Callable
+from importlib import resources
+from importlib.metadata import version
+from pathlib import Path
+from typing import Annotated, Any
+from urllib.parse import quote
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+
+from ..bodycap import BodyCap
+from ..callers import address_of
+from . import digest, types
+from .config import Settings
+from .issuer import Caller, Issuer, Ticket, Unreachable
+from .messages import MAX_FILES, BundleIn, KeepIn, ToldIn
+from .shelf import BUNDLE_ID, FOR_GOOD, Refused, Shelf, gone_from_here
+
+log = logging.getLogger(__name__)
+
+API = 1
+TIDY_EVERY = 3600.0
+#: Requests a minute for one key or ticket. A 200 MB file is 50 pieces.
+RATE_PER_MINUTE = 1200
+#: Keys and tickets that don't check out, allowed a minute from one address.
+MISSES_PER_MINUTE = 60
+
+#: On a file: never run, never guessed to be something else, shown on any page
+#: that holds a ticket, and kept by no cache on the way.
+FILE_HEADERS = {
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, no-store',
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
+}
+#: Without `sandbox` for a PDF: browsers' own readers don't open under it.
+FILE_POLICY = "default-src 'none'; frame-ancestors 'none'"
+PAGE_HEADERS = {
+    'Content-Security-Policy': ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                "img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; "
+                                "frame-ancestors 'none'"),
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Cache-Control': 'no-cache',
+}
+PAGE_FILES = {'stored.js': 'text/javascript; charset=utf-8', 'stored.css': 'text/css; charset=utf-8'}
+
+
+class Limits:
+    """How often each may call, in a sliding minute."""
+
+    def __init__(self) -> None:
+        self._stamps: dict[str, list[float]] = defaultdict(list)
+
+    def spend(self, who: str, most: int) -> None:
+        now = time.monotonic()
+        recent = [at for at in self._stamps[who] if at > now - 60]
+        if len(recent) >= most:
+            raise Refused(429, 'slow_down', 'too many requests: slow down')
+        recent.append(now)
+        self._stamps[who] = recent
+        if len(self._stamps) > 5000:
+            for name in [name for name, stamps in self._stamps.items() if stamps[-1] <= now - 60]:
+                del self._stamps[name]
+
+
+def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = None,
+               now: Callable[[], float] = time.time, behind_proxy: bool = False, cloudflare: bool = False,
+               shelf: Shelf | None = None) -> FastAPI:
+    shelf = shelf or Shelf(folder, settings, now=now)
+    asked = issuer or Issuer(settings.server.eponine)
+    limits = Limits()
+
+    def tend() -> None:
+        """Asks Eponine what is still in use, then deletes what is due. When
+        Eponine can't be asked, nothing is deleted: a question may still be
+        waiting on it."""
+        here = [(row['id'], row['owner']) for row in shelf.here()]
+        shelf.note_uses([bundle for bundle, _ in here], asked.in_use(here))
+        shelf.tidy()
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        shelf.tidied_at()
+
+        async def tend_now_and_then() -> None:
+            while True:
+                try:
+                    await asyncio.to_thread(tend)
+                except Unreachable as error:
+                    log.warning('nothing was cleaned up, since Eponine could not be asked: %s', error)
+                except Exception:
+                    log.exception('cleaning up failed')
+                await asyncio.sleep(TIDY_EVERY)
+
+        task = asyncio.create_task(tend_now_and_then())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            asked.close()
+            shelf.close()
+
+    app = FastAPI(title='Havresac', version=version('eponine'), lifespan=lifespan, docs_url=None, redoc_url=None,
+                  openapi_url=None)
+    app.state.shelf = shelf
+    app.state.tend = tend
+    app.add_middleware(BodyCap, limit=digest.PIECE + 1024)
+
+    @app.exception_handler(Refused)
+    def refused(request: Request, error: Refused) -> JSONResponse:
+        return JSONResponse({'code': error.code, 'detail': str(error)}, status_code=error.status, headers=OPEN)
+
+    @app.exception_handler(Unreachable)
+    def unreachable(request: Request, error: Unreachable) -> JSONResponse:
+        log.warning('Eponine could not be asked: %s', error)
+        return JSONResponse({'code': 'try_later', 'detail': 'the server that knows you can\'t be asked just now'},
+                            status_code=503, headers=OPEN)
+
+    @app.exception_handler(RequestValidationError)
+    def malformed(request: Request, error: RequestValidationError) -> JSONResponse:
+        first = error.errors()[0]
+        where = ' '.join(str(part) for part in first['loc'] if part != 'body')
+        return JSONResponse({'code': 'malformed', 'detail': f"{where}: {first['msg']}"}, status_code=422, headers=OPEN)
+
+    # -- who is asking ---------------------------------------------------------
+
+    def bearer(request: Request, authorization: str | None) -> str:
+        if authorization is None or not authorization.startswith('Bearer '):
+            raise Refused(401, 'no_key', 'a key is needed: Authorization: Bearer <key>')
+        return authorization.removeprefix('Bearer ').strip()
+
+    def checked(request: Request, secret: str, check: Callable[[str], Any]) -> Any:
+        who = address_of(request, behind_proxy, cloudflare)
+        limits.spend(hashlib.sha256(secret.encode('utf-8', 'replace')).hexdigest(), RATE_PER_MINUTE)
+        found = check(secret) if len(secret) <= 2000 and secret.isascii() and secret.isprintable() else None
+        if found is None:
+            limits.spend(f'miss:{who}', MISSES_PER_MINUTE)
+            raise Refused(401, 'no_permission', 'this key or ticket is unknown, ended or out of date')
+        return found
+
+    def as_tool(request: Request, authorization: Annotated[str | None, Header()] = None) -> Caller:
+        """A session's key: it puts files here for its own person."""
+        caller: Caller = checked(request, bearer(request, authorization), asked.caller)
+        if caller.kind != 'session':
+            raise Refused(403, 'no_permission', 'this needs a session key')
+        return caller
+
+    def ticket_of(request: Request, ticket: str, *kinds: str) -> Ticket:
+        found: Ticket = checked(request, ticket, asked.ticket)
+        if found.expires_at <= now():
+            raise Refused(401, 'no_permission', 'this key or ticket is unknown, ended or out of date')
+        if found.kind not in kinds:
+            raise Refused(403, 'no_permission', 'this ticket is not for that')
+        return found
+
+    def as_owner(request: Request, authorization: Annotated[str | None, Header()] = None) -> Ticket:
+        return ticket_of(request, bearer(request, authorization), 'manage')
+
+    def as_eponine(request: Request, authorization: Annotated[str | None, Header()] = None) -> Ticket:
+        return ticket_of(request, bearer(request, authorization), 'server')
+
+    # -- what each sees ----------------------------------------------------------
+
+    def bundle_view(row: Any, for_tool: bool = False, for_owner: bool = False) -> dict[str, Any]:
+        files = []
+        for one in shelf.files_of(row['id']):
+            file = {'number': one['number'], 'label': one['label'], 'type': one['type'], 'size': one['size'],
+                    'digest': one['digest'], 'state': one['state'], 'why': one['why'], 'changedAt': one['changed_at']}
+            if for_tool:
+                file['missing'] = shelf.missing(one)
+            files.append(file)
+        view = {'id': row['id'], 'title': row['title'], 'note': row['note'], 'madeAt': row['made_at'],
+                'goesAt': None if row['gone_at'] else shelf.goes_at(row), 'goneAt': row['gone_at'], 'files': files}
+        if for_owner:
+            view |= {'project': row['project'], 'madeBy': row['made_by'], 'notice': bool(row['wants_notice']),
+                     'keptForGood': row['kept_until'] == FOR_GOOD, 'reason': reason_of(row)}
+        return view
+
+    def reason_of(row: Any) -> str:
+        if row['kept_until'] is not None and (row['kept_until'] == FOR_GOOD or row['kept_until'] > now()):
+            return 'kept'
+        if row['used_at'] is None:
+            return 'shared'
+        return 'waiting' if row['released_at'] is None else 'settled'
+
+    def seen(bundle: str) -> Any:
+        row = shelf.bundle(bundle) if BUNDLE_ID.match(bundle) else None
+        if row is None:
+            raise gone_from_here()
+        return row
+
+    # -- calls --------------------------------------------------------------------
+
+    @app.get('/v1/health')
+    def health() -> dict[str, Any]:
+        return {'ok': True, 'api': API, 'version': version('eponine')}
+
+    @app.get('/v1/limits')
+    def limits_now() -> JSONResponse:
+        """What is taken here, so no other program keeps a copy of it."""
+        return JSONResponse({
+            'api': API,
+            'fileBytes': settings.file_bytes,
+            'files': MAX_FILES,
+            'digest': digest.METHOD,
+            'pieceBytes': digest.PIECE,
+            'types': types.endings(list(settings.types.attached)),
+        }, headers=OPEN)
+
+    @app.put('/v1/bundles/{bundle}')
+    def put_bundle(bundle: str, body: BundleIn, caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
+        if not BUNDLE_ID.match(bundle):
+            raise Refused(422, 'malformed', 'a bundle id is 26 to 64 lower-case letters and digits, made at random')
+        said = body.model_dump()
+        fingerprint = hashlib.sha256(json.dumps(said, sort_keys=True).encode('utf-8')).hexdigest()
+        shelf.add(bundle, caller.person, caller.label, fingerprint, body.title, body.note, body.project, said['files'],
+                  body.attached)
+        return bundle_view(shelf.owned(bundle, caller.person), for_tool=True)
+
+    @app.get('/v1/bundles/{bundle}')
+    def get_bundle(bundle: str, caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
+        return bundle_view(shelf.owned(bundle, caller.person), for_tool=True)
+
+    @app.put('/v1/bundles/{bundle}/files/{number}/pieces/{piece}')
+    async def put_piece(bundle: str, number: int, piece: int, request: Request,
+                        caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
+        """One piece of a file, its bytes as the whole body."""
+        data = await request.body()
+
+        def take() -> dict[str, Any]:
+            shelf.take_piece(bundle, caller.person, number, piece, data, hashlib.sha256(data).hexdigest())
+            row = shelf.file(bundle, number)
+            return {'state': row['state'], 'missing': shelf.missing(row)}
+
+        return await asyncio.to_thread(take)
+
+    @app.delete('/v1/bundles/{bundle}')
+    def withdraw(bundle: str, caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
+        """A tool takes back what it attached by mistake."""
+        shelf.owned(bundle, caller.person)
+        _remove(bundle, 'withdrawn')
+        return {'gone': True}
+
+    def _remove(bundle: str, why: str) -> None:
+        try:
+            shelf.remove(bundle, why)
+        except OSError:
+            log.exception('bundle %s could not be deleted', bundle)
+            raise Refused(503, 'try_later', 'a file could not be deleted just now: try again') from None
+
+    @app.get('/v1/view')
+    def view(request: Request, authorization: Annotated[str | None, Header()] = None) -> JSONResponse:
+        """The bundle a ticket opens, for a page elsewhere to show."""
+        ticket = ticket_of(request, bearer(request, authorization), 'view')
+        row = seen(ticket.bundle)
+        if row['owner'] != ticket.owner:
+            raise gone_from_here()
+        return JSONResponse(bundle_view(row), headers=OPEN)
+
+    @app.options('/v1/view')
+    def view_asked_first() -> Response:
+        """A browser asks before it sends a ticket from another page."""
+        return Response(status_code=204, headers={**OPEN, 'Access-Control-Allow-Methods': 'GET',
+                                                  'Access-Control-Allow-Headers': 'Authorization',
+                                                  'Access-Control-Max-Age': '3600'})
+
+    @app.api_route('/f/{bundle}/{number}', methods=['GET', 'HEAD'])
+    def send_file(bundle: str, number: int, request: Request, t: Annotated[str, Query()] = '',
+                  save: Annotated[bool, Query()] = False) -> Response:
+        """A file, whole or the part a player asks for. The ticket is in the
+        address, since a player can send no header of ours."""
+        ticket = ticket_of(request, t, 'view', 'manage')
+        row = seen(bundle)
+        if row['owner'] != ticket.owner or (ticket.kind == 'view' and ticket.bundle != bundle):
+            raise gone_from_here()
+        file = shelf.file(bundle, number)
+        path = shelf.path(bundle, number)
+        if file['state'] != 'ready' or not path.is_file():
+            raise gone_from_here()
+        how = 'attachment' if save else 'inline'
+        policy = FILE_POLICY if file['type'] == 'application/pdf' else f'{FILE_POLICY}; sandbox'
+        return FileResponse(path, media_type=file['type'], headers={
+            **FILE_HEADERS, 'Content-Security-Policy': policy,
+            'Content-Disposition': f"{how}; filename*=UTF-8''{quote(file_name(file), safe='')}"})
+
+    def file_name(file: Any) -> str:
+        """What a saved copy is called: the last part of the name it came
+        with, else its label, with the ending its type has."""
+        name = (file['name'] or file['label']).replace('\\', '/').rsplit('/', 1)[-1].strip('. ') or 'file'
+        fitting = [ending for ending, kind in types.endings(list(types.FAMILIES)).items() if kind == file['type']]
+        return name if name.rpartition('.')[2].lower() in fitting else f'{name}.{fitting[0]}'
+
+    # -- the owner's page: everything stored ------------------------------------------
+
+    @app.get('/v1/stored')
+    def stored(owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
+        rows = shelf.here(owner.owner)
+        views = [bundle_view(row, for_owner=True) for row in rows]
+        return {'bundles': views, 'usedBytes': sum(file['size'] for one in views for file in one['files']
+                                                   if file['state'] in ('ready', 'waiting')),
+                'totalBytes': settings.person_bytes, 'longerDays': list(settings.keep.longer_choices_days),
+                'noticeDays': settings.keep.notice_days}
+
+    @app.post('/v1/stored/{bundle}/keep')
+    def keep(bundle: str, body: KeepIn, owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
+        if shelf.owned(bundle, owner.owner)['gone_at'] is not None:
+            raise gone_from_here()
+        shelf.keep(bundle, body.keepDays, body.keepForGood, body.notice)
+        return bundle_view(shelf.owned(bundle, owner.owner), for_owner=True)
+
+    @app.delete('/v1/stored/{bundle}')
+    def delete_now(bundle: str, owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
+        shelf.owned(bundle, owner.owner)
+        _remove(bundle, 'deleted')
+        return {'gone': True}
+
+    @app.get('/stored')
+    def stored_page() -> Response:
+        return page_file('stored.html', 'text/html; charset=utf-8')
+
+    @app.get('/page/{name}')
+    def page_asset(name: str) -> Response:
+        if name not in PAGE_FILES:
+            raise HTTPException(404, 'no such file')
+        return page_file(name, PAGE_FILES[name])
+
+    def page_file(name: str, kind: str) -> Response:
+        data = resources.files('eponine').joinpath('havresac', 'page', name).read_bytes()
+        return Response(data.replace(b'\r\n', b'\n'), media_type=kind, headers=PAGE_HEADERS)
+
+    @app.get('/robots.txt')
+    def robots() -> Response:
+        return Response('User-agent: *\nDisallow: /\n', media_type='text/plain')
+
+    # -- what Eponine asks -----------------------------------------------------------
+
+    @app.get('/v1/state')
+    def state(_: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:
+        """Whether cleaning up goes well, and whom to tell of what: Eponine
+        knows people's devices, Havresac doesn't."""
+        return {'tidiedAt': shelf.tidied_at(), 'notices': shelf.notices()}
+
+    @app.post('/v1/state/told')
+    def told(body: ToldIn, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:
+        shelf.told(body.id, body.goesAt)
+        return {'ok': True}
+
+    return app
+
+
+#: On what another page may read: a ticket is what opens it, so whose page asks
+#: makes no difference, and no cookie is ever involved.
+OPEN = {'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store'}

@@ -101,7 +101,8 @@ def test_every_script_is_used_by_a_page_and_every_name_it_offers_by_a_script() -
 def test_docket_talks_to_the_server_only_through_calls_any_client_has(tmp_path) -> None:
     from eponine.schema import endpoints
 
-    known = [re.sub(r'\{[^}]+\}', '*', one['path']) for one in endpoints()]
+    # The calls for files are described in docs/havresac.md, not the schema.
+    known = [re.sub(r'\{[^}]+\}', '*', one['path']) for one in endpoints()] + ['/v1/files', '/v1/files/tickets', '/v1/view']
     for name in SCRIPTS:
         if not name.startswith('docket/'):
             continue

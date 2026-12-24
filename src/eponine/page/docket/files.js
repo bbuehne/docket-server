@@ -1,0 +1,166 @@
+// The files an item came with: recordings and videos to play, pictures to see,
+// documents to open. They are held by Havresac, not by this server; a ticket
+// from this server, good for a few hours, is what opens them there.
+
+import { call, Refused, session } from '../shared/api.js';
+import { $, asText, clock, el, fill } from '../shared/dom.js';
+
+// "target/item/bundle" -> { node, load }: kept across renders, so a recording
+// goes on playing while the queue around it is drawn again.
+const shown = new Map();
+const KEPT = 40;
+const LOOK_AGAIN = 5000;
+// A player that fails asks for a fresh ticket, but not over and over.
+const RETRY_AFTER = 60000;
+
+export function forgetFiles() {
+  shown.clear();
+  $('stored').hidden = true;
+}
+
+// The link to everything stored, for someone signed in here, where this server has a
+// place for files. (A pasted key can't follow a link: it goes in a header.)
+export async function offerFiles() {
+  try {
+    const { address } = await call('GET', '/v1/files', undefined, true);
+    $('stored').hidden = !address || !session.signedIn;
+  } catch {
+    $('stored').hidden = true;
+  }
+}
+
+export function filesOf(item) {
+  const files = (item.content || {}).files;
+  return files && typeof files === 'object' && Array.isArray(files.items) ? files.items.filter(one => one && typeof one === 'object') : [];
+}
+
+export const countWords = count => `${count} ${count === 1 ? 'file' : 'files'}`;
+
+function sizeWords(bytes) {
+  if (typeof bytes !== 'number') return '';
+  // Counted in 1024s, as the limits in Havresac's settings are.
+  const [KB, MB, GB] = [1024, 1024 ** 2, 1024 ** 3];
+  if (bytes < MB) return `${Math.max(1, Math.round(bytes / KB))} KB`;
+  if (bytes < GB) return `${Number((bytes / MB).toFixed(bytes < 10 * MB ? 1 : 0))} MB`;
+  return `${Number((bytes / GB).toFixed(1))} GB`;
+}
+
+export function drawFiles(target, item) {
+  const asked = filesOf(item);
+  if (!asked.length) return null;
+  const bundle = asText(item.content.files.bundle);
+  const key = JSON.stringify([target.id, item.id, bundle, asked]);
+  let entry = shown.get(key);
+  if (!entry) {
+    entry = makeEntry(target, item, asked, bundle);
+    shown.set(key, entry);
+    for (const [name, one] of shown) {
+      if (shown.size <= KEPT) break;
+      if (one !== entry && !one.node.isConnected) shown.delete(name);
+    }
+  }
+  entry.wake();
+  return entry.node;
+}
+
+function makeEntry(target, item, asked, bundle) {
+  const node = el('section', { class: 'files', 'aria-label': 'Files' });
+  const players = asked.map(() => null);
+  let isLoading = false;
+  let isSettled = false;    // every file is here, or never will be
+  let timer = null;
+  let loadedAt = 0;
+
+  function say(rows, problem) {
+    fill(node, ...rows, problem ? el('div', { class: 'row' }, [
+      el('span', { class: 'muted', text: problem }),
+      el('button', { type: 'button', class: 'quiet', text: 'Look again', 'data-focus': `${target.id}/${item.id}/files/again`, onclick: load }),
+    ]) : null);
+  }
+
+  const plain = words => asked.map(one => row(one, el('p', { class: 'muted', text: words })));
+
+  async function load() {
+    if (isLoading) return;
+    isLoading = true;
+    clearTimeout(timer);
+    timer = null;
+    try {
+      const pass = await call('POST', '/v1/files/tickets', { target: target.id, item: item.id });
+      const answer = await fetch(`${pass.address}/v1/view`, {
+        headers: { Authorization: `Bearer ${pass.ticket}` }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
+      });
+      if (answer.status === 404) {
+        // The item can be here before its files are announced.
+        say(plain('Not here yet, or no longer kept.'), null);
+        lookAgain();
+        return;
+      }
+      if (!answer.ok) throw new Error(`${answer.status}`);
+      const view = await answer.json();
+      loadedAt = Date.now();
+      const rows = asked.map((one, number) => drawOne(one, number, view.files[number], pass));
+      isSettled = asked.every((one, number) => view.files[number] && view.files[number].state !== 'waiting');
+      say(rows, null);
+      if (!isSettled) lookAgain();
+    } catch (error) {
+      say(plain('Not available.'), error instanceof Refused && error.status === 404
+        ? 'This server has no place for files, or this item is gone.' : "The files can't be reached just now.");
+    } finally {
+      isLoading = false;
+    }
+  }
+
+  function lookAgain() {
+    timer = setTimeout(() => { timer = null; if (node.isConnected) load(); }, LOOK_AGAIN);
+  }
+
+  function drawOne(one, number, file, pass) {
+    if (!file) return row(one, el('p', { class: 'note bad', text: 'This file is missing.' }));
+    // What was asked is what was signed for: a file that isn't it is not shown.
+    if (file.digest !== one.digest) return row(one, el('p', { class: 'note bad', text: 'This is not the file the question was asked with, so it is not shown.' }));
+    if (file.state === 'waiting') return row(one, el('p', { class: 'muted', text: 'Still on its way…' }));
+    if (file.state === 'gone') return row(one, el('p', { class: 'muted', text: `Deleted ${clock(file.changedAt)}.` }));
+    if (file.state !== 'ready') return row(one, el('p', { class: 'note warn', text: file.why === 'unfinished' ? 'It never finished arriving.' : 'It was refused: it is not the kind of file it was said to be.' }));
+    const where = `${pass.address}/f/${encodeURIComponent(bundle)}/${number}?t=${encodeURIComponent(pass.ticket)}`;
+    const save = el('a', { class: 'save', target: '_blank', rel: 'noopener noreferrer', text: 'Save', 'aria-label': `Save ${asText(one.label)}`, href: `${where}&save=1` });
+    return row(one, viewer(one, number, file, where), save);
+  }
+
+  function viewer(one, number, file, where) {
+    const focus = `${target.id}/${item.id}/files/${number}`;
+    const label = asText(one.label);
+    const family = asText(file.type).split('/')[0];
+    if (family === 'image') {
+      return el('a', { target: '_blank', rel: 'noopener noreferrer', title: 'Open full size', 'data-focus': focus, href: where },
+        el('img', { src: where, alt: label, loading: 'lazy', referrerpolicy: 'no-referrer' }));
+    }
+    if (family === 'audio' || family === 'video') {
+      const kept = players[number];
+      if (kept) {
+        // Its ticket had run out: go on from the same place with a new one.
+        const at = kept.currentTime;
+        kept.src = where;
+        if (at > 0) kept.addEventListener('loadedmetadata', () => { kept.currentTime = at; }, { once: true });
+        return kept;
+      }
+      const player = el(family, { controls: true, preload: 'metadata', playsinline: true, 'aria-label': label, 'data-focus': focus, src: where,
+        onerror: () => {
+          if (Date.now() - loadedAt > RETRY_AFTER) load();
+          else say(plain('This browser could not play it. Look again, or save it and open it in another program.'), 'It could not be played.');
+        } });
+      players[number] = player;
+      return player;
+    }
+    return el('a', { target: '_blank', rel: 'noopener noreferrer', 'data-focus': focus, text: 'Open', 'aria-label': `Open ${label}`, href: where });
+  }
+
+  const row = (one, ...what) => el('div', { class: 'file' }, [
+    el('p', { class: 'file-name' }, [el('span', { text: asText(one.label) || 'A file' }), el('span', { class: 'muted', text: sizeWords(one.size) })]),
+    ...what,
+  ]);
+
+  say(plain('Fetching…'), null);
+  // Looked at again when it comes back on screen with something still to come.
+  return { node, wake: () => { if (!isSettled && !timer && !isLoading && !node.isConnected) load(); } };
+}

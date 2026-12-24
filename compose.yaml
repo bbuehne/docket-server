@@ -30,6 +30,34 @@ services:
       EPONINE_CLOUDFLARE: ${EPONINE_CLOUDFLARE:-}
       EPONINE_ACCESS_TEAM: ${EPONINE_ACCESS_TEAM:-${DOCKET_ACCESS_TEAM:-}}
       EPONINE_ACCESS_AUD: ${EPONINE_ACCESS_AUD:-${DOCKET_ACCESS_AUD:-}}
+      # Where files go, when Havresac runs too.
+      EPONINE_FILES_URL: ${EPONINE_FILES_URL:-}
+      EPONINE_FILES_INNER: ${EPONINE_FILES_INNER:-}
+
+  # Files with questions, only with COMPOSE_PROFILES=files: docs/havresac.md.
+  havresac:
+    profiles: [files]
+    build: .
+    image: eponine
+    command: ["havresac", "serve", "--host", "0.0.0.0", "--behind-proxy"]
+    restart: unless-stopped
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+    ports:
+      - "127.0.0.1:7391:7391"
+    volumes:
+      - havresac-data:/data
+      - ./havresac.toml:/config/havresac.toml:ro
+    environment:
+      HAVRESAC_CLOUDFLARE: ${HAVRESAC_CLOUDFLARE:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as web; web.urlopen('http://127.0.0.1:7391/v1/health', timeout=2)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
 
 volumes:
   eponine-data:
+  havresac-data:

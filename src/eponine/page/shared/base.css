@@ -140,7 +140,8 @@ textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 .bar button { flex: 0 0 auto; white-space: nowrap; }
 @media (max-width: 30rem) {
   .bar { gap: 0.5rem; padding-left: 0.75rem; padding-right: 0.75rem; }
-  .bar .link { flex: 1 1 0; min-width: 0; }
+  .bar .link { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .who { flex-shrink: 1000; }
   .bar .nav, .bar button { margin-right: 0; }
   .bar button { padding: 0.25rem 0.5rem; font-size: 0.85rem; }
 }

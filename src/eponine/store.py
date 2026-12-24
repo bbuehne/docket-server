@@ -1059,6 +1059,14 @@ class Store:
         row = self._one('SELECT revision, body FROM items WHERE target_id = ? AND id = ?', (target_id, item_id))
         return None if row is None else {**json.loads(row['body']), 'revision': row['revision']}
 
+    def bundles_waiting(self) -> set[tuple[str, int]]:
+        """The bundles of files that items of running sessions point to, each
+        with whose session it is."""
+        return {(str(row[0]), int(row[1])) for row in self._all(
+            "SELECT json_extract(items.body, '$.content.files.bundle'), targets.person_id FROM items"
+            ' JOIN targets ON targets.id = items.target_id WHERE targets.ended_at IS NULL'
+            " AND json_type(items.body, '$.content.files.bundle') = 'text'")}
+
     # -- responses ----------------------------------------------------------------
 
     def add_response(self, *, target_id: str, item_id: str, item_revision: int, key: Key, client: str,

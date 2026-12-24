@@ -1,0 +1,173 @@
+# Files: Havresac
+
+Havresac is a small service that runs beside Eponine and holds files: a
+recording to listen to, a picture to look at, a PDF or a video. A tool puts them
+there and points a question or task to them; the docket page shows them with it.
+They are deleted once they are no longer needed.
+
+It is optional. Without it Eponine works as ever, and tools are told there is no
+place for files.
+
+It is a service of its own, on an address of its own, for two reasons. A file
+that turned out harmful would be on an address where nobody is signed in. And
+files are large: they get their own disk space, limits and clean-up.
+
+**Working now:** a tool attaches files to a question or task, and the person it is for
+sees them there. **Not yet:** a page to compare files and vote on them, links to share
+with people who have no sign-in, and uploads from other people.
+
+## Setting it up
+
+1. Give it an address that browsers reach over HTTPS, such as
+   `files.example.com`, by the same tunnel or proxy as Eponine, leading to
+   `http://127.0.0.1:7391`. Don't put Cloudflare Access in front of it: tools
+   send keys, and players fetch files by themselves.
+2. Write its settings file from [`deploy/havresac.toml`](../deploy/havresac.toml).
+   Only `address` is required.
+3. Tell Eponine where it is, and start both.
+
+**With compose:** put `havresac.toml` beside `compose.yaml`, with
+`eponine = "http://eponine:7390"` under `[server]`, and in `.env`:
+
+```
+COMPOSE_PROFILES=files
+EPONINE_FILES_URL=https://files.example.com
+EPONINE_FILES_INNER=http://havresac:7391
+```
+
+Then `docker compose up -d`.
+
+**With uv:** save the settings as `~/.eponine/havresac.toml` and run
+`uv run havresac serve`. Start Eponine with `EPONINE_FILES_URL` set to the
+address, and `EPONINE_FILES_INNER=http://127.0.0.1:7391`.
+
+`havresac check` reads the settings file and prints what is in force. A name it
+doesn't know, or a value that can't be right, stops the service from starting
+and is named in the message.
+
+| Eponine's setting | What it is |
+| --- | --- |
+| `EPONINE_FILES_URL` | Havresac's address as browsers reach it. Unset: no files. |
+| `EPONINE_FILES_INNER` | Its address as this server reaches it, when that is different. |
+
+Behind a Cloudflare Tunnel, set `HAVRESAC_CLOUDFLARE=1` too, so that failed
+attempts are counted for each caller and not for the tunnel. Cloudflare's terms
+allow it to limit a site that serves a lot of video or other large files
+through it.
+
+Backups of Eponine do not include the files.
+
+## When files go
+
+| A bundle of files | goes |
+| --- | --- |
+| whose question or task is settled, or whose session has ended | 7 days after |
+| whose question or task still waits | 90 days after it was made |
+| shared by itself | 30 days after it was made |
+| whose owner asked to keep it longer | then, or when they delete it |
+
+An upload nobody finishes goes after 24 hours. Each number is a setting; a
+change applies to files put there afterwards.
+
+**Files**, at the bottom of the docket page, leads to everything a person has stored:
+why each is kept and when it goes. There they can keep it longer, ask to be told
+before it goes, or delete it at once.
+
+Havresac asks Eponine once an hour which files are still in use. If it can't
+get an answer it deletes nothing. If clean-up hasn't worked for two days,
+Eponine notifies the person who watches the backups (`eponine backup-watch`).
+
+## Who can see a file
+
+- A tool puts files there with its Eponine session key, for that key's person.
+- A person who can see a question in their docket can see its files, also when the
+  project is shared with them. Eponine gives their browser a ticket for that
+  one bundle, good for four hours. It ends sooner, within a minute or so, when they
+  sign out or the share ends.
+- Anyone who has a file's whole address, ticket included, can open it while the ticket
+  lasts.
+
+Files are taken by type: audio, pictures, PDF and video, and only when the first
+bytes are those of the type. Nothing that can run a script in a browser is
+taken, so no HTML and no SVG. Files are not scanned for viruses.
+
+## For tools
+
+Every reply that isn't a success is JSON: `code` for a program, `detail` for a
+person.
+
+**1. Is there a place for files?** Ask Eponine, with the session key:
+
+```
+GET /v1/files   ->   {"address": "https://files.example.com"}
+```
+
+`address` is null when there is none. An older Eponine answers 404; take that
+the same way. What follows is at that address, with the same key.
+
+**2. What does it take?** `GET /v1/limits`, no key needed:
+
+```
+{"api": 1, "fileBytes": 209715200, "files": 20, "digest": "sha256-4mib", "pieceBytes": 4194304,
+ "types": {"mp3": "audio/mpeg", "png": "image/png", ...}}
+```
+
+**3. Announce the bundle.** The tool makes its id: 26 to 64 lower-case letters
+and digits, at random (128 bits or more).
+
+```
+PUT /v1/bundles/{id}
+{"title": "Three voices", "note": "", "project": "narrator", "attached": true,
+ "files": [{"label": "Voice 1", "name": "voice-1.mp3", "type": "audio/mpeg", "size": 7340032,
+            "digest": "...", "pieces": ["...", "..."]}]}
+```
+
+`attached` says a question or task points to it, or soon will. `pieces` are the SHA-256
+(lower-case hex) of each 4 MiB of the file, the last as long as what is left.
+`digest` is the SHA-256 of those hashes joined together as raw bytes. A file of one
+piece follows the same rule.
+
+The reply gives each file, by its place in the list, a `state` and which pieces
+are `missing`. Sending the same announcement again changes nothing and gives the
+same reply: that is how to continue an upload.
+
+**4. Send the pieces**, in any order, each as the raw body of
+`PUT /v1/bundles/{id}/files/{n}/pieces/{k}`, both counted from 0. The last one
+to arrive finishes the file: `{"state": "ready", "missing": []}`.
+
+**5. Point the item to it**, in its `content`:
+
+```
+"files": {"bundle": "{id}", "digest": "sha256-4mib",
+          "items": [{"label": "Voice 1", "type": "audio/mpeg", "size": 7340032, "digest": "..."}]}
+```
+
+`items` are in the same order as the bundle's files. Keep only what never
+changes here: `content` is part of what an answer is signed over. The page
+compares each digest with the file it is given, and doesn't show one that
+differs. The item needn't wait for the upload: the page says the files
+are on their way, and shows them when they arrive.
+
+| Call | What it does |
+| --- | --- |
+| `GET /v1/bundles/{id}` | The bundle as it stands, also after its files have gone (for 30 days) |
+| `DELETE /v1/bundles/{id}` | Take it back: its files are deleted at once |
+
+A file's `state` is `waiting`, `ready`, `refused` (`why`: `type`, `unfinished`)
+or `gone` (`why`: `due`, `deleted`, `withdrawn`, `missing`).
+
+| `code` | Status | Meaning |
+| --- | --- | --- |
+| `too_large` | 413 | A file is over the limit |
+| `type_not_accepted` | 415 | Its type isn't taken, or it isn't what it was said to be |
+| `no_space` | 507 | The person's share, or the server's disk, is full |
+| `digest_mismatch` | 422 | A piece or a digest doesn't match what was announced |
+| `malformed` | 422 | The request isn't right; `detail` says where |
+| `id_taken` | 409 | The id is in use for something else |
+| `no_key`, `no_permission` | 401, 403 | No key, or not one that may do this |
+| `not_found` | 404 | No such bundle, file or piece of yours |
+| `not_wanted` | 410 | The file was refused or taken back; stop sending |
+| `slow_down` | 429 | Too many requests |
+| `try_later` | 503 | Eponine can't be asked just now; nothing was decided |
+
+One answer has no `code`: a body over 4 MiB gets a plain 413.

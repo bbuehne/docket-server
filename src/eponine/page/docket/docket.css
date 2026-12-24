@@ -29,6 +29,15 @@
 .chip.wait { border-color: var(--warn); color: var(--warn); }
 
 .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0.35rem 0; }
+.files { margin: 0.5rem 0; border-left: 3px solid var(--line); padding-left: 0.6rem; }
+.file { margin-bottom: 0.7rem; }
+.file p { margin: 0.2rem 0; }
+.file .file-name { display: flex; flex-wrap: wrap; gap: 0 0.6rem; font-weight: 600; overflow-wrap: anywhere; }
+.file .file-name .muted { font-weight: 400; }
+.file audio { display: block; width: 100%; }
+.file video, .file img { display: block; max-width: 100%; max-height: 60vh; border-radius: 6px; }
+.file a { color: var(--accent); display: inline-block; margin: 0.2rem 0.8rem 0.2rem 0; }
+
 .note { font-size: 0.9rem; margin: 0.35rem 0; overflow-wrap: anywhere; }
 .note.warn { color: var(--warn); }
 .note.bad { color: var(--bad); }
