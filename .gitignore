@@ -22,4 +22,5 @@ wheels/
 # A server's own settings and secrets, beside compose.yaml
 .env
 compose.override.yaml
+/havresac.toml
 apns/
