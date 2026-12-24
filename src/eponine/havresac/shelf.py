@@ -182,25 +182,18 @@ class Shelf:
     def add(self, bundle: str, owner: int, made_by: str, fingerprint: str, title: str, note: str, project: str,
             files: list[dict[str, Any]], attached: bool = False) -> None:
         """A new bundle, its files still to come. Sent again just the same, it
-        changes nothing: a sender that heard no reply may simply repeat it."""
-        for one in files:
-            self._acceptable(one)
-        total = sum(one['size'] for one in files)
+        changes nothing: a sender that heard no reply may simply repeat it. An
+        upload given up on as unfinished is opened again by it, from the start."""
         with self._change() as db:
-            known = db.execute('SELECT owner, fingerprint FROM bundles WHERE id = ?', (bundle,)).fetchone()
+            known = db.execute('SELECT * FROM bundles WHERE id = ?', (bundle,)).fetchone()
             if known is not None:
                 if known['owner'] == owner and known['fingerprint'] == fingerprint:
+                    self._reopen(db, known, files, title, note, project, attached)
                     return
                 raise Refused(409, 'id_taken', 'that bundle id is in use for something else')
-            held = db.execute("SELECT COALESCE(SUM(size), 0) FROM files JOIN bundles ON bundles.id = files.bundle"
-                              " WHERE owner = ? AND files.state IN ('waiting', 'ready')", (owner,)).fetchone()[0]
-            if held + total > self.settings.person_bytes:
-                raise Refused(507, 'no_space', 'your files would take more than the '
-                                               f'{self.settings.sizes.total_per_person_gb} GB each person has here')
-            # What is promised to uploads under way is counted as used already.
-            promised = db.execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE state = 'waiting'").fetchone()[0]
-            if self.free(self.files) - promised - total < self.settings.sizes.leave_free_gb * GIB:
-                raise Refused(507, 'no_space', 'the server has no room for these files')
+            for one in files:
+                self._acceptable(one)
+            self._room_for(db, owner, sum(one['size'] for one in files))
             keep = self.settings.keep
             db.execute('INSERT INTO bundles (id, owner, fingerprint, title, note, project, made_by, made_at, used_at,'
                        ' after_answer_days, unanswered_days, shared_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -211,6 +204,38 @@ class Shelf:
                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)",
                            [(bundle, number, one['label'], one['name'], one['type'], one['size'], one['digest'],
                              ''.join(one['pieces']), self.now()) for number, one in enumerate(files)])
+
+    def _room_for(self, db: sqlite3.Connection, owner: int, total: int) -> None:
+        held = db.execute("SELECT COALESCE(SUM(size), 0) FROM files JOIN bundles ON bundles.id = files.bundle"
+                          " WHERE owner = ? AND files.state IN ('waiting', 'ready')", (owner,)).fetchone()[0]
+        if held + total > self.settings.person_bytes:
+            raise Refused(507, 'no_space', 'your files would take more than the '
+                                           f'{self.settings.sizes.total_per_person_gb} GB each person has here')
+        # What is promised to uploads under way is counted as used already.
+        promised = db.execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE state = 'waiting'").fetchone()[0]
+        if self.free(self.files) - promised - total < self.settings.sizes.leave_free_gb * GIB:
+            raise Refused(507, 'no_space', 'the server has no room for these files')
+
+    def _reopen(self, db: sqlite3.Connection, known: sqlite3.Row, files: list[dict[str, Any]], title: str, note: str,
+                project: str, attached: bool) -> None:
+        """Takes up again the files given up on because nobody finished them,
+        as after a computer slept for days: an item may still point to them.
+        What was withdrawn, deleted or due stays gone."""
+        if known['gone_at'] is not None and known['gone_why'] != 'unfinished':
+            return
+        numbers = [row['number'] for row in db.execute(
+            "SELECT number FROM files WHERE bundle = ? AND state = 'refused' AND why = 'unfinished'", (known['id'],))]
+        if not numbers:
+            return
+        for number in numbers:
+            self._acceptable(files[number])
+        self._room_for(db, known['owner'], sum(files[number]['size'] for number in numbers))
+        db.executemany("UPDATE files SET state = 'waiting', why = NULL, changed_at = ? WHERE bundle = ? AND number = ?",
+                       [(self.now(), known['id'], number) for number in numbers])
+        if known['gone_at'] is not None:
+            db.execute('UPDATE bundles SET gone_at = NULL, gone_why = NULL, title = ?, note = ?, project = ?, made_at = ?,'
+                       ' used_at = ?, released_at = NULL WHERE id = ?',
+                       (title, note, project, self.now(), self.now() if attached else None, known['id']))
 
     def _acceptable(self, one: dict[str, Any]) -> None:
         if one['size'] > self.settings.file_bytes:

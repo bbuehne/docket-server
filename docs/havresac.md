@@ -129,7 +129,8 @@ piece follows the same rule.
 
 The reply gives each file, by its place in the list, a `state` and which pieces
 are `missing`. Sending the same announcement again changes nothing and gives the
-same reply: that is how to continue an upload.
+same reply: that is how to continue an upload. It also reopens files given up on
+because nobody finished them; their pieces are then all missing.
 
 **4. Send the pieces**, in any order, each as the raw body of
 `PUT /v1/bundles/{id}/files/{n}/pieces/{k}`, both counted from 0. The last one

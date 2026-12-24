@@ -67,7 +67,7 @@ function makeEntry(target, item, asked, bundle) {
   const node = el('section', { class: 'files', 'aria-label': 'Files' });
   const players = asked.map(() => null);
   let isLoading = false;
-  let isSettled = false;    // every file is here, or never will be
+  let isSettled = false;    // nothing more can come: what never finished still may, if its sender tries again
   let timer = null;
   let loadedAt = 0;
 
@@ -100,9 +100,10 @@ function makeEntry(target, item, asked, bundle) {
       const view = await answer.json();
       loadedAt = Date.now();
       const rows = asked.map((one, number) => drawOne(one, number, view.files[number], pass));
-      isSettled = asked.every((one, number) => view.files[number] && view.files[number].state !== 'waiting');
+      const states = asked.map((one, number) => view.files[number] || {});
+      isSettled = states.every(file => file.state !== 'waiting' && file.why !== 'unfinished');
       say(rows, null);
-      if (!isSettled) lookAgain();
+      if (states.some(file => file.state === 'waiting')) lookAgain();
     } catch (error) {
       say(plain('Not available.'), error instanceof Refused && error.status === 404
         ? 'This server has no place for files, or this item is gone.' : "The files can't be reached just now.");

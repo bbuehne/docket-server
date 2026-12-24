@@ -425,6 +425,44 @@ def test_an_upload_nobody_finished_is_cleared(world: World) -> None:
     assert (late.status_code, late.json()['code']) == (410, 'not_wanted')
 
 
+def test_an_upload_given_up_on_is_opened_again_by_the_same_announcement(world: World) -> None:
+    key, bundle, data = world.key('sam'), new_id(), PNG + bytes(digest.PIECE)
+    said = {'attached': True, 'project': 'narrator'}
+    announce(world, key, bundle, described(data), described(MP3, 'audio/mpeg'), **said).raise_for_status()
+    send(world, key, bundle, data, only={0})
+    world.later(3)
+    world.tend()
+    assert world.havresac.get(f'/v1/bundles/{bundle}', headers=key).json()['goneAt']
+    again = announce(world, key, bundle, described(data), described(MP3, 'audio/mpeg'), **said).json()
+    assert again['goneAt'] is None and again['title'] == 'Voices'
+    assert [file['missing'] for file in again['files']] == [[0, 1], [0]]
+    send(world, key, bundle, MP3, number=1).raise_for_status()
+    # One finished, and one given up on again: only that one starts afresh.
+    world.later(1.1)
+    world.tend()
+    again = announce(world, key, bundle, described(data), described(MP3, 'audio/mpeg'), **said).json()
+    assert [file['state'] for file in again['files']] == ['waiting', 'ready']
+    assert send(world, key, bundle, data).json()['state'] == 'ready'
+    world.tend()
+    assert world.on_disk() == [f'{bundle}/0', f'{bundle}/1']
+
+
+def test_what_was_withdrawn_is_not_opened_again(world: World) -> None:
+    key, bundle = world.key('sam'), new_id()
+    announce(world, key, bundle, described(PNG)).raise_for_status()
+    world.havresac.delete(f'/v1/bundles/{bundle}', headers=key).raise_for_status()
+    assert announce(world, key, bundle, described(PNG)).json()['files'][0]['state'] == 'gone'
+    assert send(world, key, bundle, PNG).json()['code'] == 'not_wanted'
+
+
+def test_a_tighter_limit_does_not_refuse_an_upload_under_way(world: World) -> None:
+    key, bundle, data = world.key('sam'), new_id(), PNG + bytes(digest.PIECE)
+    announce(world, key, bundle, described(data)).raise_for_status()
+    world.shelf.settings = parse(SETTINGS.replace('attached_file_mb = 9', 'attached_file_mb = 1'))
+    assert announce(world, key, bundle, described(data)).json()['files'][0]['missing'] == [0, 1]
+    assert announce(world, key, new_id(), described(data)).json()['code'] == 'too_large'
+
+
 def test_cleaning_up_mends_both_ways_and_leaves_what_is_not_its_own(world: World) -> None:
     import os
 
