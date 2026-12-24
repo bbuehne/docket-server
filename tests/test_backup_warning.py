@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from eponine import main
+from eponine import backup_watch_command, main
 from eponine.app import create_app
 from eponine.backup import COPIED, WATCHER, warn_if_late
 from eponine.migrations import DatabaseNotWritable
@@ -102,6 +102,14 @@ def test_a_warning_nobody_got_is_tried_at_the_next_look(watched: Watched) -> Non
     watched.apple.answer = (200, '')
     assert len(watched.told()) == 1
     assert watched.told() == []
+
+
+@pytest.mark.parametrize('how', [['sam'], ['off', 'sam']])
+def test_someone_who_starts_to_watch_is_told_though_another_was(watched: Watched, tmp_path: Path, how: list[str]) -> None:
+    assert len(watched.told()) == 1 and watched.told() == []
+    for name in how:
+        backup_watch_command(watched.store, name)
+    assert len(watched.told()) == 1
 
 
 def test_nobody_is_told_when_nobody_watches(watched: Watched) -> None:

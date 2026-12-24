@@ -6,6 +6,29 @@ calls under `/v1/` keep working for existing clients throughout: a field may be
 added, never removed or given another meaning. `GET /v1/health` gives the
 version running, and `formats`, which changes whenever a message does.
 
+## Not yet released
+
+### Fixed
+
+- Someone whose answers go straight through could send on an answer the owner
+  had held for themselves. They can now send on only their own.
+- A project whose root is `/` (a session in a container, say) broke sharing and
+  stakeholder questions, for its owner and for whoever it was shared with.
+- An answer replaced, sent or dismissed at the moment something else happened to
+  it could be delivered twice over, or come back after being dismissed.
+- The page could go on saying an answer was with the session, after a dropped
+  connection, when the session had long since taken it.
+- An answer the session refused waits for its person as long as it takes. It was
+  deleted with the settled ones.
+- Sessions learn of a new device at once also when a share is changed or a team
+  gains a member. Before, its first answer waited to be trusted.
+- Someone who starts to watch the backups is told at once of any that have
+  stopped, though another person was told before.
+- The copy made before an upgrade is always of the database as it is then, also
+  after an earlier upgrade was gone back from.
+- An issue list deleted because nobody refreshed it is told of like any other
+  change.
+
 ## 0.3.0 (2026-12-23)
 
 Upgrading changes the database once (to change 3), having first copied it.

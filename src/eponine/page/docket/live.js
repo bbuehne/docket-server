@@ -3,13 +3,16 @@
 import { call, connected, credentialsOf, signedOutByServer } from '../shared/api.js';
 import { showLink } from '../shared/header.js';
 import { loadStakeholder } from './stakeholders.js';
-import { keyOf, render, state } from './state.js';
+import { keyOf, render, state, unsettled } from './state.js';
 
 export async function loadAll() {
   const [listed, held] = await Promise.all([call('GET', '/v1/targets'), call('GET', '/v1/review'), loadStakeholder(false)]);
   if (!connected()) return;  // Signed out while it was on its way.
   state.targets = new Map(listed.targets.map(target => [target.id, target]));
   state.review = held.responses;
+  // An answer that was on its way when the page last heard may have arrived
+  // since: whatever still is, the lists say.
+  for (const [key, response] of state.latest) if (unsettled(response)) state.latest.delete(key);
   for (const response of held.responses) note(response);
   for (const target of listed.targets) noteAnswersIn(target.items);
   render();
@@ -87,7 +90,7 @@ export async function listen() {
             state.live = true;
             showLink('live', 'Live');
           } else if (event.name) {
-            handle(event.name, event.data);
+            await handle(event.name, event.data);
           }
         }
       }
@@ -122,7 +125,7 @@ function parseEvent(block) {
   return { name, data: parsed };
 }
 
-function handle(name, data) {
+async function handle(name, data) {
   if (!data) return;
   if (name === 'target') {
     const known = state.targets.get(data.id);
@@ -130,7 +133,8 @@ function handle(name, data) {
   } else if (name === 'queue') {
     const known = state.targets.get(data.target);
     if (!known) {
-      loadAll().catch(() => {});
+      // Waited for, so what the stream tells of next isn't undone by it.
+      await loadAll().catch(() => {});
       return;
     }
     known.items = data.items;

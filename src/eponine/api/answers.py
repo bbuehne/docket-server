@@ -64,9 +64,11 @@ def add(app: FastAPI, server: Server) -> None:
                 signed=signed, signature=signature, signer=signer, signer_key=signer_key,
                 as_correction=body.asCorrection, sent_at=body.sentAt, state=state, conflict=conflict, reason=reason,
             )
+        # Told of before its session is woken: once it is, it has the response
+        # within the moment, and that is told of too.
+        server.announce_response(key.person_id, response_id)
         if state == 'pending':
             hub.wake_target(target_id)
-        server.announce_response(key.person_id, response_id)
         return store.response(response_id) or {}
 
     @app.get('/v1/review', response_model=Responses)
@@ -88,21 +90,31 @@ def add(app: FastAPI, server: Server) -> None:
         # response may dismiss it; sending it on needs a share that lets their
         # answers through, and never skips the owner's OK on one held for it.
         if access is None or access['role'] != 'owner':
-            if body.decision == 'send' and (response['conflict'] == 'shared' or not (access and access['through'])):
+            if body.decision == 'send' and (response['conflict'] == 'shared'
+                                            or not (mine and access and access['through'])):
                 raise HTTPException(403, 'only the owner can send this on')
             if body.decision == 'dismiss' and not mine:
                 raise HTTPException(403, 'only the owner, or whoever sent it, can dismiss this')
         if body.decision == 'dismiss':
             # Held by the session, it may be applied at this moment: then the
             # session's word stands, and this says so.
-            if not store.settle(response_id, 'dismissed', key=key, only_from=('delivered',) if held else ('review',)):
+            with deciding:
+                was_open = store.settle(response_id, 'dismissed', key=key,
+                                        only_from=('delivered',) if held else ('review',))
+            if not was_open:
                 current = store.response(response_id) or {}
                 raise HTTPException(409, f'this response is {current.get("state")} now: too late to withdraw')
         else:
             with deciding:
+                # Looked at again now that no other decision can be made:
+                # another device may have dismissed it, or sent it, just now.
+                response = store.response(response_id) or response
+                if response['state'] != 'review':
+                    raise HTTPException(409, f'this response is {response["state"]}, not held for review')
                 resend(response, key, body)
-            hub.wake_target(response['target'])
         server.announce_response(key.person_id, response_id)
+        if body.decision == 'send':
+            hub.wake_target(response['target'])
         return store.response(response_id) or {}
 
     def resend(response: dict[str, Any], key: Key, body: ResolveIn) -> None:

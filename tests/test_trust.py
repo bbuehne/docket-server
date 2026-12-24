@@ -175,3 +175,32 @@ def test_of_two_settlements_only_the_first_wins(world: World) -> None:  # noqa: 
     assert store.settle(sent['id'], 'accepted', only_from=('pending', 'delivered')) is True
     assert store.settle(sent['id'], 'dismissed', only_from=('delivered',)) is False
     assert store.response(sent['id'])['state'] == 'accepted'
+
+
+def test_sharing_differently_and_teams_move_devices_at(world: World) -> None:  # noqa: F811
+    """A session asks for the devices again only when `devicesAt` has moved."""
+    store = world.http.app.state.store  # type: ignore[attr-defined]
+    target = connect(world)
+    dana, barry = (store.person_by_name(name)['id'] for name in ('dana', 'barry'))
+    team = store.add_team('lighting')
+    store.set_member(team, barry, True)
+    root = {'machine': 'desktop', 'root': 'C:\\work\\bookshelf'}
+
+    def share(**body: object) -> int:
+        answer = world.http.post('/v1/shares', headers=world.as_('phone'), json={**root, **body})
+        assert answer.status_code == 200, answer.text
+        return answer.json()['id']
+
+    shared = share(person='dana')
+    share(team=team, canAnswer=True)
+    steps = [lambda: share(person='dana', canAnswer=True), lambda: share(person='dana'),
+             lambda: store.set_member(team, dana, False), lambda: store.remove_member(team, dana),
+             lambda: (share(person='dana', canAnswer=True), world.clock.advance(5),
+                      world.http.post(f'/v1/shares/{shared}/remove', headers=world.as_('phone')))]
+    before = devices_at(world, target)
+    for step in steps:
+        world.clock.advance(10)
+        step()
+        after = devices_at(world, target)
+        assert after == world.clock.at and after != before
+        before = after

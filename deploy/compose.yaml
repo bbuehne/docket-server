@@ -10,7 +10,8 @@
 # published to 127.0.0.1 only: to reach it from a phone, put a tunnel or a
 # proxy that encrypts in front of it (docs/self-hosting.md in the repository).
 #
-# Settings (EPONINE_CLOUDFLARE and the rest) go in a .env file beside this one.
+# The settings named under `environment` go in a .env file beside this one. Any
+# other goes in a compose.override.yaml: docs/self-hosting.md shows one.
 # To upgrade: docker compose pull && docker compose up -d
 
 services:

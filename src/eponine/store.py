@@ -47,6 +47,9 @@ DEFAULT_NOTIFY_AT = 'medium'
 #: applied it. `review`: held for the person (a conflict, or the target
 #: rejected it). `dismissed`, `superseded`: settled without being applied.
 OPEN_STATES = ('pending', 'delivered')
+#: What the server notes for itself (Store.note), with an owner's id after it:
+#: when those who may answer their sessions last changed.
+ANSWERERS_CHANGED = 'answerers_changed_'
 
 
 @dataclass(frozen=True)
@@ -343,7 +346,19 @@ class Store:
                            ' AND stakeholder = 0',
                            (owner_id,))
         times = [float(found['at']) for found in (row, shared) if found is not None and found['at'] is not None]
+        noted = self.noted(f'{ANSWERERS_CHANGED}{owner_id}')
+        if noted is not None:
+            times.append(float(noted))
         return max(times) if times else None
+
+    def answerers_changed(self, owner_id: int) -> None:
+        """Notes that those who may answer an owner's sessions are others now,
+        when no new share or device says so by its own time."""
+        self.note(f'{ANSWERERS_CHANGED}{owner_id}', str(self.now()))
+
+    def owners_answered_by_team(self, team_id: int) -> list[int]:
+        return [row['owner_id'] for row in self._all(
+            'SELECT DISTINCT owner_id FROM shares WHERE team_id = ? AND can_answer = 1 AND stakeholder = 0', (team_id,))]
 
     # -- teams ----------------------------------------------------------------------
 
@@ -375,13 +390,19 @@ class Store:
 
     def set_member(self, team_id: int, person_id: int, is_admin: bool, by: int | None = None) -> None:
         """Adds a person to a team, or changes whether they are its admin."""
+        is_new = self.membership(team_id, person_id) is None
         self._run('INSERT INTO team_members (team_id, person_id, is_admin, added_at) VALUES (?, ?, ?, ?)'
                   ' ON CONFLICT (team_id, person_id) DO UPDATE SET is_admin = excluded.is_admin',
                   (team_id, person_id, int(is_admin), self.now()))
+        if is_new:
+            for owner_id in self.owners_answered_by_team(team_id):
+                self.answerers_changed(owner_id)
         self.audit('team.member', person_id=by, detail={'team': team_id, 'member': person_id, 'admin': is_admin})
 
     def remove_member(self, team_id: int, person_id: int, by: int | None = None) -> None:
         self._run('DELETE FROM team_members WHERE team_id = ? AND person_id = ?', (team_id, person_id))
+        for owner_id in self.owners_answered_by_team(team_id):
+            self.answerers_changed(owner_id)
         self.audit('team.remove', person_id=by, detail={'team': team_id, 'member': person_id})
 
     def admins_of(self, team_id: int) -> int:
@@ -414,6 +435,8 @@ class Store:
             if same_project(known['root'], root):
                 self._run('UPDATE shares SET can_answer = ?, straight_through = ? WHERE id = ?',
                           (int(can_answer), int(can_answer and straight_through), known['id']))
+                if bool(known['can_answer']) != can_answer:
+                    self.answerers_changed(owner_id)
                 self.audit('share.change', person_id=owner_id, detail={'share': known['id'], 'answer': can_answer,
                                                                        'through': straight_through})
                 return int(known['id'])
@@ -440,7 +463,10 @@ class Store:
         return self._one('SELECT * FROM shares WHERE id = ?', (share_id,))
 
     def remove_share(self, share_id: int, by: int) -> None:
+        gone = self.share(share_id)
         self._run('DELETE FROM shares WHERE id = ?', (share_id,))
+        if gone is not None and gone['can_answer']:
+            self.answerers_changed(gone['owner_id'])
         self.audit('share.remove', person_id=by, detail={'share': share_id})
 
     def shares_given(self, owner_id: int) -> list[sqlite3.Row]:
@@ -1054,17 +1080,14 @@ class Store:
         One the target said it holds (`waiting`) is not offered again on a
         timer: only when the target connects again (see connect_target)."""
         now = self.now()
+        # Found and taken in one step: one that is withdrawn, replaced or
+        # settled at this moment is either taken or not, never both.
         rows = self._all(
-            'SELECT * FROM responses WHERE target_id = ? AND (state = ? OR'
-            ' (state = ? AND waiting IS NULL AND delivered_at < ?)) ORDER BY received_at',
-            (target_id, 'pending', 'delivered', now - redeliver_after),
+            'UPDATE responses SET state = ?, delivered_at = ? WHERE target_id = ? AND (state = ? OR'
+            ' (state = ? AND waiting IS NULL AND delivered_at < ?)) RETURNING *, rowid AS nth',
+            ('delivered', now, target_id, 'pending', 'delivered', now - redeliver_after),
         )
-        if rows:
-            self._run(
-                f'UPDATE responses SET state = ?, delivered_at = ? WHERE id IN ({",".join("?" * len(rows))})',
-                ('delivered', now, *[row['id'] for row in rows]),
-            )
-        return [response_of(row) for row in rows]
+        return [response_of(row) for row in sorted(rows, key=lambda row: (row['received_at'], row['nth']))]
 
     def hold(self, response_id: str, waiting: str, reason: str | None, key: Key) -> None:
         """The target has the response but holds it until its person does
@@ -1083,11 +1106,12 @@ class Store:
         """Settles a response. With `only_from`, only if it is still in one of
         those states, in the same step, so two settlements racing (a session's
         outcome and the person withdrawing it) can't both win. Returns whether
-        it settled."""
+        it settled. (`review` isn't settled yet: it waits for the person.)"""
         guard = '' if only_from is None else f' AND state IN ({",".join("?" * len(only_from))})'
         changed = self._run('UPDATE responses SET state = ?, outcome = ?, reason = COALESCE(?, reason),'
                             ' conflict = COALESCE(?, conflict), waiting = NULL, settled_at = ? WHERE id = ?' + guard,
-                            (state, outcome, reason, conflict, self.now(), response_id, *(only_from or ())))
+                            (state, outcome, reason, conflict, None if state == 'review' else self.now(), response_id,
+                             *(only_from or ())))
         if changed.rowcount == 0:
             return False
         row = self._one('SELECT person_id, target_id, item_id FROM responses WHERE id = ?', (response_id,))
@@ -1185,8 +1209,8 @@ class Store:
             days = self.retention_for(target['person_id'], project_of(target))
             cutoff = now - days * 86400
             removed += self._run(
-                'DELETE FROM responses WHERE target_id = ? AND settled_at IS NOT NULL AND settled_at < ?',
-                (target['id'], cutoff)).rowcount
+                'DELETE FROM responses WHERE target_id = ? AND settled_at < ? AND state NOT IN (?, ?, ?)',
+                (target['id'], cutoff, *OPEN_STATES, 'review')).rowcount
             if target['ended_at'] is not None and target['ended_at'] < cutoff:
                 open_left = self._one('SELECT 1 FROM responses WHERE target_id = ? AND state IN (?, ?, ?)',
                                       (target['id'], 'pending', 'delivered', 'review'))
@@ -1196,8 +1220,14 @@ class Store:
             removed += self._run(f'DELETE FROM {table} WHERE target_id NOT IN (SELECT id FROM targets)').rowcount
         removed += self._run('DELETE FROM audit WHERE at < ?', (now - self._longest_retention() * 86400,)).rowcount
         removed += self._run('DELETE FROM device_codes WHERE expires_at < ?', (now - 86400,)).rowcount
-        removed += self._run('DELETE FROM issue_lists WHERE received_at < ?', (now - LIST_FORGOTTEN_AFTER,)).rowcount
         return removed
+
+    def forget_issue_lists(self) -> list[tuple[int, str]]:
+        """Deletes the issue lists nobody has refreshed for LIST_FORGOTTEN_AFTER.
+        Returns whose they were and of which project."""
+        return [(row['person_id'], row['project']) for row in self._all(
+            'DELETE FROM issue_lists WHERE received_at < ? RETURNING person_id, project',
+            (self.now() - LIST_FORGOTTEN_AFTER,))]
 
     def _longest_retention(self) -> int:
         row = self._one('SELECT MAX(days) AS days FROM (SELECT MAX(retention_days) AS days FROM projects'

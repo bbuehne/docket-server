@@ -70,6 +70,8 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
                 # left: the next round tries again.
                 try:
                     store.purge()
+                    for person_id, project in store.forget_issue_lists():
+                        server.hub.publish_lists(person_id, {'project': project})
                     server.badges_later(store.people_with_apps())  # Sessions taken for ended no longer count.
                 except Exception:
                     log.exception('cleaning up failed')
@@ -105,6 +107,12 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
         a password, or a number JSON can't carry back."""
         return JSONResponse({'detail': [{'type': one['type'], 'loc': list(one['loc']), 'msg': one['msg']}
                                         for one in error.errors()]}, status_code=422)
+
+    @app.exception_handler(OverflowError)
+    def too_large(request: Request, error: OverflowError) -> JSONResponse:
+        """A whole number past 64 bits, which the database can't look for: no
+        id or revision is that large."""
+        return JSONResponse({'detail': 'a number in this request is too large'}, status_code=422)
 
     @app.get('/v1/health', response_model=Health)
     def health() -> dict[str, Any]:

@@ -153,3 +153,38 @@ def test_a_session_learns_its_owners_name_on_connecting(world: World) -> None:  
     answer = world.http.post('/v1/targets', headers=world.as_('session'), json={
         'tool': 'cc-docket', 'session': 's9', 'name': 'n', 'cwd': 'c', 'root': 'r', 'machine': 'm'})
     assert answer.json()['person'] == 'barry'
+
+
+def test_a_project_at_the_root_of_a_disk_is_shared_like_any_other(world: World) -> None:  # noqa: F811
+    world.http.post('/v1/targets', headers=world.as_('session'), json={
+        'tool': 'cc-docket', 'session': 's1', 'name': 'in a container', 'cwd': '/', 'root': '/',
+        'machine': 'DESKTOP-1'}).raise_for_status()
+    made = share(world, root='/', person='dana', canAnswer=True)
+    assert made.status_code == 200 and made.json()['project'] == '/'
+    [seen] = danas_targets(world)
+    assert seen['project'] == '/'
+    received = world.http.get('/v1/shares', headers=world.as_('dana'))
+    assert [one['project'] for one in received.json()['received']] == ['/']
+    connected = world.http.post('/v1/targets', headers=world.as_('session'), json={
+        'tool': 'cc-docket', 'session': 's1', 'name': 'in a container', 'cwd': '/', 'root': '/', 'machine': 'DESKTOP-1'})
+    send_queue(world, connected.json()['target'], question())
+
+
+def test_straight_through_is_for_their_own_answers_not_the_owners(world: World) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question())
+    share(world, person='dana', canAnswer=True, straightThrough=True)
+    held = world.http.post(f'/v1/targets/{target}/items/q1/responses', headers=world.as_('phone'), json={
+        'action': 'answer', 'itemRevision': 7, 'client': 'phone', 'choices': ['Tabs']}).json()
+    assert (held['state'], held['person']) == ('review', 'barry')
+    for decision in ('send', 'dismiss'):
+        assert world.http.post(f"/v1/responses/{held['id']}/resolve", headers=world.as_('dana'),
+                               json={'decision': decision}).status_code == 403
+    assert poll(world, target) == []
+    # Her own, held the same way, is hers to send.
+    hers = world.http.post(f'/v1/targets/{target}/items/q1/responses', headers=world.as_('dana'), json={
+        'action': 'answer', 'itemRevision': 7, 'client': 'phone', 'choices': ['Spaces']}).json()
+    assert hers['state'] == 'review'
+    assert world.http.post(f"/v1/responses/{hers['id']}/resolve", headers=world.as_('dana'),
+                           json={'decision': 'send'}).status_code == 200
+    assert [one['person'] for one in poll(world, target)] == ['dana']

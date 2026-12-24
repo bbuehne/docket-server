@@ -8,7 +8,7 @@ databases from then still work.
 for it: a session sends its queue here, and the docket page, a phone app or a
 dashboard show it and answer it.
 
-**Status: version 0.1, in daily use.** One instance runs behind Cloudflare
+**Status: in daily use.** One instance runs behind Cloudflare
 Tunnel and Access, with CC-Docket 0.7 sessions on Windows and macOS, the
 docket page, and a native iPhone app as its clients.
 
@@ -409,5 +409,5 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
   Connect is tested against a stand-in provider, not yet a real one.
 - Stakeholder questions: CC-Docket's side (marking a question for
   stakeholders, approving it in the pane, telling Claude the decision).
-- The Tailscale, Caddy and local-network recipes are written but not yet run
-  end to end; the Cloudflare Tunnel and Access one is in use.
+- The Tailscale recipe is written but not yet run. The Caddy and local-network
+  ones were run in a test network; the Cloudflare Tunnel and Access one is in use.

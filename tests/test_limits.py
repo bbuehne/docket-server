@@ -17,7 +17,7 @@ from eponine.api.signin import SIGN_IN_FAILURES
 from eponine.app import create_app
 from eponine.hub import Hub
 from eponine.store import Store
-from test_server import World, connect, question, respond, send_queue, world  # noqa: F401
+from test_server import World, connect, outcome, poll, question, respond, send_queue, world  # noqa: F401
 from test_sharing import connect as connect_shared
 from test_sharing import share
 
@@ -148,3 +148,55 @@ def test_sharing_again_changes_the_share_instead_of_adding_one(world: World) -> 
 
 def test_the_server_serves_no_pages_about_itself(world: World) -> None:  # noqa: F811
     assert {world.http.get(path).status_code for path in ('/docs', '/redoc', '/openapi.json')} == {404}
+
+
+def test_a_number_too_large_for_the_database_is_refused_in_words(world: World) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question())
+    assert respond(world, target, revision=2 ** 70).status_code == 422
+    assert world.http.post(f'/v1/keys/{2 ** 70}/revoke', headers=world.as_('phone')).status_code == 422
+
+
+def test_an_answer_is_told_of_before_its_session_has_it(world: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question())
+    hub = world.http.app.state.hub  # type: ignore[attr-defined]
+    happened: list[str] = []
+    publish = hub.publish
+    monkeypatch.setattr(hub, 'publish', lambda who, event, data: (happened.append(event), publish(who, event, data)))
+    monkeypatch.setattr(hub, 'wake_target', lambda which: happened.append('woken'))
+    assert respond(world, target).status_code == 200
+    assert happened == ['response', 'woken']
+
+
+def test_an_answer_dismissed_a_moment_ago_is_not_sent(world: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """One device presses Send, another Dismiss: whichever is second is told."""
+    target = connect(world)
+    send_queue(world, target, question())
+    held = respond(world, target, revision=9).json()
+    store = world.http.app.state.store  # type: ignore[attr-defined]
+    sender = store.response_sender
+
+    def dismissed_meanwhile(response_id: str) -> int | None:
+        store.settle(response_id, 'dismissed', only_from=('review',))
+        return sender(response_id)
+
+    monkeypatch.setattr(store, 'response_sender', dismissed_meanwhile)
+    sent = world.http.post(f"/v1/responses/{held['id']}/resolve", headers=world.as_('phone'), json={'decision': 'send'})
+    assert sent.status_code == 409 and 'dismissed' in sent.json()['detail']
+    assert poll(world, target) == [] and store.response(held['id'])['state'] == 'dismissed'
+
+
+def test_a_rejected_answer_waits_for_the_person_however_long(world: World) -> None:  # noqa: F811
+    target = connect(world)
+    send_queue(world, target, question())
+    sent = respond(world, target).json()
+    poll(world, target)
+    outcome(world, target, sent['id'], accepted=False, reason='Too late.')
+    store = world.http.app.state.store  # type: ignore[attr-defined]
+    for _ in range(4):
+        world.clock.advance(20 * 86400)
+        poll(world, target)
+        store.purge()
+    [waiting] = world.http.get('/v1/review', headers=world.as_('phone')).json()['responses']
+    assert waiting['id'] == sent['id'] and waiting['settledAt'] is None

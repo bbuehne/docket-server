@@ -4,6 +4,7 @@ hasn't had, keeps what it holds, and is copied first."""
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -119,3 +120,18 @@ def test_a_database_from_a_newer_version_is_left_alone(tmp_path: Path, capsys: p
         assert main(['--db', str(path), *command]) == 1
         assert 'run the newer version' in capsys.readouterr().err
     assert path.read_bytes() == before
+
+
+def test_upgrading_again_after_going_back_copies_what_is_there_now(tmp_path: Path) -> None:
+    db = first_database(tmp_path / 'eponine.sqlite3')
+    old = db.read_bytes()
+    Store(db).close()
+    aside = db.with_name(f'{db.name}.before-change-1')
+    db.write_bytes(old)  # Gone back, by copying the old one into place, and used since.
+    with closing(sqlite3.connect(db)) as raw:
+        raw.execute("INSERT INTO people (name, created_at) VALUES ('since', 1)")
+        raw.commit()
+    Store(db).close()
+    with closing(sqlite3.connect(aside)) as raw:
+        assert raw.execute("SELECT 1 FROM people WHERE name = 'since'").fetchone()
+        assert raw.execute('PRAGMA user_version').fetchone()[0] == 0

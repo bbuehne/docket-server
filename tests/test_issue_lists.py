@@ -115,10 +115,10 @@ def test_a_list_nobody_refreshes_is_deleted_and_there_is_a_most(lists: World) ->
     store: Store = lists.http.app.state.store  # type: ignore[attr-defined]
     publish(lists, issues(at(lists), 'Forgotten'))
     lists.clock.at += LIST_FORGOTTEN_AFTER - 60
-    store.purge()
+    assert store.forget_issue_lists() == []
     assert read(lists).status_code == 200
     lists.clock.at += 120
-    store.purge()
+    assert [project for _, project in store.forget_issue_lists()] == [PATH.rpartition('/')[2]]
     assert read(lists).status_code == 404
 
     for n in range(MOST_LISTS):

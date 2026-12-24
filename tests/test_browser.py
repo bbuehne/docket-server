@@ -219,6 +219,23 @@ def test_an_answer_held_until_its_device_is_trusted_says_so_and_can_be_withdrawn
     page.get_by_role('button', name='Tabs').wait_for()
 
 
+def test_what_became_of_an_answer_while_the_page_was_away_is_learned_on_its_return(page, live: Live) -> None:
+    target = queue(live, question())
+    sign_in(page, live)
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
+    page.get_by_role('button', name='Spaces').click()
+    page.get_by_text('With the session').or_(page.get_by_text('You: Spaces')).first.wait_for()
+    [given] = take(live, target)
+    page.get_by_text('With the session').wait_for()
+    live.server.config.app.state.hub.read_again(live.store.person_by_name('barry')['id'])
+    page.get_by_text('Reconnecting').wait_for()
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        http.post(f"/v1/targets/{target}/responses/{given['id']}/outcome", json={'accepted': True}).raise_for_status()
+    page.get_by_text('Live', exact=True).wait_for()
+    page.get_by_role('button', name='Tabs').wait_for()
+    assert page.get_by_text('With the session').count() == 0
+
+
 def test_clearing_what_claude_moved_on_from(page, live: Live) -> None:
     target = queue(live, {**question('q1', 'Use tabs?'), 'status': 'assumed', 'meta': {'assumption': 'Spaces'}},
                    {**question('q2', 'Port?'), 'status': 'assumed', 'meta': {'assumption': '7390'}}, question('q3', 'Open one'))

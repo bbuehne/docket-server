@@ -17,9 +17,9 @@ def add(app: FastAPI, server: Server) -> None:
     managing = server.managing
 
     def share_view(row: Any, given: bool) -> dict[str, Any]:
-        name = [part for part in row['root'].replace('\\', '/').split('/') if part][-1]
         owner = store.person(row['owner_id'])
-        return {'id': row['id'], 'owner': owner['name'] if owner else '', 'project': name,
+        return {'id': row['id'], 'owner': owner['name'] if owner else '',
+                'project': server.project_name_of(row['root']),
                 'root': row['root'] if given else None, 'machine': row['machine'] if given else None,
                 'person': row['person_name'] if given else None, 'team': row['team_name'] if given else None,
                 'canAnswer': bool(row['can_answer']), 'straightThrough': bool(row['straight_through']),
@@ -76,8 +76,8 @@ def add(app: FastAPI, server: Server) -> None:
         share_id = store.add_share(key.person_id, body.machine, project_of(mine[0]), person_id=person_id,
                                    team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough,
                                    stakeholder=body.stakeholder)
-        if body.canAnswer:
-            server.devices_changed(key.person_id)
+        if not body.stakeholder:
+            server.wake_sessions_of(key.person_id)  # Whose devices may answer may have changed.
         row = next(one for one in store.shares_given(key.person_id) if one['id'] == share_id)
         sees_differently(row, store.people_of_share(row))
         return share_view(row, True)
@@ -90,5 +90,7 @@ def add(app: FastAPI, server: Server) -> None:
             raise HTTPException(404, 'no such share')
         reached = store.people_of_share(row)
         store.remove_share(share_id, by=key.person_id)
+        if row['can_answer']:
+            server.wake_sessions_of(row['owner_id'])
         sees_differently(row, reached)
         return {'revoked': True}

@@ -324,7 +324,7 @@ def migrate(db: sqlite3.Connection, path: Path | None = None) -> None:
     if had == len(MIGRATIONS):
         return
     if path is not None and db.execute("SELECT 1 FROM sqlite_master WHERE name = 'people'").fetchone():
-        copy_aside(db, path.with_name(f'{path.name}.before-change-{had + 1}'))
+        copy_aside(db, path.with_name(f'{path.name}.before-change-{had + 1}'), had)
     for number in range(had + 1, len(MIGRATIONS) + 1):
         db.execute('BEGIN IMMEDIATE')
         try:
@@ -339,11 +339,11 @@ def migrate(db: sqlite3.Connection, path: Path | None = None) -> None:
             raise
 
 
-def copy_aside(db: sqlite3.Connection, to: Path) -> None:
-    """A whole copy, unless there is one from an earlier try: that one is from
-    before anything was changed."""
-    if to.exists():
-        return
+def copy_aside(db: sqlite3.Connection, to: Path, had: int) -> None:
+    """A whole copy, in place of any from an earlier upgrade that was gone back
+    from: the database has been used since. Not if another program has made the
+    changes meanwhile (so it is past `had`): the copy there is then the one
+    from before."""
     part = to.with_name(f'{to.name}.part')
     part.unlink(missing_ok=True)
     try:
@@ -351,8 +351,10 @@ def copy_aside(db: sqlite3.Connection, to: Path) -> None:
         copy = sqlite3.connect(part)
         try:
             db.backup(copy)
+            is_from_before = version_of(copy) == had
         finally:
             copy.close()
-        part.replace(to)
+        if is_from_before:
+            part.replace(to)
     finally:
         part.unlink(missing_ok=True)

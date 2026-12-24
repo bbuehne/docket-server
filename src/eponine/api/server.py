@@ -42,6 +42,7 @@ class Server:
         # Held from looking at an item to acting on what was seen, so that two
         # answers, or an answer and a new queue, can't each miss the other.
         self.deciding = threading.RLock()
+        self.announcing = threading.Lock()
         spent: dict[int, list[float]] = defaultdict(list)
         knocks: dict[str, list[float]] = defaultdict(list)
 
@@ -164,11 +165,13 @@ class Server:
                 'muted': bool(access.get('muted'))}
 
     def store_project_name(self, target: Any) -> str:
-        root = project_of(target)
-        return [part for part in root.replace('\\', '/').split('/') if part][-1] if root else ''
+        return self.project_name_of(project_of(target))
 
     def project_name_of(self, root: str) -> str:
-        return [part for part in root.replace('\\', '/').split('/') if part][-1] if root else ''
+        """The last folder of its root; the root itself when that is a drive's
+        or the whole disk's (`/`), as for a session in a container."""
+        parts = [part for part in root.replace('\\', '/').split('/') if part]
+        return parts[-1] if parts else root
 
     def broadcast(self, target: Any, event: str, data: Any) -> None:
         """An event about a target, to everyone who may see it, each with the
@@ -198,10 +201,14 @@ class Server:
         }
 
     def announce_response(self, person_id: int, response_id: str) -> None:
-        response = self.store.response(response_id)
-        target = None if response is None else self.store.target(response['target'])
+        # Read and told in one turn: two threads telling of the same response
+        # must not tell of its earlier state last.
+        with self.announcing:
+            response = self.store.response(response_id)
+            target = None if response is None else self.store.target(response['target'])
+            if response is not None and target is not None:
+                self.broadcast(target, 'response', response)
         if response is not None and target is not None:
-            self.broadcast(target, 'response', response)
             self.badges_later(self.store.to_notify(target))
 
     def badges_later(self, people: Any) -> None:
@@ -213,6 +220,9 @@ class Server:
         """A person's device came or went: wake the sessions it may answer, so
         their next reply carries the new devicesAt."""
         for owner in self.store.owners_reached_by(person_id):
-            for target in self.store.targets_of(owner):
-                if target['ended_at'] is None:
-                    self.hub.wake_target(target['id'])
+            self.wake_sessions_of(owner)
+
+    def wake_sessions_of(self, person_id: int) -> None:
+        for target in self.store.targets_of(person_id):
+            if target['ended_at'] is None:
+                self.hub.wake_target(target['id'])

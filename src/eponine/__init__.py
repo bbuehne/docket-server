@@ -230,11 +230,13 @@ def backup_command(args: argparse.Namespace, db: Path) -> int:
 
 
 def backup_watch_command(store: Store, name: str) -> int:
-    from .backup import WATCHER, tell
+    from .backup import WARNED, WATCHER, tell
     from .push import Pusher
 
     if name == 'off':
         store.note(WATCHER, None)
+        for which in ('daily', 'elsewhere'):
+            store.note(WARNED + which, None)
         print('Nobody is notified when backups stop.')
         return 0
     found = store.person_by_name(name)
@@ -245,6 +247,9 @@ def backup_watch_command(store: Store, name: str) -> int:
     if apple is False:
         return 1
     store.note(WATCHER, str(found['id']))
+    # Whoever was told before, this person hasn't been.
+    for which in ('daily', 'elsewhere'):
+        store.note(WARNED + which, None)
     # Tried now, while someone is looking. This program ends at once, so what
     # fails isn't tried again.
     reached = tell(store, Pusher(store, apns=apple, later=lambda seconds, do: None), found['id'],
