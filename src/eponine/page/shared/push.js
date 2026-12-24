@@ -11,8 +11,17 @@ export async function pushSubscription() {
   return registration ? registration.pushManager.getSubscription() : null;
 }
 
+// Telling the server of them and ending them take turns: one overtaking the
+// other would leave a device on that its person had turned off.
+let last = Promise.resolve();
+export function inTurn(work) {
+  const mine = last.then(work);
+  last = mine.catch(() => undefined);
+  return mine;
+}
+
 // Ends this browser's notifications, on the server and here.
-export async function endPush() {
+export const endPush = () => inTurn(async () => {
   const subscription = await pushSubscription().catch(() => null);
   if (subscription) {
     await call('POST', '/v1/push/unsubscribe', { endpoint: subscription.endpoint }, true).catch(() => undefined);
@@ -23,4 +32,4 @@ export async function endPush() {
   } catch {
     // Nothing was kept then.
   }
-}
+});

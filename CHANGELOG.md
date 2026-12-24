@@ -23,6 +23,8 @@ version running, and `formats`, which changes whenever a message does.
 
 ### Fixed
 
+- Forgetting a key just as the page opened could leave this browser's
+  notifications on the server's list.
 - On a narrow screen the bar's "Live" and the person's name no longer overlap.
 
 ## 0.3.1 (2026-12-24)

@@ -2,7 +2,7 @@
 
 import { call, session } from '../shared/api.js';
 import { $, asText } from '../shared/dom.js';
-import { endPush, PUSH_FOR, pushSubscription } from '../shared/push.js';
+import { endPush, inTurn, PUSH_FOR, pushSubscription } from '../shared/push.js';
 
 const PUSH_TEXT = 'docket.pushText';
 const PUSH_AT = 'docket.pushAt';
@@ -53,15 +53,11 @@ export async function showNotify() {
     drawNotify(false);
     return;
   }
-  if (subscription) {
-    try {
-      await sendSubscription(subscription);
-    } catch (error) {
-      drawNotify(false, `Not on just now: ${asText(error.message)}`);
-      return;
-    }
+  try {
+    drawNotify(await sendSubscription());
+  } catch (error) {
+    drawNotify(false, `Not on just now: ${asText(error.message)}`);
   }
-  drawNotify(Boolean(subscription));
 }
 
 function drawNotify(on, words) {
@@ -70,7 +66,11 @@ function drawNotify(on, words) {
   $('notify-state').textContent = words ?? (on ? 'On for this device.' : 'Off for this device.');
 }
 
-async function sendSubscription(subscription) {
+// Tells the server of this browser's subscription as it is when its turn
+// comes, and says whether there still was one.
+const sendSubscription = () => inTurn(async () => {
+  const subscription = await pushSubscription().catch(() => null);
+  if (!subscription) return false;
   const given = subscription.toJSON();
   const stored = await call('PUT', '/v1/push/subscription', {
     endpoint: given.endpoint,
@@ -79,7 +79,8 @@ async function sendSubscription(subscription) {
     notifyAt: $('notify-at').value,
   });
   if (stored && stored.notifyAt) $('notify-at').value = stored.notifyAt;
-}
+  return true;
+});
 
 export async function toggleNotify() {
   $('notify-toggle').disabled = true;
@@ -97,11 +98,11 @@ export async function toggleNotify() {
     const registration = await navigator.serviceWorker.register('/docket/sw.js', { scope: '/docket/' });
     await running(registration);
     const { publicKey } = await call('GET', '/v1/push/key');
-    const subscription = await registration.pushManager.subscribe({
+    await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: fromBase64Url(publicKey),
     });
-    await sendSubscription(subscription);
+    if (!await sendSubscription()) throw new Error('the browser did not keep them');
     try {
       localStorage.setItem(PUSH_FOR, session.me);
     } catch {
@@ -122,13 +123,9 @@ export async function changeNotifyText() {
   } catch {
     // Kept for this visit only.
   }
-  const subscription = await pushSubscription().catch(() => null);
-  if (subscription) {
-    try {
-      await sendSubscription(subscription);
-      drawNotify(true);
-    } catch (error) {
-      drawNotify(true, `Could not change it: ${asText(error.message)}`);
-    }
+  try {
+    if (await sendSubscription()) drawNotify(true);
+  } catch (error) {
+    drawNotify(true, `Could not change it: ${asText(error.message)}`);
   }
 }

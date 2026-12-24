@@ -90,6 +90,38 @@ def test_notifications_are_on_until_their_person_signs_out(page, live: Live) -> 
     assert live.store.subscriptions_of(dana) == [] and page.evaluate("localStorage.getItem('test.sub')") is None
 
 
+#: Taking a device's notifications over is slow to leave the browser.
+SLOW_PUT = """(() => {
+  const real = window.fetch;
+  window.fetch = async (where, how) => {
+    if (sessionStorage.getItem('slow') && String(where) === '/v1/push/subscription') {
+      console.info('taking over');
+      await new Promise(resolve => setTimeout(resolve, 700));
+    }
+    return real(where, how);
+  };
+})()"""
+
+
+def test_notifications_being_taken_over_do_not_outlive_the_key(page, live: Live) -> None:  # noqa: F811
+    page.add_init_script(PUSH)
+    page.add_init_script(SLOW_PUT)
+    live.store.add_key(1, 'pasted', 'client', {'see', 'answer'}, 'dkc_pasted')
+    page.goto(live.url + '/docket')
+    page.get_by_text('Use a key instead').click()
+    page.get_by_label('Client key').fill('dkc_pasted')
+    page.get_by_role('button', name='Connect').click()
+    page.locator('#notify-toggle').click()
+    page.get_by_text('On for this device.').wait_for()
+    page.evaluate("sessionStorage.setItem('slow', '1')")
+    with page.expect_console_message(lambda said: said.text == 'taking over'):
+        page.reload()
+    page.get_by_role('button', name='Forget key').click()
+    page.get_by_text('Forgotten.').wait_for()
+    page.wait_for_timeout(1000)
+    assert live.store.subscriptions_of(1) == []
+
+
 @pytest.mark.parametrize('where', ['/docket', '/docket/keys'])
 def test_forgetting_a_key_ends_this_browsers_notifications(page, live: Live, where: str) -> None:  # noqa: F811
     page.add_init_script(PUSH)
