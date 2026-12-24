@@ -106,9 +106,9 @@ export function readProjectFromAddress() {
 const VIEW_STORE = 'docket.view';
 
 export function saveView() {
-  const { kind, hideMoved, hideDeferred, openAll } = state.view;
+  const { kind, hideMoved, hideDeferred, openAll, order } = state.view;
   try {
-    localStorage.setItem(VIEW_STORE, JSON.stringify({ kind, hideMoved, hideDeferred, openAll }));
+    localStorage.setItem(VIEW_STORE, JSON.stringify({ kind, hideMoved, hideDeferred, openAll, order }));
   } catch {
     // Kept for this visit only.
   }
@@ -121,6 +121,7 @@ export function loadView() {
     if (typeof kept.hideMoved === 'boolean') state.view.hideMoved = kept.hideMoved;
     if (typeof kept.hideDeferred === 'boolean') state.view.hideDeferred = kept.hideDeferred;
     if (typeof kept.openAll === 'boolean') state.view.openAll = kept.openAll;
+    if (['newest', 'urgent', 'project'].includes(kept.order)) state.view.order = kept.order;
   } catch {
     // Defaults, then.
   }

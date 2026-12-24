@@ -57,6 +57,14 @@
     <div id="stakeholder-list"></div>
   </section>
 
+  <div id="order" class="order" hidden>
+    <span id="shown" class="count"></span>
+    <div class="segmented" role="group" aria-label="Order">
+      <button type="button" data-order="newest" aria-pressed="true">Newest</button>
+      <button type="button" data-order="urgent" aria-pressed="false">By urgency</button>
+      <button type="button" data-order="project" aria-pressed="false">By project</button>
+    </div>
+  </div>
   <section id="sessions"></section>
   <p id="empty" class="empty" hidden>Nothing waits for you.</p>
   <div id="no-match" class="empty" hidden>

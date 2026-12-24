@@ -7,7 +7,7 @@ import { startPage } from '../shared/signin.js';
 import { forgetFiles, offerFiles } from './files.js';
 import { clearMovedOn, drawFilters } from './filters.js';
 import { openLinked, showLinked } from './links.js';
-import { drawHeld, drawProject } from './list.js';
+import { drawHeld, drawNewest, drawProject, drawUrgent, shownWords } from './list.js';
 import { listen, loadAll, lookAgain } from './live.js';
 import { changeNotifyText, showNotify, toggleNotify } from './notifications.js';
 import { assignColors, groupByProject, loadView, passes, projectOf, readProjectFromAddress, saveView, showProject } from './projects.js';
@@ -36,7 +36,10 @@ function draw() {
     .map(target => ({ target, items: target.items.filter(item => passes(target, item)) }))
     .filter(one => one.items.length > 0) }))
     .filter(project => project.sessions.length > 0);
-  $('sessions').replaceChildren(...shown.map(drawProject));
+  $('sessions').replaceChildren(...(view.order === 'project' ? shown.map(drawProject)
+    : view.order === 'urgent' ? drawUrgent(shown) : drawNewest(shown)));
+  $('shown').textContent = shownWords(shown, projects.filter(inView));
+  $('order').hidden = shown.length === 0;
   const anything = withItems.length > 0 || state.review.length > 0 || state.stakeholder.length > 0;
   $('empty').hidden = anything;
   $('no-match').hidden = !anything || shown.length > 0 || review.length > 0;
@@ -53,7 +56,7 @@ function closed() {
   forgetFiles();
   $('search').value = '';
   for (const id of ['sessions', 'review-list', 'stakeholder-list', 'project-head', 'project-chips']) $(id).replaceChildren();
-  for (const id of ['review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty', 'notify']) $(id).hidden = true;
+  for (const id of ['review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty', 'notify', 'order']) $(id).hidden = true;
 }
 
 function controls() {
@@ -63,8 +66,11 @@ function controls() {
     clearTimeout(typing);
     typing = setTimeout(render, 120);
   });
-  for (const button of document.querySelectorAll('.segmented button')) {
+  for (const button of document.querySelectorAll('[data-kind]')) {
     button.addEventListener('click', () => { state.view.kind = button.dataset.kind; saveView(); render(); });
+  }
+  for (const button of document.querySelectorAll('[data-order]')) {
+    button.addEventListener('click', () => { state.view.order = button.dataset.order; saveView(); render(); });
   }
   $('hide-moved').addEventListener('change', event => { state.view.hideMoved = event.target.checked; saveView(); render(); });
   $('hide-deferred').addEventListener('change', event => { state.view.hideDeferred = event.target.checked; saveView(); render(); });

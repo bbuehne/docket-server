@@ -121,7 +121,7 @@ the other's; a test holds them to it. There is no build step.
 ## The docket page
 
 The server serves a page at `/docket` (and `/` leads there) for a phone or
-any browser: every session's items, grouped by project, each project with a
+any browser: every session's items, newest first, each project with a
 colour of its own, and the list of what is held for review. It updates live,
 and can be added to a phone's home screen. It is titled **Docket**, for what
 it shows: Eponine only carries it.
@@ -131,6 +131,12 @@ it shows: Eponine only carries it.
   opened; open, it has the pane's controls: option buttons, a text box, a
   task's steps with Done and Can't do it, Defer, Let's discuss, Send what I
   have for a group.
+- **Order.** **Newest** lists every project's items together, latest first.
+  **By urgency** puts what blocks a session first, and **By project** keeps
+  each project's together. A group always stays together. The browser
+  remembers the choice.
+- **Links and Copy.** A web address in an item is a link, shown in full. A
+  command or path in backticks has a **Copy** button.
 - **Filters.** A slim strip stays pinned while scrolling: search, and All,
   Questions or Tasks. **Filters** opens the rest: hide what Claude moved on
   from (on by default), hide what's set aside, open every item, and one chip

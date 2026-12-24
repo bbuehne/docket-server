@@ -6,6 +6,7 @@ import { drawFiles } from './files.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
+import { linked, written } from './words.js';
 
 export const optionLabel = option => asText(option && typeof option === 'object' ? (option.label ?? option.text ?? '') : option);
 
@@ -185,13 +186,13 @@ export function drawItem(target, item) {
     el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
     chips.length ? el('div', { class: 'chips' }, chips) : null,
   ];
-  if (content.context) parts.push(el('p', { class: 'text', text: content.context }));
+  if (content.context) parts.push(...written(content.context));
   parts.push(drawFiles(target, item));
   if (assumed) {
     parts.push(el('p', { class: 'note warn', text: `Claude moved on${meta.assumption ? `, going with: ${asText(meta.assumption)}` : '.'}` }));
   }
   if (meta.recommend) {
-    parts.push(el('p', { class: 'muted', text: `Claude would pick: ${asText(meta.recommend)}${meta.because ? ` — ${asText(meta.because)}` : ''}` }));
+    parts.push(el('p', { class: 'muted' }, linked(`Claude would pick: ${asText(meta.recommend)}${meta.because ? ` — ${asText(meta.because)}` : ''}`)));
   }
   if (meta.heldAnswer) {
     parts.push(el('p', { class: 'note', text: `Held in its group: ${asText(meta.heldAnswer)}` }));
@@ -199,8 +200,8 @@ export function drawItem(target, item) {
 
   if (item.kind === 'task') {
     const steps = Array.isArray(content.steps) ? content.steps : [];
-    if (steps.length) parts.push(el('ol', { class: 'steps' }, steps.map(step => el('li', { text: asText(step) }))));
-    if (content.check) parts.push(el('p', { class: 'muted', text: `Claude will check: ${asText(content.check)}` }));
+    if (steps.length) parts.push(el('ol', { class: 'steps' }, steps.map(step => el('li', {}, linked(step)))));
+    if (content.check) parts.push(el('p', { class: 'muted' }, linked(`Claude will check: ${asText(content.check)}`)));
   }
 
   // While an answer to this item is on its way, or held for review, the page
@@ -265,6 +266,14 @@ export function drawItem(target, item) {
             render();
           },
         });
+      })));
+    }
+    // A pick that is one of the options is pressed there; one in Claude's own
+    // words is sent from here, with anything written under it.
+    if (recommended && !options.includes(recommended)) {
+      parts.push(el('div', { class: 'row' }, el('button', {
+        type: 'button', class: 'quiet', disabled: busy, 'data-focus': named('use'), text: 'Use what Claude would pick',
+        onclick: () => answer(target, item, [], [recommended, draft.text.trim()].filter(Boolean).join('\n\n')),
       })));
     }
     parts.push(text);

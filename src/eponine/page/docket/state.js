@@ -22,6 +22,7 @@ export const state = {
   headFor: null,        // which project's banner is drawn, so a share being typed survives renders
   view: {               // what the person chose to see; project comes from the address
     project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false, openAll: false,
+    order: 'newest',    // or 'urgent', or 'project': under each project, in its sessions' own order
   },
   opened: new Set(),    // "target/item" opened from its compact row
   linked: null,         // what a notification or link asked to see, until it is shown

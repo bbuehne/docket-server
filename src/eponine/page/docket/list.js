@@ -25,7 +25,15 @@ function askedAt(item) {
   return el('time', { class: 'row-time', datetime: new Date(ms).toISOString(), title: `Asked ${clock(when)}`, text: since(when) });
 }
 
-function compactRow(target, item) {
+// What most needs saying of an item before it is opened.
+function rowNote(item) {
+  const meta = item.meta || {};
+  const words = isMovedOn(item) ? (meta.assumption ? `Went with: ${asText(meta.assumption)}` : null)
+    : meta.recommend ? `Claude would pick: ${asText(meta.recommend)}` : null;
+  return words ? el('span', { class: 'row-note', text: words }) : null;
+}
+
+function compactRow(target, item, from = null) {
   const key = keyOf(target.id, item.id);
   const meta = item.meta || {};
   const marks = [];
@@ -47,13 +55,14 @@ function compactRow(target, item) {
     onclick: () => { state.opened.add(key); render(); focusCard(key); },
   }, [
     el('span', { class: 'row-title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
-    el('span', { class: 'row-marks' }, [...marks, askedAt(item), el('span', { class: 'row-open', 'aria-hidden': 'true', text: '▾' })]),
+    el('span', { class: 'row-marks' }, [from, ...marks, askedAt(item), el('span', { class: 'row-open', 'aria-hidden': 'true', text: '▾' })]),
+    rowNote(item),
   ]);
 }
 
-function card(target, item) {
+function card(target, item, from = null) {
   const key = keyOf(target.id, item.id);
-  if (!isOpen(key)) return compactRow(target, item);
+  if (!isOpen(key)) return compactRow(target, item, from);
   const draft = state.drafts.get(key);
   const signature = JSON.stringify([
     item, target.endedAt || null, state.view.project, state.view.openAll, colorOf(projectOf(target).key), state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
@@ -103,6 +112,92 @@ function drawTarget(target, shownItems, several = true) {
     }
   }
   return el('section', { class: `session${target.endedAt ? ' ended' : ''}` }, children);
+}
+
+// Whose an item is, where no heading above it says: its project, unless only
+// that is shown, and its session where the project has several or it ended.
+function drawFrom(project, target) {
+  const session = [project.sessions.length > 1 ? asText(target.name || target.id) : null, target.endedAt ? 'ended' : null]
+    .filter(Boolean).join(' · ');
+  const parts = [state.view.project ? null : projectPill(project), session ? el('span', { class: 'where', text: session }) : null].filter(Boolean);
+  return parts.length ? el('span', { class: 'from' }, parts) : null;
+}
+
+const askedMillis = item => toMillis((item.meta || {}).askedAt) ?? 0;
+
+// Every project's items in one list. A group is answered together, so it stays
+// together, in its own order.
+function entriesOf(projects) {
+  const entries = [];
+  for (const project of projects) {
+    for (const { target, items } of project.sessions) {
+      const groups = new Map();
+      for (const item of items) {
+        const group = asText((item.meta || {}).group);
+        if (group && groups.has(group)) {
+          groups.get(group).items.push(item);
+          continue;
+        }
+        const entry = { project, target, group, items: [item] };
+        if (group) groups.set(group, entry);
+        entries.push(entry);
+      }
+    }
+  }
+  return entries;
+}
+
+function drawEntry({ project, target, group, items }) {
+  const from = drawFrom(project, target);
+  if (!group && !isOpen(keyOf(target.id, items[0].id))) return card(target, items[0], from);
+  return el('div', { class: 'placed' }, [from, group ? drawGroup(target, group, items) : card(target, items[0])]);
+}
+
+// The newest first, a group where its newest item goes. What has no time of
+// its own comes last.
+export function drawNewest(projects) {
+  const at = entry => Math.max(...entry.items.map(askedMillis));
+  return entriesOf(projects).map(entry => ({ entry, at: at(entry) })).sort((a, b) => b.at - a.at).map(one => drawEntry(one.entry));
+}
+
+// What holds Claude up first; under each heading the higher priority, then
+// what has waited longest. A group goes where its most urgent item does.
+const URGENCY = ['Blocked', 'Waiting', 'When you can', 'Went ahead', 'Set aside', 'Shared with you to see'];
+const PRIORITY = { high: 0, medium: 1, low: 2 };
+
+function urgencyOf(target, item) {
+  if (target.access === 'see') return 5;
+  if (isDeferred(item)) return 4;
+  if (isMovedOn(item)) return 3;
+  return { blocked: 0, wait: 1 }[(item.meta || {}).ifUnanswered] ?? 2;
+}
+
+export function drawUrgent(projects) {
+  const ranked = entriesOf(projects).map(entry => ({
+    entry,
+    // Compared from the left: heading, priority, then when it was asked.
+    rank: entry.items.map(item => [urgencyOf(entry.target, item), PRIORITY[(item.meta || {}).priority] ?? 1,
+      askedMillis(item) || Infinity]).sort(byRank)[0],
+  })).sort((a, b) => byRank(a.rank, b.rank));
+  return URGENCY.flatMap((heading, index) => {
+    const under = ranked.filter(one => one.rank[0] === index);
+    return under.length ? [el('h2', { class: 'urgency', text: heading }), ...under.map(one => drawEntry(one.entry))] : [];
+  });
+}
+
+function byRank(a, b) {
+  const at = a.findIndex((one, index) => one !== b[index]);
+  return at < 0 ? 0 : a[at] < b[at] ? -1 : 1;
+}
+
+// "21 questions, 6 tasks · 4 hidden by filters".
+export function shownWords(shown, all) {
+  const items = shown.flatMap(project => project.sessions.flatMap(one => one.items));
+  const total = all.reduce((sum, project) => sum + project.sessions.reduce((n, target) => n + target.items.length, 0), 0);
+  const tasks = items.filter(item => item.kind === 'task').length;
+  const words = (n, one) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : null);
+  return [[words(items.length - tasks, 'question'), words(tasks, 'task')].filter(Boolean).join(', '),
+    total > items.length ? `${total - items.length} hidden by filters` : null].filter(Boolean).join(' · ');
 }
 
 export function drawHeld(response) {

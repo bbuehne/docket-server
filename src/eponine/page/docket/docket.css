@@ -122,6 +122,14 @@ button.option.recommended::after { content: "  · Claude's pick"; color: var(--m
 .segmented button + button { border-left: 1px solid var(--line); }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 
+.order { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: center; justify-content: space-between; margin: 0.5rem 0; }
+.order .segmented { flex: 0 0 auto; }
+.order .segmented button { padding: 0.2rem 0.7rem; font-size: 0.85rem; }
+/* Newest first, what is open or in a group says above it whose it is. */
+.placed { margin-bottom: 0.75rem; }
+.from { display: flex; flex-wrap: wrap; gap: 0 0.5rem; align-items: baseline; min-width: 0; }
+.from .where { color: var(--muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+
 .project-chips {
   /* One line, scrolled sideways, however many projects there are. */
   display: flex; flex-wrap: nowrap; gap: 0.4rem; overflow-x: auto;
@@ -155,6 +163,12 @@ button.project-banner { cursor: pointer; }
   width: 100%; text-align: left; margin-bottom: 0.35rem; padding: 0.5rem 0.75rem;
   background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
 }
+/* What most needs saying of an item, under its title: one line of it. */
+.row-note { flex: 1 1 100%; min-width: 0; color: var(--muted); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.copy { padding: 0 0.5rem; font-size: 0.75rem; }
+.text code, .steps code, .muted code { overflow-wrap: anywhere; }
+.code-block { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.35rem 0; }
+.code-block pre { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0.4rem 0.6rem; overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; }
 .item-row:hover { border-color: var(--accent); }
 .row-title { flex: 1 1 18rem; font-weight: 600; overflow-wrap: anywhere; }
 .row-marks { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; }

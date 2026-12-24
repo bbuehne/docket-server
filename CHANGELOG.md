@@ -14,6 +14,12 @@ version running, and `formats`, which changes whenever a message does.
   videos to open, on the docket page. They are held by Havresac, an optional
   service in the same image, which deletes them once they are no longer needed.
   See `docs/havresac.md`. Nothing changes for a server without it.
+- The docket page lists everything newest first, each item with its project.
+  **By urgency** and **By project** are the other two orders, and the page
+  remembers which you chose.
+- On the docket page, web addresses are links, and commands and paths have a
+  Copy button. A row says what Claude would pick, and a line above the list
+  says how many items there are and how many the filters hide.
 
 ### Fixed
 

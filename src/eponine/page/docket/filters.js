@@ -38,8 +38,11 @@ export function drawFilters(projects) {
   $('clear-moved').hidden = movedOn === 0;
   $('clear-moved').textContent = `Clear all moved-on (${movedOn})`;
   $('deferred-count').textContent = `(${all.filter(([, item]) => isDeferred(item)).length})`;
-  for (const button of document.querySelectorAll('.segmented button')) {
+  for (const button of document.querySelectorAll('[data-kind]')) {
     button.setAttribute('aria-pressed', String(button.dataset.kind === view.kind));
+  }
+  for (const button of document.querySelectorAll('[data-order]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.order === view.order));
   }
   // The slim strip's button says how many filters differ from the defaults,
   // so a filter tucked away in the closed panel is never a surprise.
