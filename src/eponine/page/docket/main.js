@@ -13,6 +13,7 @@ import { changeNotifyText, showNotify, toggleNotify } from './notifications.js';
 import { assignColors, groupByProject, loadView, passes, projectOf, readProjectFromAddress, saveView, showProject } from './projects.js';
 import { drawStakeholder } from './stakeholders.js';
 import { drawWith, forget, keyOf, render, state } from './state.js';
+import { nameTab } from './review.js';
 import { dropVotes, hideVotes, readVoteFromAddress, recallVotes } from './votes.js';
 
 function draw() {
@@ -41,6 +42,7 @@ function draw() {
   document.querySelector('main').classList.toggle('alone', Boolean(view.vote));
   $('voting').hidden = !view.vote;
   $('voting').replaceChildren(...(view.vote ? drawVoting() : []));
+  if (!view.vote) nameTab(null);
   $('sessions').replaceChildren(...(view.vote ? [] : view.order === 'project' ? shown.map(drawProject)
     : view.order === 'urgent' ? drawUrgent(shown) : drawNewest(shown)));
   $('shown').textContent = shownWords(shown, projects.filter(inView));

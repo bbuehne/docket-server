@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "c2636d4216482269",
+  "x-formats": "49f1513f7f9cc9e4",
   "x-endpoints": [
     {
       "method": "POST",
@@ -2955,6 +2955,24 @@
           "default": false,
           "title": "Comments",
           "type": "boolean"
+        },
+        "layout": {
+          "anyOf": [
+            {
+              "enum": [
+                "gallery",
+                "compare",
+                "listen",
+                "read"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Layout"
         }
       },
       "required": [

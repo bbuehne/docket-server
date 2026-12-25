@@ -37,6 +37,14 @@ def ask(both: Both, labels: list[str], options: list[str] | None = None, picture
     return target, item
 
 
+def opened(page: Any, link: str) -> Any:
+    """The tab that a link opens."""
+    with page.context.expect_page() as made:
+        page.get_by_role('link', name=link).click()
+    made.value.wait_for_url(re.compile(r'\?vote='))
+    return made.value
+
+
 def answers(both: Both, target: str) -> list[dict[str, Any]]:  # noqa: F811
     with httpx2.Client(base_url=both.url, headers=both.key) as http:
         return http.get(f'/v1/targets/{target}/responses', params={'wait': 0}).json()['responses']
@@ -76,8 +84,9 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     expect(page.get_by_text('The 4 pictures are on a page of their own, to keep this list short. '
                             'There you can say yes or no to each and comment on each.')).to_be_visible()
     assert page.locator('.files').count() == 0
-    page.get_by_role('button', name='Open the 4 pictures to vote').click()
-    page.wait_for_url(re.compile(r'\?vote='))
+    docket = page
+    page = opened(page, 'Open the 4 pictures to vote')
+    expect(page).to_have_title('Which screens?')
     expect(page.locator('#filters')).to_be_hidden()
     page.locator('.file', has_text='Title').get_by_role('button', name='Yes').click()
     page.locator('.file', has_text='Map').get_by_role('button', name='No', exact=True).click()
@@ -94,9 +103,7 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     page.reload()
     expect(page.get_by_text('1 yes, 1 no, 2 without a vote, 1 comment.')).to_be_visible()
 
-    page.go_back()
-    expect(page.locator('#filters')).to_be_visible()
-    page.go_forward()
+    expect(docket.locator('#filters')).to_be_visible()
     page.get_by_role('button', name='Send to Claude').click()
     page.get_by_text('Waiting for the session to take it').wait_for()
     [answer] = answers(both, target)
@@ -105,7 +112,8 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     assert page.evaluate("JSON.parse(localStorage.getItem('docket.votes')).drafts") == []
     page.get_by_role('button', name='Back to the docket').click()
     expect(page.locator('#filters')).to_be_visible()
-    expect(page.get_by_role('button', name='Open the 4 pictures')).to_be_visible()
+    expect(page.get_by_role('link', name='Open the 4 pictures')).to_be_visible()
+    expect(page).not_to_have_title('Which screens?')
 
 
 def test_a_link_opens_the_voting_page_and_back_does_not_return_to_it(both: Both, page: Any) -> None:  # noqa: F811
@@ -155,10 +163,11 @@ def test_voting_fits_a_phone(both: Both, page: Any, tmp_path: Path) -> None:  # 
     page.set_viewport_size({'width': 360, 'height': 800})
     sign_in(page, both)
     page.locator('.item-row').click()
-    page.get_by_role('button', name='Open the 4 recordings to vote').wait_for()
+    page.get_by_role('link', name='Open the 4 recordings to vote').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth') <= 360
     page.screenshot(path=str(tmp_path / 'list.png'), full_page=True)
-    page.get_by_role('button', name='Open the 4 recordings to vote').click()
+    page = opened(page, 'Open the 4 recordings to vote')
+    page.set_viewport_size({'width': 360, 'height': 800})
     page.locator('.files audio').nth(3).wait_for()
     page.get_by_role('button', name='Choose this one').first.click()
     assert page.evaluate('document.documentElement.scrollWidth') <= 360

@@ -49,9 +49,15 @@ const optionsOf = item => (Array.isArray(item.content.options) ? item.content.op
 const drafts = new Map();   // "target/item" -> { asked, chosen, picks, votes, comments, overall, at }
 const forms = new Map();    // "target/item" -> the controls, kept across renders
 
-function save() {
+// Only this one: another tab may be keeping others.
+function save(key) {
   try {
-    if (session.me) localStorage.setItem(STORE, JSON.stringify({ who: session.me, drafts: [...drafts] }));
+    if (!session.me) return;
+    const kept = JSON.parse(localStorage.getItem(STORE) || 'null');
+    const all = new Map(kept && kept.who === session.me ? kept.drafts : []);
+    if (drafts.has(key)) all.set(key, drafts.get(key));
+    else all.delete(key);
+    localStorage.setItem(STORE, JSON.stringify({ who: session.me, drafts: [...all] }));
   } catch {
     // Kept for this visit only.
   }
@@ -97,7 +103,7 @@ export function dropVotes() {
 export function sentVotes(key) {
   drafts.delete(key);
   forms.delete(key);
-  save();
+  save(key);
 }
 
 // -- the answer they make ------------------------------------------------------------
@@ -168,7 +174,7 @@ function makeForm(key, item, asked) {
     draft.at = Date.now();
     if (isEmpty(draft)) drafts.delete(key);
     else drafts.set(key, draft);
-    save();
+    save(key);
     refresh();
   };
   const refresh = () => refreshers.forEach(one => one());

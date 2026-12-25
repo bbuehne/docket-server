@@ -7,6 +7,7 @@ import { countWords, filesOf } from './files.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
+import { nameTab } from './review.js';
 import { openVoting, voteOf } from './votes.js';
 
 // A card is rebuilt only when what it shows changed, so a box being typed in
@@ -209,6 +210,7 @@ export function drawVoting() {
   const target = state.targets.get(session);
   const item = target && (target.items || []).find(one => one.id === id);
   if (item) state.opened.add(state.view.vote);
+  nameTab(item);
   return [
     el('button', { type: 'button', class: 'quiet', text: '‹ Back to the docket', 'data-focus': 'voting/back',
       onclick: () => { openVoting(null); render(); if (item) focusCard(keyOf(session, id)); } }),

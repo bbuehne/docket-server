@@ -347,6 +347,8 @@ class ShownFiles(Strict):
     items: Annotated[list[ShownFile], Field(min_length=1, max_length=20)]
     vote: Literal['one', 'each'] | None = None
     comments: bool = False
+    #: How the review page lays them out; null: by what they are.
+    layout: Literal['gallery', 'compare', 'listen', 'read'] | None = None
 
 
 class FileVote(Strict):

@@ -160,11 +160,21 @@ same `files` object of a question (not a task):
             "files": {"bundle": "...", "digest": "...", "vote": "one", "comments": true, "items": [...]}}
 ```
 
+Say how the files are best looked at with `layout`, if you like. Without it the
+page goes by what the files are:
+
+| `layout` | Shows them | Without it, for |
+| --- | --- | --- |
+| `gallery` | Large, side by side | Pictures |
+| `compare` | Side by side, or one at a time in the same place | Two pictures |
+| `listen` | One below the other, each with its player | Recordings and videos |
+| `read` | One at a time, open to be read | PDFs only |
+
 With `one`, list the files' labels in the question's `options` too. A device that
 doesn't know about votes then still offers the choice. An option that is no
 file's label, such as "Neither", is offered below the files.
 
-Up to three files are voted on inside the question, more on a page of their own:
+Up to three files are voted on inside the question, more on a review page of their own, in a new tab:
 `/docket#i/{target}/{item}` leads to the right one. It all comes back as
 one ordinary answer, signed like any other:
 

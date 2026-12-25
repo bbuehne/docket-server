@@ -104,13 +104,14 @@ def page_bytes(name: str) -> bytes:
 
 def with_files(address: str | None) -> dict[str, str]:
     """The pages' headers, letting them also show files Havresac holds: only
-    pictures, recordings and what it says of them, never a script of its."""
+    pictures, recordings, documents in a frame and what it says of them, never
+    a script of its."""
     if address is None:
         return PAGE_HEADERS
     policy = PAGE_HEADERS['Content-Security-Policy']
     for what in ('connect-src', 'img-src'):
         policy = policy.replace(f"{what} 'self'", f"{what} 'self' {address}")
-    return {**PAGE_HEADERS, 'Content-Security-Policy': f'{policy}; media-src {address}'}
+    return {**PAGE_HEADERS, 'Content-Security-Policy': f'{policy}; media-src {address}; frame-src {address}'}
 
 
 def page_file(name: str, version: str | None = None, headers: dict[str, str] = PAGE_HEADERS) -> Response:

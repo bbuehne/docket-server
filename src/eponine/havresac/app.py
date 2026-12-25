@@ -51,8 +51,10 @@ FILE_HEADERS = {
     'Referrer-Policy': 'no-referrer',
     'X-Robots-Tag': 'noindex, nofollow',
 }
-#: Without `sandbox` for a PDF: browsers' own readers don't open under it.
-FILE_POLICY = "default-src 'none'; frame-ancestors 'none'"
+FILE_POLICY = "default-src 'none'; frame-ancestors 'none'; sandbox"
+#: Without `sandbox` for a PDF: browsers' own readers don't open under it. And
+#: any page may frame one, as any may show a picture: it takes a ticket.
+PDF_POLICY = "default-src 'none'"
 PAGE_HEADERS = {
     'Content-Security-Policy': ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                 "img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; "
@@ -315,7 +317,7 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         if file['state'] != 'ready' or not path.is_file():
             raise gone_from_here()
         how = 'attachment' if save else 'inline'
-        policy = FILE_POLICY if file['type'] == 'application/pdf' else f'{FILE_POLICY}; sandbox'
+        policy = PDF_POLICY if file['type'] == 'application/pdf' else FILE_POLICY
         return FileResponse(path, media_type=file['type'], headers={
             **FILE_HEADERS, 'Content-Security-Policy': policy,
             'Content-Disposition': f"{how}; filename*=UTF-8''{quote(file_name(file), safe='')}"})

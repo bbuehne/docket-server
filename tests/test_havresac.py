@@ -629,7 +629,7 @@ def test_the_docket_page_may_show_files_but_run_none_of_their_scripts(world: Wor
     policy = world.eponine.get('/docket').headers['content-security-policy']
     parts = dict(part.strip().split(' ', 1) for part in policy.split(';'))
     assert parts['script-src'] == "'self'"
-    for what in ('img-src', 'media-src', 'connect-src'):
+    for what in ('img-src', 'media-src', 'connect-src', 'frame-src'):
         assert ADDRESS in parts[what]
     assert ADDRESS not in world.eponine.get('/docket/keys').headers['content-security-policy']
 

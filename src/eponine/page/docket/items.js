@@ -1,11 +1,12 @@
 // One question or task, opened: what it says, and every way to answer it.
 
 import { call, session } from '../shared/api.js';
-import { agoNode, asText, el } from '../shared/dom.js';
-import { drawFiles } from './files.js';
+import { agoNode, asText, el, fill } from '../shared/dom.js';
+import { drawFiles, filesOf } from './files.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
+import { drawSwitch, isReviewing, lookOf, reviewLink } from './review.js';
 import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
 import { linked, written } from './words.js';
 
@@ -187,7 +188,7 @@ export function drawItem(target, item) {
   const parts = [
     // Folds the card back to its one-line row. Only the view changes: it
     // sends nothing and the item stays exactly as it is.
-    state.view.openAll || state.view.vote === key ? null : el('button', {
+    state.view.openAll || isReviewing(key) ? null : el('button', {
       type: 'button', class: 'quiet collapse-item', 'aria-expanded': 'true',
       'aria-label': 'Collapse to one line (nothing is sent)', title: 'Show as one line again. Nothing is sent.',
       text: '▴ Collapse',
@@ -204,18 +205,31 @@ export function drawItem(target, item) {
   ];
   if (content.context) parts.push(...written(content.context));
   // Votes: beside the files, here or on their own page, or a way to that page.
-  const isAlone = state.view.vote === key;
+  const isAlone = isReviewing(key);
   const isElsewhere = hasOwnPage(item) && !isAlone;
   const isOpen = target.access !== 'see' && !unsettled(state.latest.get(key));
   const form = voteOf(item) && !isElsewhere ? votingForm(target, item) : null;
   if (form) form.show(isOpen, busy, votes => sendVotes(target, item, votes));
   if (isElsewhere) {
     parts.push(el('p', { class: 'text', text: ownPageWords(item, isOpen).why }));
+  } else if (isAlone && filesOf(item).length) {
+    // Switched without drawing the card again: what plays goes on.
+    const place = el('div', { class: 'reviewed' });
+    const look = () => {
+      const { layout, only } = lookOf(key, item);
+      fill(place, drawSwitch(key, item, () => {
+        look();
+        const button = place.querySelector('.look [aria-pressed="true"]:last-child, .look [aria-pressed="true"]');
+        if (button) button.focus({ preventScroll: true });
+      }), drawFiles(target, item, form && form.beside, only, layout === 'read'));
+      place.dataset.layout = only === null ? layout : 'single';
+    };
+    look();
+    parts.push(place);
   } else parts.push(drawFiles(target, item, form && form.beside));
   if (voteOf(item) && !isAlone) {
-    parts.push(el('div', { class: 'row' }, el('button', { type: 'button', class: isElsewhere && isOpen ? '' : 'quiet', 'data-focus': named('page'),
-      text: isElsewhere ? ownPageWords(item, isOpen).open : 'Open on its own page',
-      onclick: () => { openVoting(key); render(); } })));
+    parts.push(el('div', { class: 'row' }, reviewLink(key, isElsewhere ? ownPageWords(item, isOpen).open : 'Open on its own page',
+      isElsewhere && isOpen, () => { openVoting(key); render(); })));
   }
   if (assumed) {
     parts.push(el('p', { class: 'note warn', text: `Claude moved on${meta.assumption ? `, going with: ${asText(meta.assumption)}` : '.'}` }));

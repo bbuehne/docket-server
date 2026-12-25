@@ -1,0 +1,81 @@
+// The review page: one question and its files, large, with nothing else around
+// them. How the files are laid out is the tool's to say (`layout` in the
+// question's `content.files`), or goes by what they are. The votes, the comments
+// and Send are the same in each.
+
+import { asText, el } from '../shared/dom.js';
+import { filesOf } from './files.js';
+import { state } from './state.js';
+
+// `gallery`: side by side. `compare`: the same, or one at a time in one place.
+// `listen`: one below the other. `read`: one at a time, open to be read.
+const LAYOUTS = ['gallery', 'compare', 'listen', 'read'];
+const familyOf = one => asText(one.type).split('/')[0];
+
+function layoutOf(item) {
+  const asked = ((item.content || {}).files || {}).layout;
+  if (LAYOUTS.includes(asked)) return asked;
+  const families = filesOf(item).map(familyOf);
+  if (families.some(one => one === 'audio' || one === 'video')) return 'listen';
+  if (families.length && families.every(one => one === 'application')) return 'read';
+  return families.length === 2 ? 'compare' : 'gallery';
+}
+
+// Which file is looked at, where one is shown at a time.
+const looks = new Map();   // "target/item" -> { isSingle, at }
+
+export function lookOf(key, item) {
+  const layout = layoutOf(item);
+  const count = filesOf(item).length;
+  let look = looks.get(key);
+  if (!look) {
+    look = { isSingle: layout === 'read', at: 0 };
+    looks.set(key, look);
+  }
+  const canSwitch = count > 1 && (layout === 'compare' || layout === 'read');
+  const isSingle = count > 1 && (layout === 'read' || (layout === 'compare' && look.isSingle));
+  return { layout, canSwitch, only: isSingle ? Math.min(look.at, count - 1) : null };
+}
+
+// Side by side or one at a time, and which one. `again` draws the page anew.
+export function drawSwitch(key, item, again) {
+  const { layout, canSwitch, only } = lookOf(key, item);
+  if (!canSwitch) return null;
+  const look = looks.get(key);
+  const press = (name, words, isOn, change) => el('button', { type: 'button', 'aria-pressed': String(isOn),
+    'data-focus': `${key}/look/${name}`, text: words, onclick: () => { change(); again(); } });
+  return el('div', { class: 'look' }, [
+    layout === 'compare' ? el('div', { class: 'segmented', role: 'group', 'aria-label': 'How to compare' }, [
+      press('all', 'Side by side', only === null, () => { look.isSingle = false; }),
+      press('one', 'One at a time', only !== null, () => { look.isSingle = true; }),
+    ]) : null,
+    only === null ? null : el('div', { class: 'segmented', role: 'group', 'aria-label': 'Which file' },
+      filesOf(item).map((one, number) => press(`file/${number}`, asText(one.label) || `File ${number + 1}`, only === number,
+        () => { look.at = number; }))),
+  ]);
+}
+
+// An installed app has no tabs, and what it opens outside may not be signed in.
+const opensHere = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+// The way to a question's review page: a tab of its own, or here where there are none.
+export function reviewLink(key, words, isMain, here) {
+  if (opensHere()) return el('button', { type: 'button', class: isMain ? '' : 'quiet', 'data-focus': `${key}/page`, text: words, onclick: here });
+  return el('a', { class: `button${isMain ? '' : ' quiet'}`, target: '_blank', rel: 'noopener', 'data-focus': `${key}/page`,
+    href: `/docket?vote=${encodeURIComponent(key)}`, text: words });
+}
+
+let plainTitle = null;
+
+// The tab is called what the question asks.
+export function nameTab(item) {
+  if (item) {
+    plainTitle ??= document.title;
+    document.title = asText(item.title);
+  } else if (plainTitle !== null) {
+    document.title = plainTitle;
+    plainTitle = null;
+  }
+}
+
+export const isReviewing = key => state.view.vote === key;

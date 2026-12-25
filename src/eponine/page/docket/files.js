@@ -46,14 +46,16 @@ function sizeWords(bytes) {
 }
 
 // `beside`, if given, is what goes under each file: its vote and comment.
-export function drawFiles(target, item, beside = null) {
+// `only`: the one file to show, of several; null for all. `isReading`: a
+// document opens here, where there is room for it, and not only elsewhere.
+export function drawFiles(target, item, beside = null, only = null, isReading = false) {
   const asked = filesOf(item);
   if (!asked.length) return null;
   const bundle = asText(item.content.files.bundle);
-  const key = JSON.stringify([target.id, item.id, bundle, asked]);
+  const key = JSON.stringify([target.id, item.id, bundle, asked, isReading]);
   let entry = shown.get(key);
   if (!entry) {
-    entry = makeEntry(target, item, asked, bundle);
+    entry = makeEntry(target, item, asked, bundle, isReading);
     shown.set(key, entry);
     for (const [name, one] of shown) {
       if (shown.size <= KEPT) break;
@@ -61,11 +63,20 @@ export function drawFiles(target, item, beside = null) {
     }
   }
   entry.put(beside);
+  entry.show(only);
   entry.wake();
   return entry.node;
 }
 
-function makeEntry(target, item, asked, bundle) {
+// Two recordings at once can't be compared.
+function quietOthers(event) {
+  for (const player of document.querySelectorAll('audio, video')) if (player !== event.target) player.pause();
+}
+
+// Phones show a document's first page at most inside another page, or none.
+const canRead = () => navigator.pdfViewerEnabled === true && !matchMedia('(pointer: coarse)').matches;
+
+function makeEntry(target, item, asked, bundle, isReading) {
   const node = el('section', { class: 'files', 'aria-label': 'Files' });
   const players = asked.map(() => null);
   const unders = asked.map(() => el('div', {}));
@@ -73,12 +84,16 @@ function makeEntry(target, item, asked, bundle) {
   let isSettled = false;    // nothing more can come: what never finished still may, if its sender tries again
   let timer = null;
   let loadedAt = 0;
+  let shownOnly = null;
+
+  const hideOthers = () => node.querySelectorAll('.file').forEach((one, number) => { one.hidden = shownOnly !== null && shownOnly !== number; });
 
   function say(rows, problem) {
     fill(node, ...rows, problem ? el('div', { class: 'row' }, [
       el('span', { class: 'muted', text: problem }),
       el('button', { type: 'button', class: 'quiet', text: 'Look again', 'data-focus': `${target.id}/${item.id}/files/again`, onclick: load }),
     ]) : null);
+    hideOthers();
   }
 
   const plain = words => asked.map((one, number) => row(one, number, el('p', { class: 'muted', text: words })));
@@ -149,12 +164,19 @@ function makeEntry(target, item, asked, bundle) {
         return kept;
       }
       const player = el(family, { controls: true, preload: 'metadata', playsinline: true, 'aria-label': label, 'data-focus': focus, src: where,
+        onplay: quietOthers,
         onerror: () => {
           if (Date.now() - loadedAt > RETRY_AFTER) load();
           else say(plain('This browser could not play it. Look again, or save it and open it in another program.'), 'It could not be played.');
         } });
       players[number] = player;
       return player;
+    }
+    if (isReading) {
+      const reader = el('div', { class: 'reader' }, el('a', { target: '_blank', rel: 'noopener noreferrer', 'data-focus': focus,
+        text: 'Open in a tab of its own', 'aria-label': `Open ${label} in a tab of its own`, href: where }));
+      if (canRead()) reader.append(el('iframe', { src: where, title: label, referrerpolicy: 'no-referrer' }));
+      return reader;
     }
     return el('a', { target: '_blank', rel: 'noopener noreferrer', 'data-focus': focus, text: 'Open', 'aria-label': `Open ${label}`, href: where });
   }
@@ -170,5 +192,6 @@ function makeEntry(target, item, asked, bundle) {
     const node = beside && beside(number);
     if (under.firstChild !== (node || null)) fill(under, node);
   });
-  return { node, put, wake: () => { if (!isSettled && !timer && !isLoading && !node.isConnected) load(); } };
+  const show = only => { shownOnly = only; hideOthers(); };
+  return { node, put, show, wake: () => { if (!isSettled && !timer && !isLoading && !node.isConnected) load(); } };
 }
