@@ -45,8 +45,10 @@ def add(app: FastAPI, server: Server) -> None:
     def question_view(row: Any, person_id: int) -> dict[str, Any]:
         mine = row['owner_id'] == person_id
         owner = store.person(row['owner_id'])
+        passed = store.passed_at(row['id']) if mine else {}
         answers = [{'id': one['id'], 'person': one['person_name'], 'choice': one['choice'], 'text': one['text'],
-                    'votes': json.loads(one['votes']), 'answeredAt': one['answered_at']}
+                    'votes': json.loads(one['votes']), 'words': words_of(row, one), 'answeredAt': one['answered_at'],
+                    'passedOnAt': passed.get(one['id'])}
                    for one in store.stakeholder_answers(row['id']) if mine or one['person_id'] == person_id]
         addressees = json.loads(row['addressees'])
         return {'id': row['id'], 'project': server.project_name_of(row['root']), 'owner': owner['name'] if owner else '',

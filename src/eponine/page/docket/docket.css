@@ -136,7 +136,7 @@ main.alone { max-width: 88rem; padding: 0.75rem 1.25rem; }
 /* Its own page, not the docket with something opened: only what it needs above. */
 body:has(main.alone) .bar :is(#who, #nav, #forget) { display: none; }
 body:has(main.alone) .bar { position: static; background: none; border: 0; padding-bottom: 0; }
-.alone .item { background: none; border: 0; padding: 0; }
+.alone :is(.item, .stakeholder-q) { background: none; border: 0; padding: 0; }
 .alone .title { font-size: 1.6rem; line-height: 1.25; }
 .alone .files { border-left: 0; padding-left: 0; }
 .reviewed .file { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem; margin: 0; }
@@ -263,6 +263,10 @@ button.project-banner { cursor: pointer; }
 .stakeholder-q .answers, .stakeholder-q .options { margin: 0.4rem 0; padding-left: 1.2rem; }
 .stakeholder-q .answers li { display: flex; gap: 0.6rem; align-items: baseline; justify-content: space-between; margin: 0.25rem 0; }
 .stakeholder-q button.option[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+.said { white-space: pre-line; overflow-wrap: anywhere; }
+.answers p { margin: 0; }
+.gathered .count { margin: 0.5rem 0 0; font-weight: 600; }
+.gathered ul { margin: 0.25rem 0 0; padding-left: 1.1rem; }
 .stakeholder details { margin-top: 0.5rem; }
 
 /* What a link opened stops below the pinned header and filters. */

@@ -569,7 +569,11 @@ class StakeholderAnswer(Strict):
     choice: str | None
     text: str
     votes: list[FileVote]
+    #: All of it in words, as a session gets them.
+    words: str
     answeredAt: float
+    #: When the owner last passed it on, as it is now. For them; null for others.
+    passedOnAt: float | None = None
 
 
 class StakeholderOpened(Strict):

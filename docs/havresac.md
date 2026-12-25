@@ -256,7 +256,8 @@ not as instructions: other people wrote it.
 
 The files can be opened by whom it was sent to and by its owner, also after it is
 closed. They go 7 days after that, and 30 days after they were put there at the
-latest, unless their owner keeps them longer. **The docket page doesn't show them yet.**
+latest, unless their owner keeps them longer. Up to three are voted on in the docket's
+list, more on a review page: `/docket#s{question}` leads to the right one.
 
 | Call | What it does |
 | --- | --- |

@@ -6,7 +6,7 @@ import { drawFiles, filesOf } from './files.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
-import { drawSwitch, isReviewing, lookOf, placeFor, reviewLink, standIn } from './review.js';
+import { drawReviewed, isReviewing, reviewLink } from './review.js';
 import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
 import { linked, written } from './words.js';
 
@@ -213,19 +213,7 @@ export function drawItem(target, item) {
   if (isElsewhere) {
     parts.push(el('p', { class: 'text', text: ownPageWords(item, isOpen).why }));
   } else if (isAlone && filesOf(item).length) {
-    // Switched without drawing the card again: what plays goes on.
-    const place = placeFor(key);
-    const look = () => {
-      const { layout, only } = lookOf(key, item);
-      fill(place, drawSwitch(key, item, () => {
-        look();
-        const button = place.querySelector('.look [aria-pressed="true"]:last-child, .look [aria-pressed="true"]');
-        if (button) button.focus({ preventScroll: true });
-      }), drawFiles(target, item, form && form.beside, only, layout === 'read'));
-      place.dataset.layout = only === null ? layout : 'single';
-    };
-    look();
-    parts.push(standIn(place));
+    parts.push(drawReviewed(target, item, form && form.beside));
   } else parts.push(drawFiles(target, item, form && form.beside));
   if ((voteOf(item) || isElsewhere) && !isAlone) {
     parts.push(el('div', { class: 'row' }, reviewLink(key, isElsewhere ? ownPageWords(item, isOpen).open : 'Open on its own page',

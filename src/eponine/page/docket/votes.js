@@ -82,6 +82,7 @@ export function recallVotes() {
         drafts.set(key, draft);
         forms.delete(key);
         state.cards.delete(key);   // drawn without it, a moment ago
+        if (key.startsWith('s/')) state.stakeholderCards.delete(Number(key.slice(2)));
       }
     }
   } catch {
@@ -138,6 +139,29 @@ function answerOf(item, draft) {
   return { choices, text: lines.join('\n') };
 }
 
+// The same for a stakeholder question, where each file's vote is kept apart.
+function votesOf(item, draft) {
+  const { vote } = voteOf(item);
+  const votes = filesOf(item).map((_, file) => ({ file, comment: asText(draft.comments[file]).trim(),
+    vote: vote === 'one' ? (draft.chosen === file ? 'yes' : null) : draft.votes[file] || null }));
+  const choice = vote === 'one' ? (typeof draft.chosen === 'string' ? draft.chosen : null) : draft.picks[0] ?? null;
+  return { choice, text: draft.overall.trim(), votes: votes.filter(one => one.vote || one.comment) };
+}
+
+// What was sent before, to be changed.
+function draftOf(item, given) {
+  const { vote } = voteOf(item);
+  const draft = { chosen: null, picks: [], votes: {}, comments: {}, overall: given.text };
+  if (vote === 'one') draft.chosen = given.choice;
+  else if (given.choice) draft.picks = [given.choice];
+  for (const one of given.votes) {
+    if (one.comment) draft.comments[one.file] = one.comment;
+    if (one.vote && vote === 'one') draft.chosen = one.file;
+    else if (one.vote) draft.votes[one.file] = one.vote;
+  }
+  return draft;
+}
+
 const commentCount = draft => Object.values(draft.comments).filter(one => one.trim()).length;
 const isEmpty = draft => draft.chosen === null && !draft.picks.length && !Object.keys(draft.votes).length && !commentCount(draft) && !draft.overall.trim();
 
@@ -157,14 +181,17 @@ function summary(item, draft) {
   }
   if (draft.picks.length) said.push(`You chose ${optionsOf(item).filter(one => draft.picks.includes(one)).join(', ')}`);
   if (comments) said.push(`${comments} comment${comments === 1 ? '' : 's'}`);
-  return `${said.join(', ')}${said.length ? '. ' : ''}Nothing is sent until you press Send.`;
+  return `${said.join(', ')}${said.length ? '. ' : ''}`;
 }
 
 // -- the controls ------------------------------------------------------------------------
 
-function makeForm(key, item, asked) {
+function makeForm(key, item, asked, to, given) {
+  // Without a draft, it shows what they sent before, if they did.
+  const sent = given ? { asked, at: 0, ...draftOf(item, given) } : null;
   let draft = drafts.get(key);
-  if (!draft || draft.asked !== asked) draft = { asked, chosen: null, votes: {}, comments: {}, overall: '', at: 0 };
+  if ((!draft || draft.asked !== asked) && sent) draft = structuredClone(sent);
+  else if (!draft || draft.asked !== asked) draft = { asked, chosen: null, votes: {}, comments: {}, overall: '', at: 0 };
   draft.picks ??= [];
   const { vote, comments } = voteOf(item);
   const files = filesOf(item);
@@ -172,12 +199,13 @@ function makeForm(key, item, asked) {
   const labels = files.map(one => asText(one.label));
   const pick = asText((item.meta || {}).recommend);
   const refreshers = [];
+  const isAsSent = () => sent !== null && JSON.stringify(votesOf(item, draft)) === JSON.stringify(votesOf(item, sent));
   let isBusy = false;
   let send = () => {};
 
   const changed = () => {
     draft.at = Date.now();
-    if (isEmpty(draft)) drafts.delete(key);
+    if (sent ? isAsSent() : isEmpty(draft)) drafts.delete(key);
     else drafts.set(key, draft);
     save(key);
     refresh();
@@ -227,12 +255,14 @@ function makeForm(key, item, asked) {
     else draft.picks = item.content.isMulti === true ? [...draft.picks, one] : [one];
   }
   const words = el('p', { class: 'muted', role: 'status' });
-  const button = el('button', { type: 'button', class: 'send-votes', text: 'Send to Claude', 'data-focus': `${key}/send`,
-    onclick: () => send(answerOf(item, draft)) });
+  const button = el('button', { type: 'button', class: 'send-votes', text: sent ? 'Change my answer' : `Send to ${to}`, 'data-focus': `${key}/send`,
+    onclick: () => send(answerOf(item, draft), votesOf(item, draft)) });
   refreshers.push(() => {
     const over = answerOf(item, draft).text.length - LONGEST;
-    words.textContent = over > 0 ? `Too long to send, by ${over} character${over === 1 ? '' : 's'}.` : summary(item, draft);
-    button.disabled = isBusy || over > 0 || isEmpty(draft);
+    words.textContent = over > 0 ? `Too long to send, by ${over} character${over === 1 ? '' : 's'}.` :
+      summary(item, draft) + (isAsSent() ? `This is what you sent. You can change it until ${to} closes the question.`
+        : sent ? 'The change is not sent until you press the button.' : 'Nothing is sent until you press Send.');
+    button.disabled = isBusy || over > 0 || isEmpty(draft) || isAsSent();
   });
   const end = el('div', { class: 'vote-end' }, [
     others.length ? el('div', { class: 'row' }, others.map((one, index) => toggle(
@@ -241,7 +271,7 @@ function makeForm(key, item, asked) {
     words, button,
   ]);
 
-  return { asked, end, beside: number => beside[number],
+  return { asked, given: given && given.id, end, beside: number => beside[number],
     // `isOpen`: whether it can be voted on now, rather than only looked at.
     show(isOpen, busy, sending) {
       isBusy = busy;
@@ -251,13 +281,14 @@ function makeForm(key, item, asked) {
     } };
 }
 
-export function votingForm(target, item) {
+// `to`: whom it goes to; `given`: what this person answered before.
+export function votingForm(target, item, to = 'Claude', given = null) {
   const key = keyOf(target.id, item.id);
   // Asked anew, a vote on what was asked before is let go.
   const asked = JSON.stringify([item.title, item.content]);
   let form = forms.get(key);
-  if (!form || form.asked !== asked) {
-    form = makeForm(key, item, asked);
+  if (!form || form.asked !== asked || form.given !== (given && given.id)) {
+    form = makeForm(key, item, asked, to, given);
     forms.set(key, form);
   }
   return form;

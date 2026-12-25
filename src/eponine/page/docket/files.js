@@ -110,7 +110,7 @@ function makeEntry(target, item, asked, bundle, isReading) {
     clearTimeout(timer);
     timer = null;
     try {
-      const pass = await call('POST', '/v1/files/tickets', { target: target.id, item: item.id });
+      const pass = await call('POST', '/v1/files/tickets', item.opensWith || { target: target.id, item: item.id });
       const answer = await fetch(`${pass.address}/v1/view`, {
         headers: { Authorization: `Bearer ${pass.ticket}` }, cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
       });

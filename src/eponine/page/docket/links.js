@@ -1,5 +1,6 @@
 import { $ } from '../shared/dom.js';
 import { passes, projectOf } from './projects.js';
+import { asItem } from './stakeholders.js';
 import { keyOf, render, state } from './state.js';
 import { hasOwnPage, openVoting } from './votes.js';
 
@@ -15,6 +16,13 @@ export function showLinked() {
   const [kind, session, id] = state.linked.split('/');
   if (kind !== 'i') {
     const question = document.getElementById(kind);
+    const about = state.stakeholder.find(one => `s${one.id}` === kind);
+    if (about && about.files && (about.state === 'decided' || hasOwnPage(asItem(about)))) {
+      state.linked = null;
+      openVoting(`s/${about.id}`, true);
+      render();
+      return;
+    }
     if (!question) return;
     state.linked = null;
     // A decided one is in a list that is closed until it is asked for.

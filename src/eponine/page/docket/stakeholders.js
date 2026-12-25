@@ -1,6 +1,10 @@
-import { call, connected } from '../shared/api.js';
+import { call, connected, session } from '../shared/api.js';
 import { $, agoNode, asText, el, fill } from '../shared/dom.js';
+import { drawFiles, filesOf } from './files.js';
+import { besideOwn, chose, tally } from './gathered.js';
+import { aroundPlace, drawReviewed, isReviewing, nameTab, reviewLink } from './review.js';
 import { render, state } from './state.js';
+import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
 
 let asked = 0;
 
@@ -34,11 +38,60 @@ export function drawStakeholder() {
   const open = shown.filter(one => one.state !== 'decided');
   const decided = shown.filter(one => one.state === 'decided');
   $('stakeholder').hidden = shown.length === 0;
+  // On a question's own page its card is there, and only there.
+  if (state.view.vote) {
+    fill($('stakeholder-list'));
+    return;
+  }
   fill($('stakeholder-list'),
     ...open.map(card),
     decided.length ? el('details', { open: state.decidedOpen, ontoggle: event => { state.decidedOpen = event.target.open; } }, [
       el('summary', { text: `Decided (${decided.length})`, 'data-focus': 'decided' }), ...decided.map(card)]) : null,
   );
+}
+
+// One question on a page of its own: /docket?vote=s/<id>.
+export function drawStakeholderAlone(id) {
+  const question = state.stakeholder.find(one => one.id === id && one.state !== 'withdrawn');
+  nameTab(question);
+  return [
+    el('button', { type: 'button', class: 'quiet', text: '‹ Back to the docket', 'data-focus': 'voting/back',
+      onclick: () => { openVoting(null); render(); } }),
+    question ? card(question) : el('p', { class: 'empty', text: 'This question was withdrawn, or is not yours to see.' }),
+  ];
+}
+
+// A question drawn as any other with files is: the same page, votes and players.
+const HERE = { id: 's' };
+export const asItem = question => ({ id: String(question.id), kind: 'question', title: question.title, opensWith: { question: question.id },
+  content: { context: question.context, options: question.options, files: question.files || undefined }, meta: { recommend: question.recommend } });
+
+// Its owner is told who has had it before them, not who was only sent it.
+const noted = new Set();
+const watcher = new IntersectionObserver(entries => {
+  for (const one of entries) {
+    if (!one.isIntersecting || document.hidden) continue;
+    watcher.unobserve(one.target);
+    const id = Number(one.target.id.slice(1));
+    const who = `${session.me}/${id}`;
+    if (noted.has(who)) continue;
+    noted.add(who);
+    call('POST', `/v1/stakeholder-questions/${id}/opened`).catch(() => { noted.delete(who); });
+  }
+}, { rootMargin: '-10%' });
+
+// Its files: on a page of their own, or here if they are few. `beside` goes
+// under each; `isOpen`: there is something to do there still.
+function drawTheFiles(question, beside, isOpen) {
+  if (!question.files) return [];
+  const item = asItem(question);
+  const key = `s/${question.id}`;
+  if (isReviewing(key)) return [drawReviewed(HERE, item, beside)];
+  const isElsewhere = hasOwnPage(item);
+  const count = filesOf(item).length;
+  const link = reviewLink(key, !isElsewhere ? 'Open on its own page' : isOpen ? ownPageWords(item, true).open
+    : `Look at the ${count === 1 ? 'file' : 'files'}`, isElsewhere && isOpen, () => { openVoting(key); render(); });
+  return [isElsewhere || question.state === 'decided' ? null : drawFiles(HERE, item, beside), el('div', { class: 'row' }, link)];
 }
 
 // A question is drawn again only when it changed, so what is being written
@@ -47,17 +100,20 @@ function card(question) {
   const { id } = question;
   const draft = state.stakeholderDrafts.get(id);
   const signature = JSON.stringify([question, state.stakeholderBusy.has(id), state.stakeholderErrors.get(id) || null,
-    draft && draft.choice !== undefined ? [draft.choice] : null]);
+    draft && draft.choice !== undefined ? [draft.choice] : null, state.view.vote === `s/${id}`]);
   const kept = state.stakeholderCards.get(id);
   if (kept && kept.signature === signature) return kept.node;
   const inside = question.state === 'decided' ? drawDecided(question)
     : question.mine ? drawOwnQuestion(question) : drawTheirQuestion(question);
   const error = state.stakeholderErrors.get(id);
-  const node = el('article', { class: 'held stakeholder-q', id: sq(question), 'data-key': sq(question), tabindex: '-1' }, [
+  const node = aroundPlace(el('article', { class: 'held stakeholder-q', id: sq(question), 'data-key': sq(question), tabindex: '-1' }, [
     ...stakeholderHead(question),
     ...inside,
     error ? el('p', { class: 'note bad', role: 'alert', text: error }) : null,
-  ]);
+  ]));
+  // With its files on a page of their own, having it in the list isn't having opened it.
+  const isWhole = !question.files || !hasOwnPage(asItem(question)) || isReviewing(`s/${id}`);
+  if (!question.mine && question.state === 'out' && isWhole && !noted.has(`${session.me}/${id}`)) watcher.observe(node);
   state.stakeholderCards.set(id, { signature, node });
   return node;
 }
@@ -105,8 +161,10 @@ async function stakeholderCall(question, path, body) {
   state.stakeholderBusy.add(id);
   state.stakeholderErrors.delete(id);
   render();
+  let isDone = false;
   try {
     await call('POST', path, body);
+    isDone = true;
     // What was written while it was on its way was not sent: it stays.
     if (JSON.stringify(state.stakeholderDrafts.get(id)) === sent) state.stakeholderDrafts.delete(id);
   } catch (failure) {
@@ -114,6 +172,7 @@ async function stakeholderCall(question, path, body) {
   }
   // Refused or not, it may have changed.
   await loadStakeholder(false);
+  if (isDone && body && body.votes) sentVotes(`s/${id}`);
   state.stakeholderBusy.delete(id);
   render();
 }
@@ -133,6 +192,7 @@ function drawOwnQuestion(question) {
       to: to.value.split(',').map(name => name.trim()).filter(Boolean),
     });
     return [
+      ...drawTheFiles(question, null, false),
       el('label', { class: 'field' }, ['Question', title]),
       el('label', { class: 'field' }, ['What they need to know', context]),
       el('label', { class: 'field' }, ['Options, one a line', options]),
@@ -141,29 +201,49 @@ function drawOwnQuestion(question) {
     ];
   }
   const own = box(question, 'own', '', 'textarea', 'Your decision, in your own words');
+  const note = box(question, 'note', '', 'input', 'A note to go with what you pass on (optional)');
+  const passOn = (name, words, answers) => button(question, name, { class: 'quiet', text: words, onclick: () =>
+    stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/pass-on`, { answers: answers.map(one => one.id), note: note.value }) });
+  const isVote = Boolean(question.files) && Boolean(voteOf(asItem(question)));
+  const seen = question.opened.map(one => one.person);
+  const unseen = question.to.filter(name => !seen.includes(name) && !question.answers.some(one => one.person === name));
   return [
+    ...drawTheFiles(question, isVote ? number => besideOwn(question, number) : null, false),
+    el('p', { class: 'muted', text: [`${question.answers.length} of ${question.to.length} answered`,
+      seen.length ? `opened by ${seen.join(', ')}` : null, unseen.length ? `not opened yet by ${unseen.join(', ')}` : null].filter(Boolean).join(' · ') }),
     question.options.length ? el('ul', { class: 'options' }, question.options.map(option => el('li', {
-      text: option === question.recommend ? `${option} (the session's lean)` : option }))) : null,
+      text: `${option}${option === question.recommend ? ' (the session\'s lean)' : ''}${isVote ? `: ${chose(question, option)}` : ''}` }))) : null,
     question.answers.length
       ? el('ul', { class: 'answers' }, question.answers.map(answer => el('li', {}, [
-        el('span', { text: `${answer.person}: ${[answer.choice, answer.text].filter(Boolean).join(': ')}` }),
-        button(question, `accept/${answer.id}`, { class: 'quiet', text: 'Accept this',
+        el('div', {}, [
+          el('p', { class: 'said', text: `${answer.person}: ${answer.votes.length ? `\n${answer.words}` : answer.words}` }),
+          answer.passedOnAt ? el('p', { class: 'muted' }, ['Passed on to Claude ', agoNode(answer.passedOnAt)]) : null,
+        ]),
+        el('div', { class: 'row' }, [
+        passOn(`pass/${answer.id}`, answer.passedOnAt ? 'Pass on again' : 'Pass on to Claude', [answer]),
+        button(question, `accept/${answer.id}`, { class: 'quiet', text: 'Accept this and close',
           onclick: () => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/decide`, { answer: answer.id }) }),
+        ]),
       ])))
       : el('p', { class: 'muted', text: 'No answers yet.' }),
+    question.answers.length ? el('label', { class: 'field' }, ['A note to go with what you pass on (optional)', note]) : null,
+    question.answers.length > 1 ? el('div', { class: 'row' }, passOn('pass/all', 'Pass all on to Claude', question.answers)) : null,
     el('label', { class: 'field' }, ['Or decide in your own words', own]),
     el('div', { class: 'row' }, [
-      button(question, 'decide', { text: 'Decide',
+      isVote && question.answers.length ? button(question, 'tally', { class: 'quiet', text: 'Write down the votes as they stand',
+        onclick: () => { own.value = [own.value.trim(), tally(question)].filter(Boolean).join('\n'); write(question, 'own', own.value); own.focus(); } }) : null,
+      button(question, 'decide', { text: 'Decide and close',
         onclick: () => own.value.trim()
           && stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/decide`, { text: own.value }) }),
       withdraw,
     ]),
-    el('p', { class: 'hint', text: 'Answers come to you only. The decision you make goes to every session of this project.' }),
+    el('p', { class: 'hint', text: 'Answers come to you only. It stays open, and they can change their answers, until you decide. What you pass on, and your decision, go to every session of this project.' }),
   ];
 }
 
 function drawTheirQuestion(question) {
   const mine = question.answers[0];
+  if (question.files && voteOf(asItem(question))) return drawTheirVote(question, mine);
   const draft = state.stakeholderDrafts.get(question.id) || {};
   const choice = draft.choice !== undefined ? draft.choice : (mine ? mine.choice : null);
   const words = box(question, 'text', mine ? mine.text : '', 'textarea', 'Your answer, in words');
@@ -173,6 +253,7 @@ function drawTheirQuestion(question) {
     onclick: () => { write(question, 'choice', option === choice ? null : option); render(); },
   }));
   return [
+    ...drawTheFiles(question, null, true),
     buttons.length ? el('div', { class: 'row' }, buttons) : null,
     el('label', { class: 'field' }, ['In words (optional with a choice)', words]),
     el('div', { class: 'row' }, [button(question, 'answer', { text: mine ? 'Change my answer' : 'Send my answer',
@@ -181,8 +262,20 @@ function drawTheirQuestion(question) {
   ];
 }
 
+function drawTheirVote(question, mine) {
+  const item = asItem(question);
+  const said = mine ? el('p', { class: 'note good said', text: `Your answer:\n${mine.words}` }) : null;
+  if (hasOwnPage(item) && !isReviewing(`s/${question.id}`)) return [...drawTheFiles(question, null, true), said];
+  const form = votingForm(HERE, item, asText(question.owner), mine || null);
+  form.show(true, state.stakeholderBusy.has(question.id),
+    (_, votes) => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/answer`, votes));
+  return [...drawTheFiles(question, form.beside, true), form.end, said];
+}
+
 function drawDecided(question) {
-  return [el('p', { class: 'note good', text: `Decided: ${asText(question.decision)}` })];
+  const said = question.answers.length && !question.mine ? el('p', { class: 'muted said', text: `Your answer:\n${question.answers[0].words}` }) : null;
+  return [...drawTheFiles(question, question.mine && question.files && voteOf(asItem(question)) ? number => besideOwn(question, number) : null, false),
+    said, el('p', { class: 'note good said', text: `Decided: ${asText(question.decision)}` })];
 }
 
 // The project's Discord channel: told, link only, when a stakeholder question

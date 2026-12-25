@@ -313,8 +313,7 @@ with a vote, comments or both (`files`; see
 decides it. Until then its stakeholders can come back to it and change their
 answer, and each sees only their own. The owner sees everyone's, and who has opened it, and
 can pass answers on to the project's sessions without closing it
-(`passedOn`, in a session's next reply). The server does this now; **the
-docket page doesn't show these files or votes yet.**
+(`passedOn`, in a session's next reply).
 
 **A Discord channel can be told,** link only. On the project's page, paste a
 channel webhook (in Discord: the channel's settings, Integrations, Webhooks,

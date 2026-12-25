@@ -22,7 +22,7 @@ export const state = {
   headFor: null,        // which project's banner is drawn, so a share being typed survives renders
   view: {               // what the person chose to see; project comes from the address
     project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false, openAll: false,
-    vote: null,         // "target/item" whose files are being voted on, on a page of its own
+    vote: null,         // "target/item", or "s/<id>" for a stakeholder question, whose files have a page of their own
     order: 'newest',    // or 'urgent', or 'project': under each project, in its sessions' own order
   },
   opened: new Set(),    // "target/item" opened from its compact row

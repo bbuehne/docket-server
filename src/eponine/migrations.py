@@ -316,6 +316,7 @@ def add_demonstrations(db: sqlite3.Connection) -> None:
     db.execute("""CREATE TABLE passed_on (
   id INTEGER PRIMARY KEY,
   question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
+  answers TEXT NOT NULL,
   words TEXT NOT NULL,
   note TEXT NOT NULL,
   passed_at REAL NOT NULL

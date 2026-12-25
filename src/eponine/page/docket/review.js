@@ -4,7 +4,7 @@
 // and Send are the same in each.
 
 import { asText, el, fill } from '../shared/dom.js';
-import { filesOf } from './files.js';
+import { drawFiles, filesOf } from './files.js';
 import { madePageOf } from './made.js';
 import { state } from './state.js';
 
@@ -26,7 +26,7 @@ function layoutOf(item) {
 // Which file is looked at, where one is shown at a time.
 const looks = new Map();   // "target/item" -> { isSingle, at }
 
-export function lookOf(key, item) {
+function lookOf(key, item) {
   const layout = layoutOf(item);
   const count = filesOf(item).length;
   let look = looks.get(key);
@@ -40,7 +40,7 @@ export function lookOf(key, item) {
 }
 
 // Side by side or one at a time, and which one. `again` draws the page anew.
-export function drawSwitch(key, item, again) {
+function drawSwitch(key, item, again) {
   const { layout, canSwitch, only } = lookOf(key, item);
   if (!canSwitch) return null;
   const look = looks.get(key);
@@ -61,13 +61,31 @@ export function drawSwitch(key, item, again) {
 // card around it is drawn again: a frame that is moved starts over.
 let place = { key: null, node: null };
 
-export function placeFor(key) {
+function placeFor(key) {
   if (place.key !== key) place = { key, node: el('div', { class: 'reviewed' }) };
   return place.node;
 }
 
 // What a card being drawn holds until aroundPlace() puts the place in.
-export const standIn = node => (node.isConnected ? el('div', { 'data-stand-in': true }) : node);
+const standIn = node => (node.isConnected ? el('div', { 'data-stand-in': true }) : node);
+
+// The files as they are laid out on the page that is open, `beside` under each.
+export function drawReviewed(target, item, beside) {
+  const key = `${target.id}/${item.id}`;
+  const node = placeFor(key);
+  // Switched without drawing the card again: what plays goes on.
+  const look = () => {
+    const { layout, only } = lookOf(key, item);
+    fill(node, drawSwitch(key, item, () => {
+      look();
+      const button = node.querySelector('.look [aria-pressed="true"]:last-child, .look [aria-pressed="true"]');
+      if (button) button.focus({ preventScroll: true });
+    }), drawFiles(target, item, beside, only, layout === 'read'));
+    node.dataset.layout = only === null ? layout : 'single';
+  };
+  look();
+  return standIn(node);
+}
 
 // The card as drawn again, put around the place that is on the page already.
 export function aroundPlace(card) {

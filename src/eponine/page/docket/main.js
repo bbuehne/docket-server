@@ -49,7 +49,7 @@ function draw() {
   $('order').hidden = shown.length === 0;
   const anything = withItems.length > 0 || state.review.length > 0 || state.stakeholder.length > 0;
   $('empty').hidden = anything;
-  $('no-match').hidden = !anything || shown.length > 0 || review.length > 0;
+  $('no-match').hidden = withItems.length === 0 || shown.length > 0 || review.length > 0;
   $('filters').hidden = withItems.length === 0;
 
   const live = new Set(withItems.flatMap(target => target.items.map(item => keyOf(target.id, item.id))));

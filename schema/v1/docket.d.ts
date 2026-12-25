@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "d8d73b1696929012"
+export declare const FORMATS: "8c5ca275b74de328"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -870,7 +870,9 @@ export interface StakeholderAnswer {
   choice: string | null
   text: string
   votes: Array<FileVote>
+  words: string
   answeredAt: number
+  passedOnAt?: number | null
 }
 
 /**

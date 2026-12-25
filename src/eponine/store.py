@@ -743,13 +743,20 @@ class Store:
         ids = sorted(set(answer_ids))
         marks = ', '.join('?' * len(ids))
         passed = self._run(
-            'INSERT INTO passed_on (question_id, words, note, passed_at)'
-            " SELECT id, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
+            'INSERT INTO passed_on (question_id, answers, words, note, passed_at)'
+            " SELECT id, ?, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
             f' AND (SELECT COUNT(*) FROM stakeholder_answers WHERE question_id = ? AND id IN ({marks})) = ?',
-            (json.dumps(words, ensure_ascii=False), note, self.now(), question_id, question_id, *ids, len(ids))).rowcount
+            (json.dumps(ids), json.dumps(words, ensure_ascii=False), note, self.now(), question_id, question_id, *ids, len(ids))).rowcount
         if passed:
             self.audit('stakeholder.pass_on', person_id=by, detail={'question': question_id, 'answers': ids})
         return passed > 0
+
+    def passed_at(self, question_id: int) -> dict[int, float]:
+        """When each answer was last passed on, by its id: so not one that was
+        changed since."""
+        return {answer: row['passed_at'] for row in self._all(
+            'SELECT answers, passed_at FROM passed_on WHERE question_id = ? ORDER BY id', (question_id,))
+            for answer in json.loads(row['answers'])}
 
     def passed_on_of(self, owner_id: int, machine: str, root: str, limit: int = 50) -> list[sqlite3.Row]:
         """What was passed on to a project's sessions, oldest first: the latest

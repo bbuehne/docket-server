@@ -8,6 +8,7 @@ import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
 import { aroundPlace, nameTab } from './review.js';
+import { drawStakeholderAlone } from './stakeholders.js';
 import { openVoting, voteOf } from './votes.js';
 
 // A card is rebuilt only when what it shows changed, so a box being typed in
@@ -207,6 +208,7 @@ export function shownWords(shown, all) {
 // One question's files, to vote and comment on, with nothing else around them.
 export function drawVoting() {
   const [session, id] = state.view.vote.split('/');
+  if (session === 's') return drawStakeholderAlone(Number(id));
   const target = state.targets.get(session);
   const item = target && (target.items || []).find(one => one.id === id);
   if (item) state.opened.add(state.view.vote);
