@@ -18,7 +18,7 @@ services:
   eponine:
     # Fixes to 0.4 arrive with `docker compose pull`. Moving to the next
     # version is up to you: change the number, once CHANGELOG.md says how.
-    image: ghcr.io/bbuehne/eponine:0.4
+    image: ghcr.io/bbuehne/eponine:0.5
     restart: unless-stopped
     # Room to spare for normal use, and a bound on what trouble can take.
     mem_limit: 1g
@@ -42,7 +42,7 @@ services:
   # Files with questions, only with COMPOSE_PROFILES=files: docs/havresac.md.
   havresac:
     profiles: [files]
-    image: ghcr.io/bbuehne/eponine:0.4
+    image: ghcr.io/bbuehne/eponine:0.5
     command: ["havresac", "serve", "--host", "0.0.0.0", "--behind-proxy"]
     restart: unless-stopped
     mem_limit: 512m

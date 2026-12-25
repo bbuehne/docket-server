@@ -6,7 +6,7 @@ calls under `/v1/` keep working for existing clients throughout: a field may be
 added, never removed or given another meaning. `GET /v1/health` gives the
 version running, and `formats`, which changes whenever a message does.
 
-## Unreleased
+## 0.5.0 (2026-12-24)
 
 ### Added
 

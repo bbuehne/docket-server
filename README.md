@@ -437,7 +437,5 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 - Sign-in through GitHub, which doesn't offer OpenID Connect for this;
   passwords, Cloudflare Access and OpenID Connect providers so far. OpenID
   Connect is tested against a stand-in provider, not yet a real one.
-- Stakeholder questions: CC-Docket's side (marking a question for
-  stakeholders, approving it in the pane, telling Claude the decision).
 - The Tailscale recipe is written but not yet run. The Caddy and local-network
   ones were run in a test network; the Cloudflare Tunnel and Access one is in use.
