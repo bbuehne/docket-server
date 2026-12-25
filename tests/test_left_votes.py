@@ -4,6 +4,8 @@ that one says it has told Claude."""
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
 import pytest
@@ -84,6 +86,26 @@ def test_a_vote_for_an_ended_session_goes_to_the_next_one(left: Left) -> None:
     assert left.told(left.first)['responses'] == []
     shown = left.http.get('/v1/targets', headers=left.owner).json()['targets']
     assert next(one for one in shown if one['id'] == left.first)['items'] == []
+
+
+def test_a_read_still_open_when_the_session_ends_takes_nothing(left: Left) -> None:
+    got: list[dict[str, Any]] = []
+    reading = threading.Thread(daemon=True, target=lambda: got.append(left.http.get(
+        f'/v1/targets/{left.first}/responses', params={'wait': 20}, headers=left.session).json()))
+    reading.start()
+    time.sleep(0.3)
+    assert reading.is_alive()
+    left.end()
+    reading.join(timeout=5)
+    assert not reading.is_alive(), 'it ends with the session'
+    assert (got[0]['responses'], got[0]['left']) == ([], [])
+
+    # One that was late to hear of it takes nothing either.
+    vote = left.vote()
+    assert left.told(left.first)['responses'] == []
+    left.pass_time(RESUMES_WITHIN)
+    [given] = left.told(left.connect('second'))['left']
+    assert given['response']['id'] == vote['id'], 'the next session gets it at once'
 
 
 def test_the_session_it_was_for_comes_first_if_it_comes_back(left: Left) -> None:

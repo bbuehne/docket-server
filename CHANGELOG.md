@@ -41,6 +41,9 @@ version running, and `formats`, which changes whenever a message does.
   decided long before. It now gets the decision only.
 - Signing out while a page was still loading could show the wrong reason, or
   leave what arrived afterwards in the page. Both are gone.
+- A session's read that was still open when the session ended could take an
+  answer nobody was there to get, which then came two minutes late. The read now
+  ends with the session.
 
 ## 0.5.0 (2026-12-24)
 

@@ -97,21 +97,25 @@ def add(app: FastAPI, server: Server) -> None:
     ) -> dict[str, Any]:
         target = server.owned_target(target_id, key)
         store.touch_target(target_id)
+
+        def take() -> tuple[list[dict[str, Any]], list[Any], list[Any], list[dict[str, Any]]]:
+            now = store.target(target_id)
+            if now is None or now['ended_at'] is not None:
+                # Nobody is there to get it: it waits for the session to
+                # connect again, or goes to the project's next one.
+                return [], [], [], []
+            return (store.take_for_delivery(target_id, REDELIVER_AFTER), store.take_decisions(target, REDELIVER_AFTER),
+                    store.take_passed_on(target, REDELIVER_AFTER), store.take_left(target, REDELIVER_AFTER))
+
         with hub.listening(target_id) as woken:
-            waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
-            decided = store.take_decisions(target, REDELIVER_AFTER)
-            passed = store.take_passed_on(target, REDELIVER_AFTER)
-            left = store.take_left(target, REDELIVER_AFTER)
+            waiting, decided, passed, left = take()
             is_news = drafts is not None and drafts != store.drafts_of(target)
             if not (waiting or decided or passed or left or is_news) and wait > 0:
                 await woken(wait)
                 if not store.key_works(key.id):
                     # Revoked while it waited: what came since is not for it.
                     raise HTTPException(401, 'unknown, revoked or expired key')
-                waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
-                decided = store.take_decisions(target, REDELIVER_AFTER)
-                passed = store.take_passed_on(target, REDELIVER_AFTER)
-                left = store.take_left(target, REDELIVER_AFTER)
+                waiting, decided, passed, left = take()
         for response in waiting:
             server.announce_response(key.person_id, response['id'])
         return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id),
@@ -170,6 +174,7 @@ def add(app: FastAPI, server: Server) -> None:
     def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
         target = server.owned_target(target_id, key)
         store.end_target(target_id, key)
+        hub.wake_target(target_id)  # A read still open ends with the session.
         server.badges_later(store.to_notify(target))
         server.broadcast(store.target(target_id) or target, 'target', None)
         return {'ended': True}
