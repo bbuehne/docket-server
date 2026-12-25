@@ -3,6 +3,8 @@
 
 import { asText, el } from '../shared/dom.js';
 
+export const optionLabel = option => asText(option && typeof option === 'object' ? (option.label ?? option.text ?? '') : option);
+
 // An address is always shown as it is, so words can't hide where a link goes.
 // Not made a link: one with a name before an `@`, which can pass for another
 // site, and one that was cut short.

@@ -12,94 +12,104 @@
 <link rel="stylesheet" href="/docket/docket/docket.css">
 <script type="module" src="/docket/docket/main.js"></script>
 </head>
-<body>
-<header class="bar">
+<body data-at="out">
+<header class="top">
   <h1>Docket</h1>
   <span id="link" class="link" role="status">Not connected</span>
-  <span id="who" class="who"></span>
-  <button id="theme" class="quiet theme-toggle" type="button" title="Colours: follow this device, or always dark, or always light">Theme: auto</button>
-  <a id="nav" class="nav" href="/docket/keys" hidden>Keys</a>
-  <button id="forget" class="quiet" type="button" hidden>Sign out</button>
+  <div id="marks" class="marks" aria-hidden="true"></div>
+  <button id="see-all" type="button">See all</button>
 </header>
+
+<nav id="rail" class="rail" aria-label="What to show">
+  <div id="views" class="views"></div>
+  <div id="projects" class="views" hidden>
+    <h2>Projects</h2>
+    <div id="project-chips"></div>
+  </div>
+  <div class="rail-end">
+    <button id="open-settings" class="view" type="button">Settings</button>
+    <span id="who" class="who"></span>
+  </div>
+</nav>
+
+<section id="queue" class="queue" aria-label="Waiting for you">
+  <input id="search" type="search" placeholder="Search" aria-label="Search questions and tasks" autocomplete="off" spellcheck="false">
+  <div id="about-project" class="about-project" hidden></div>
+  <div id="sessions"></div>
+  <div id="no-match" class="empty" hidden>
+    <p>Nothing matches.</p>
+    <button id="clear-filters" class="quiet" type="button">Show everything</button>
+  </div>
+</section>
 
 <main>
 <!-- include shared/signin.html -->
   <section id="voting" class="voting" hidden></section>
 
-  <section id="filters" class="filters" hidden>
-    <div class="filter-row">
-      <input id="search" type="search" placeholder="Search questions and tasks" aria-label="Search questions and tasks" autocomplete="off" spellcheck="false">
-      <div class="segmented" role="group" aria-label="Show">
-        <button type="button" data-kind="all" aria-pressed="true">All</button>
-        <button type="button" data-kind="question" aria-pressed="false">Questions</button>
-        <button type="button" data-kind="task" aria-pressed="false">Tasks</button>
-      </div>
-      <button id="more-filters" class="quiet" type="button" aria-expanded="false" aria-controls="more">Filters</button>
-    </div>
-    <div id="more" class="more" hidden>
-    <div class="filter-row">
-      <label class="check"><input id="hide-moved" type="checkbox"> Hide what Claude moved on from <span id="moved-count" class="count"></span></label>
-      <label class="check"><input id="hide-deferred" type="checkbox"> Hide set aside <span id="deferred-count" class="count"></span></label>
-      <label class="check"><input id="open-all" type="checkbox"> Open all</label>
-      <button id="clear-moved" class="quiet" type="button" hidden>Clear all moved-on</button>
-    </div>
-    <nav id="project-chips" class="project-chips" aria-label="Projects"></nav>
-    </div>
-  </section>
-
-  <section id="project-head" class="project-head" hidden></section>
-
-  <section id="review" class="review" hidden>
-    <h2>Needs your review</h2>
-    <div id="review-list"></div>
-  </section>
-
-  <section id="stakeholder" class="review stakeholder" hidden>
-    <h2>Stakeholder questions</h2>
-    <div id="stakeholder-list"></div>
-  </section>
-
-  <div id="order" class="order" hidden>
-    <span id="shown" class="count"></span>
-    <div class="segmented" role="group" aria-label="Order">
-      <button type="button" data-order="newest" aria-pressed="true">Newest</button>
-      <button type="button" data-order="urgent" aria-pressed="false">By urgency</button>
-      <button type="button" data-order="project" aria-pressed="false">By project</button>
-    </div>
-  </div>
-  <section id="sessions"></section>
-  <p id="empty" class="empty" hidden>Nothing waits for you.</p>
-  <div id="no-match" class="empty" hidden>
-    <p>Nothing matches these filters.</p>
-    <button id="clear-filters" class="quiet" type="button">Show everything</button>
+  <p id="narrowed" class="narrowed" hidden>
+    <span id="narrowed-to"></span>
+    <button id="widen" class="plain" type="button">Show everything</button>
+  </p>
+  <section id="reading" aria-label="What is open" hidden></section>
+  <div id="empty" class="empty nothing" hidden>
+    <h2>Nothing waits for you.</h2>
+    <p id="besides" class="muted"></p>
   </div>
 
-  <section id="stored" class="notify" hidden>
-    <h2>Files</h2>
-    <p class="hint">Recordings, pictures and documents that came with questions are deleted once they are no longer needed.</p>
-    <a class="nav" href="/docket/files" target="_blank" rel="noopener noreferrer">See, keep or delete stored files</a>
-  </section>
+  <section id="project-head" class="page" aria-label="This project" hidden></section>
 
-  <section id="notify" class="notify" hidden>
-    <h2>Notifications on this device</h2>
-    <p class="hint">Be told when a new question or task waits, even with this page closed. On an iPhone or iPad, add this page to the home screen first.</p>
-    <label class="check"><input id="notify-text" type="checkbox"> Show the question itself (it can then be read on a locked screen)</label>
-    <label class="check">Notify me of
-      <select id="notify-at">
-        <option value="low">everything</option>
-        <option value="medium" selected>medium priority and up</option>
-        <option value="high">high priority and up</option>
-        <option value="blocked">only what blocks Claude</option>
+  <section id="settings" class="page" aria-label="Settings" hidden>
+    <h2 class="page-title">Settings</h2>
+    <h3>Look</h3>
+    <div class="row"><button id="theme" class="quiet" type="button" title="Colours: follow this device, or always dark, or always light">Theme: auto</button></div>
+    <label class="check">Order of the list
+      <select id="order">
+        <option value="urgent">what holds Claude up first</option>
+        <option value="newest">newest first</option>
+        <option value="project">by project</option>
       </select>
     </label>
-    <p class="hint">Whatever you pick, items that block Claude always notify, and every item still shows here.</p>
-    <button id="notify-toggle" type="button">Turn on</button>
-    <p id="notify-state" class="hint" role="status"></p>
+
+    <h3>Answering</h3>
+    <label class="check"><input id="can-undo" type="checkbox"> Keep each answer for six seconds before it goes, so I can undo it</label>
+    <label class="check"><input id="uses-keys" type="checkbox"> Answer with the number keys, and move with J and K</label>
+
+    <section id="notify" hidden>
+      <h3>Notifications on this device</h3>
+      <p class="hint">Be told when a new question or task waits, even with this page closed. On an iPhone or iPad, add this page to the home screen first.</p>
+      <label class="check"><input id="notify-text" type="checkbox"> Show the question itself (it can then be read on a locked screen)</label>
+      <label class="check">Notify me of
+        <select id="notify-at">
+          <option value="low">everything</option>
+          <option value="medium" selected>medium priority and up</option>
+          <option value="high">high priority and up</option>
+          <option value="blocked">only what blocks Claude</option>
+        </select>
+      </label>
+      <p class="hint">Whatever you pick, items that block Claude always notify, and every item still shows here.</p>
+      <button id="notify-toggle" type="button">Turn on</button>
+      <p id="notify-state" class="hint" role="status"></p>
+    </section>
+
+    <section id="stored" hidden>
+      <h3>Files</h3>
+      <p class="hint">Recordings, pictures and documents that came with questions are deleted once they are no longer needed.</p>
+      <a class="nav" href="/docket/files" target="_blank" rel="noopener noreferrer">See, keep or delete stored files</a>
+    </section>
+
+    <h3>You</h3>
+    <div class="row">
+      <a id="nav" class="button quiet" href="/docket/keys" hidden>Keys and teams</a>
+      <button id="forget" class="quiet" type="button" hidden>Sign out</button>
+    </div>
   </section>
 </main>
-<div id="outdated" class="outdated" role="status" hidden>
-  <span>This page has been updated. Send what you are writing first, then reload.</span>
-  <button id="reload" type="button">Reload</button>
+<div class="notices">
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="outdated" class="toast" role="status" hidden>
+    <span>This page has been updated. Send what you are writing first, then reload.</span>
+    <button id="reload" type="button">Reload</button>
+  </div>
 </div>
 </body>
 </html>

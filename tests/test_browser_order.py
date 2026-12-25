@@ -1,4 +1,4 @@
-"""The docket page's three orders, and what a row and an opened item offer."""
+"""The docket page's list and its orders, and what a row and an opened item offer."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ pytest.importorskip('playwright')
 
 from playwright.sync_api import expect  # noqa: E402
 
-from test_browser import Live, live, question, sign_in, take  # noqa: E402, F401
+from test_browser import Live, live, question, settings, sign_in, take  # noqa: E402, F401
 
 NOW = 1_770_000_000_000
 MINUTE = 60_000
@@ -38,59 +38,69 @@ def several(live: Live) -> None:  # noqa: F811
 
 
 def titles(page) -> list[str]:
-    return page.locator('#sessions .row-title').evaluate_all('all => all.map(one => one.lastChild.textContent)')
+    return page.locator('#sessions .row-title').all_inner_texts()
 
 
-def test_the_list_is_newest_first_across_projects_until_told_otherwise(page, live: Live) -> None:  # noqa: F811
+def test_the_list_says_what_waiting_costs_until_told_otherwise(page, live: Live) -> None:  # noqa: F811
     several(live)
     sign_in(page, live)
     page.locator('.item-row').first.wait_for()
-    newest = ['Newest', 'Put off', 'Pair one', 'Pair two', 'Important', 'Middle', 'Stuck', 'Oldest', 'No time']
-    assert titles(page) == newest
-    expect(page.locator('.item-row', has_text='Newest').locator('.project-pill')).to_have_text('birch')
-    expect(page.locator('#shown')).to_have_text('9 questions')
-
-    page.get_by_role('button', name='By urgency').click()
+    headings = lambda: page.locator('.section h2').all_inner_texts()  # noqa: E731
     assert titles(page) == ['Stuck', 'Middle', 'Important', 'Pair one', 'Pair two', 'Newest', 'No time', 'Oldest', 'Put off']
-    assert page.locator('.urgency').all_inner_texts() == ['Blocked', 'Waiting', 'When you can', 'Set aside']
+    assert headings() == ['Claude has stopped', 'Holding some work up', 'When you have a minute', 'Set aside (1)']
+    expect(page.locator('.item-row', has_text='Newest').locator('.where-from')).to_have_text('birch')
+    # What holds Claude up is open already, and the rail counts what waits: not what was put off.
+    expect(page.locator('.item .title')).to_have_text('Stuck')
+    expect(page.get_by_role('button', name='Everything')).to_contain_text('8')
+    expect(page.locator('.project-chip', has_text='birch')).to_contain_text('3')
 
-    page.get_by_role('button', name='By project').click()
-    assert titles(page) == ['Oldest', 'No time', 'Pair one', 'Pair two', 'Middle', 'Newest', 'Stuck', 'Important', 'Put off']
-    page.reload()
-    page.locator('.project-banner').first.wait_for()
-    page.get_by_role('button', name='Newest', exact=True).click()
+    settings(page)
+    order = page.get_by_label('Order of the list')
+    order.select_option('newest')
+    newest = ['Newest', 'Pair one', 'Pair two', 'Important', 'Middle', 'Stuck', 'Oldest', 'No time', 'Put off']
     assert titles(page) == newest
+    order.select_option('project')
+    assert titles(page) == ['Pair one', 'Pair two', 'Middle', 'No time', 'Oldest', 'Important', 'Stuck', 'Newest', 'Put off']
+    assert headings() == ['atlas', 'birch', 'Set aside (1)']
+    order.select_option('newest')
+    page.reload()
+    page.locator('.item-row').first.wait_for()
+    assert titles(page) == newest, 'the browser remembers'
 
-    # An open one still says whose it is.
-    page.locator('.item-row', has_text='Stuck').click()
-    expect(page.locator('.placed', has_text='Stuck').locator('.project-pill')).to_have_text('birch')
-    # On its project's own page there is no need to.
+    # A project's own page is an address.
     page.goto(live.url + '/docket?project=m|/work/birch')
     page.locator('.item-row').first.wait_for()
-    expect(page.locator('#sessions .project-pill')).to_have_count(0)
-    assert titles(page) == ['Newest', 'Put off', 'Important', 'Stuck']
+    assert titles(page) == ['Newest', 'Important', 'Stuck', 'Put off']
+    page.get_by_role('button', name='Tasks').click()
+    page.get_by_text('Nothing matches.').wait_for()
+    page.get_by_role('button', name='Show everything').click()
+    assert titles(page) == newest
 
 
 def test_sessions_of_one_project_are_told_apart(page, live: Live) -> None:  # noqa: F811
     put(live, 's1', '/work/atlas', asked('q1', 'From the first', 3), name='writer')
     put(live, 's2', '/work/atlas', asked('q1', 'From the second', 2), name='reviewer')
     sign_in(page, live)
-    expect(page.locator('.item-row', has_text='From the first').locator('.from')).to_contain_text('writer')
-    expect(page.locator('.item-row', has_text='From the second').locator('.from')).to_contain_text('reviewer')
+    expect(page.locator('.item-row', has_text='From the first').locator('.row-from')).to_contain_text('writer')
+    expect(page.locator('.item-row', has_text='From the second').locator('.row-from')).to_contain_text('reviewer')
 
 
-def test_a_row_says_what_claude_would_pick_and_it_can_be_used(page, live: Live) -> None:  # noqa: F811
-    target = put(live, 's1', '/work/atlas', asked('q1', 'Which name?', 1, recommend='Neither: call it Fern'),
+def test_what_claude_would_pick_is_marked_and_can_be_used(page, live: Live) -> None:  # noqa: F811
+    target = put(live, 's1', '/work/atlas', asked('q1', 'Which name?', 1, recommend='Neither: call it Fern', because='It is short.'),
                  asked('q2', 'Tabs?', 2, recommend='Tabs'), asked('q3', 'Gone past', 3, assumption='Spaces'))
     sign_in(page, live)
-    expect(page.locator('.item-row', has_text='Which name?')).to_contain_text('Claude would pick: Neither: call it Fern')
-    expect(page.locator('#shown')).to_have_text('2 questions · 1 hidden by filters')
     page.locator('.item-row', has_text='Tabs?').click()
-    expect(page.get_by_role('button', name='Use what Claude would pick')).to_have_count(0)
+    expect(page.locator('.option')).to_have_count(2)
+    expect(page.locator('.option.recommended')).to_contain_text("Tabs")
+    expect(page.locator('.option.recommended')).to_contain_text("Claude's pick.")
+    # One in its own words stands beside the options, and goes as words.
     page.locator('.item-row', has_text='Which name?').click()
-    page.get_by_role('button', name='Use what Claude would pick').click()
-    page.get_by_text('You: Neither: call it Fern').wait_for()
-    assert take(live, target)[0]['body']['text'] == 'Neither: call it Fern'
+    expect(page.locator('.option')).to_have_count(3)
+    expect(page.locator('.option.recommended')).to_contain_text('It is short.')
+    page.locator('.option.recommended').click()
+    page.locator('.item-row', has_text='You: Neither: call it Fern').wait_for()
+    body = take(live, target)[0]['body']
+    assert (body['text'], body['choices']) == ('Neither: call it Fern', [])
 
 
 def test_addresses_are_links_and_commands_can_be_copied(page, live: Live) -> None:  # noqa: F811
@@ -123,13 +133,18 @@ def test_addresses_are_links_and_commands_can_be_copied(page, live: Live) -> Non
     expect(steps.get_by_role('button', name='Copy ls -a')).to_be_visible()
 
 
-def test_the_orders_fit_a_phone(page, live: Live, tmp_path) -> None:  # noqa: F811
+def test_everything_fits_a_small_phone(page, live: Live, tmp_path) -> None:  # noqa: F811
     several(live)
-    put(live, 's3', '/work/cedar', asked('q1', 'Long', 0, recommend='word ' * 60))
+    put(live, 's3', '/work/cedar', asked('q1', 'Long', 0, recommend='word ' * 60, ifUnanswered='blocked'))
     page.set_viewport_size({'width': 320, 'height': 800})
     sign_in(page, live)
-    for order in ('Newest', 'By urgency', 'By project'):
-        page.get_by_role('button', name=order, exact=True).click()
-        page.locator('.item-row').first.wait_for()
-        assert page.evaluate('document.documentElement.scrollWidth') <= 320, order
-        page.screenshot(path=str(tmp_path / f'{order}.png'))
+    fits = lambda: page.evaluate('document.documentElement.scrollWidth') <= 320  # noqa: E731
+    page.locator('.item').wait_for()
+    assert fits()
+    page.screenshot(path=str(tmp_path / 'one.png'))
+    page.get_by_role('button', name='See all').click()
+    page.locator('.item-row').first.wait_for()
+    assert fits()
+    page.screenshot(path=str(tmp_path / 'all.png'))
+    settings(page)
+    assert fits()

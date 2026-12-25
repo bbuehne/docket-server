@@ -140,7 +140,7 @@ function drawTemplate(one) {
 async function load() {
   problem('');
   try {
-    if (!ticket) throw new Error('Open this page from Files, at the bottom of your docket.');
+    if (!ticket) throw new Error("Open this page from Files, in your docket's settings.");
     const all = await call('GET', '/v1/stored');
     $('used').textContent = all.bundles.length || all.templates.length
       ? `${size(all.usedBytes)} of ${size(all.totalBytes)} used. Deleting here removes the files for everyone.`

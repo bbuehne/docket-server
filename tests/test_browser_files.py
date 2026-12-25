@@ -28,7 +28,7 @@ from eponine.app import create_app as eponine_app  # noqa: E402
 from eponine.havresac import digest  # noqa: E402
 from eponine.havresac.app import create_app  # noqa: E402
 from eponine.havresac.config import parse  # noqa: E402
-from test_browser import free_port, sign_in  # noqa: E402
+from test_browser import free_port, settings, sign_in  # noqa: E402
 
 PASSWORD = 'correct horse battery'
 
@@ -138,7 +138,7 @@ def test_recordings_play_on_the_page_and_go_on_while_the_queue_changes(both: Bot
         a.currentTime = 12; await a.play(); }""")
     queue(both, bundle, [one for one, _ in files], {'id': 'q2', 'kind': 'question', 'title': 'Another', 'status': 'open',
                                                     'meta': {}, 'content': {}})
-    expect(page.locator('.item-row')).to_contain_text('Another')
+    page.locator('.item-row', has_text='Another').wait_for()
     # Picking up a new item redrew the list; the player is the same one, still going.
     page.wait_for_timeout(300)
     now = playing(page)
@@ -191,6 +191,7 @@ def test_everything_stored_is_shown_kept_and_deleted_from_its_own_page(both: Bot
     upload(both, bundle, [(file, clip)])
     queue(both, bundle, [file])
     sign_in(page, both)
+    settings(page)
     with page.context.expect_page() as opened:
         page.get_by_role('link', name='See, keep or delete stored files').click()
     stored = opened.value
@@ -207,10 +208,10 @@ def test_everything_stored_is_shown_kept_and_deleted_from_its_own_page(both: Bot
     stored.on('dialog', lambda dialog: dialog.accept())
     stored.get_by_role('button', name='Delete now').click()
     expect(stored.locator('#used')).to_have_text('Nothing is stored.')
-    page.locator('.item-row').click()
+    page.reload()
     expect(page.locator('.files')).to_contain_text('Deleted')
 
 
 def test_the_stored_page_opened_by_itself_says_how_to_get_there(both: Both, page: Any) -> None:
     page.goto(f'{both.files}/stored')
-    expect(page.locator('#problem')).to_contain_text('Open this page from Files, at the bottom of your docket')
+    expect(page.locator('#problem')).to_contain_text("Open this page from Files, in your docket's settings")

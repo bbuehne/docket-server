@@ -68,7 +68,7 @@ def review(both: Both, page: Any, files: list[tuple[str, str, bytes]], size: tup
     page.set_viewport_size({'width': size[0], 'height': size[1]})
     page.set_default_timeout(8000)
     sign_in(page, both)
-    page.locator('.item-row').wait_for()
+    page.locator('.item').wait_for()
     page.goto(f'{both.url}/docket?vote={target}/q1')
     page.locator('.reviewed .file').first.wait_for(state='attached')
     return target

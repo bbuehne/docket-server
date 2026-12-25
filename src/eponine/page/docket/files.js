@@ -160,7 +160,6 @@ function makeEntry(target, item, asked, bundle, isReading) {
     const both = el('div', {}, [drawn, keeping(item.opensWith || { target: target.id, item: item.id }, made)]);
     both.isWhole = true;
     return both;
-    return drawn;
   }
 
   // Marked, and in sight: choosing it is for the person to do.

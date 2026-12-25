@@ -107,7 +107,7 @@ def test_a_vote_from_draft_to_closed(shown: Shown, tmp_path: Any) -> None:
     theirs.get_by_role('button', name='Send to barry').click()
     theirs.get_by_text('This is what you sent.').wait_for()
 
-    barry.get_by_text('2 of 2 answered').wait_for()
+    barry.locator('.stakeholder-q', has_text='2 of 2 answered').wait_for()
     all_of_it = opened(barry, 'Look at the files')
     expect(all_of_it.get_by_text('None of these: 1 chose this')).to_be_visible()
     expect(file_of(all_of_it, 'Teal').locator('.gathered')).to_have_text('1 chose thisdana')
@@ -175,7 +175,7 @@ def test_a_notification_leads_to_the_page_with_the_vote(shown: Shown) -> None:
     dana = shown.person('dana')
     dana.goto(f'{shown.both.url}/docket#s{question}')
     dana.reload()
-    dana.locator('main.alone .file img').first.wait_for()
+    dana.locator('[data-at="alone"] main .file img').first.wait_for()
     assert dana.url.endswith(f'?vote=s/{question}') or dana.url.endswith(f'?vote=s%2F{question}')
     dana.set_viewport_size({'width': 360, 'height': 800})
     assert dana.evaluate('document.documentElement.scrollWidth') <= 360

@@ -1,76 +1,17 @@
-// One question or task, opened: what it says, and every way to answer it.
+// One question or task, open: what it says, what its waiting costs, and every
+// way to answer it.
 
 import { call, session } from '../shared/api.js';
-import { agoNode, asText, el, fill } from '../shared/dom.js';
+import { agoNode, asText, el } from '../shared/dom.js';
 import { drawFiles, filesOf } from './files.js';
+import { draftOf, give, isStray, respond, said, undo } from './given.js';
 import { fromReply } from './live.js';
-import { signed, signedResend } from './signed.js';
+import { fromLine, projectOf } from './projects.js';
+import { signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
 import { drawReviewed, isReviewing, reviewLink } from './review.js';
 import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
-import { linked, written } from './words.js';
-
-export const optionLabel = option => asText(option && typeof option === 'object' ? (option.label ?? option.text ?? '') : option);
-
-export function said(response) {
-  const body = response.body || {};
-  const words = asText(body.text).trim();
-  // A follow-up keeps what the first response carried: say it the same way.
-  let action = response.action;
-  if (action === 'followup') {
-    action = typeof body.isDone === 'boolean' ? 'finish' : typeof body.isDeferred === 'boolean' ? 'defer'
-      : body.group ? 'send' : 'answer';
-  }
-  switch (action) {
-    case 'finish':
-      return (body.isDone ? 'Done' : "Can't do it") + (words ? `: ${words}` : '');
-    case 'defer':
-      return body.isDeferred ? 'Set aside' : 'Brought back';
-    case 'discuss':
-      return "Let's discuss";
-    case 'send':
-      return 'Send what I have';
-    case 'keep':
-      return 'Cleared: keep what Claude went with';
-    default: {
-      const picked = (body.choices || []).map(asText).join(', ');
-      return [picked, words].filter(Boolean).join(' — ');
-    }
-  }
-}
-
-export async function respond(target, item, action, extra) {
-  const key = keyOf(target.id, item.id);
-  if (state.busy.has(key)) return false;
-  const draft = state.drafts.get(key);
-  const sent = draft ? draft.text : '';
-  state.busy.add(key);
-  state.errors.delete(key);
-  render();
-  try {
-    const body = await signed(target.id, item.id, {
-      action,
-      itemRevision: item.revision,
-      client: CLIENT,
-      sentAt: Date.now() / 1000,
-      ...extra,
-    }, item);
-    const response = await call('POST', `/v1/targets/${encodeURIComponent(target.id)}/items/${encodeURIComponent(item.id)}/responses`, body);
-    fromReply(response);
-    if (action === 'answer' || action === 'finish') {
-      // What was written while it was on its way was not sent: it stays.
-      if (draft && draft.text !== sent) draft.picks = [];
-      else state.drafts.delete(key);
-    }
-    return true;
-  } catch (error) {
-    state.errors.set(key, error.message);
-    return false;
-  } finally {
-    state.busy.delete(key);
-    render();
-  }
-}
+import { linked, optionLabel, written } from './words.js';
 
 // An item Claude moved on from: say what it went with, and send the person's
 // answer as a correction only once they confirm, as the pane does.
@@ -78,7 +19,7 @@ function confirmCorrection(item) {
   if (item.status !== 'assumed') return { ok: true, extra: {} };
   const went = asText((item.meta || {}).assumption);
   const ok = window.confirm(
-    `Claude already moved on from this${went ? `, going with: ${went}` : ''}. ` +
+    `Claude already chose${went ? `: ${went}` : ''}. ` +
     'It may have built on that. Send yours as a correction?');
   return { ok, extra: { asCorrection: true } };
 }
@@ -98,7 +39,7 @@ function answer(target, item, choices, text) {
   if (!canSend(target, item, choices)) return;
   const { ok, extra } = confirmCorrection(item);
   if (!ok) return;
-  respond(target, item, 'answer', { choices, text, ...extra });
+  give(target, item, 'answer', { choices, text, ...extra });
 }
 
 // Votes and comments go together, once: what was written stays until they have gone.
@@ -150,18 +91,15 @@ function responseNote(response) {
   return el('p', { class: `note ${words[1]}` }, `${from}: ${said(response)}. ${words[0]}${reason}`);
 }
 
-// What the person is writing or picking under an item. Picks are of the
-// question as it was asked: asked anew, they are let go. Words stay, unless the
-// item went and another came back under its id.
-function draftOf(key, item) {
-  const asked = JSON.stringify([item.kind, item.title, item.content]);
-  let draft = state.drafts.get(key);
-  if (!draft || (draft.isGone && draft.asked !== asked)) draft = { text: '', picks: [], asked };
-  if (draft.asked !== asked) draft.picks = [];
-  draft.asked = asked;
-  draft.isGone = false;
-  state.drafts.set(key, draft);
-  return draft;
+// What its waiting costs, in a sentence.
+function holdsLine(item) {
+  const { ifUnanswered, blocks, assumption } = item.meta || {};
+  const [kind, words] = item.status === 'assumed'
+    ? ['', `Claude already chose${assumption ? `: ${asText(assumption)}` : ''}. You can still change it.`]
+    : ifUnanswered === 'blocked' ? ['stopped', `Claude has stopped.${blocks ? ` This holds up ${asText(blocks)}.` : ''}`]
+      : ifUnanswered === 'wait' ? ['soon', blocks ? `Claude goes on with other work, but this holds up ${asText(blocks)}.` : 'Claude goes on with other work, and waits for you on this.']
+        : ifUnanswered === 'assume' ? ['', 'This holds nothing up. Claude may choose for itself in the meantime.'] : ['', ''];
+  return words ? el('p', { class: `holds ${kind}`, text: words }) : null;
 }
 
 export function drawItem(target, item) {
@@ -175,39 +113,25 @@ export function drawItem(target, item) {
   const named = name => `${key}/${name}`;
   const assumed = item.status === 'assumed';
   const deferred = meta.isDeferred === true;
-
-  const chips = [];
-  if (meta.priority) chips.push(el('span', { class: `chip ${asText(meta.priority)}`, text: asText(meta.priority) }));
-  if (meta.ifUnanswered === 'blocked') chips.push(el('span', { class: 'chip blocked', text: meta.blocks ? `blocks ${asText(meta.blocks)}` : 'blocked' }));
-  else if (meta.ifUnanswered === 'wait') chips.push(el('span', { class: 'chip wait', text: meta.blocks ? `waits: ${asText(meta.blocks)}` : 'waits' }));
-  if (item.kind === 'task') chips.push(el('span', { class: 'chip', text: 'for you to do' }));
-  if (deferred) chips.push(el('span', { class: 'chip', text: 'set aside' }));
-  if (meta.askedBy) chips.push(el('span', { class: 'chip', text: `asked by ${asText(meta.askedBy)}` }));
-  if (meta.askedAt) chips.push(agoNode(meta.askedAt, { class: 'chip' }));
+  const waiting = state.latest.get(key);
+  const isHeld = Boolean(state.held && state.held.key === key);
+  const article = parts => el('article', { class: 'item', 'data-key': key, tabindex: '-1' }, parts);
 
   const parts = [
-    // Folds the card back to its one-line row. Only the view changes: it
-    // sends nothing and the item stays exactly as it is.
-    state.view.openAll || isReviewing(key) ? null : el('button', {
-      type: 'button', class: 'quiet collapse-item', 'aria-expanded': 'true',
-      'aria-label': 'Collapse to one line (nothing is sent)', title: 'Show as one line again. Nothing is sent.',
-      text: '▴ Collapse',
-      'data-focus': named('collapse'),
-      onclick: () => {
-        state.opened.delete(key);
-        render();
-        const row = document.querySelector(`[data-focus="${CSS.escape(named('row'))}"]`);
-        if (row) row.focus({ preventScroll: true });
-      },
-    }),
-    el('p', { class: 'title' }, [el('span', { class: 'item-id', text: asText(item.id) }), asText(item.title)]),
-    chips.length ? el('div', { class: 'chips' }, chips) : null,
+    fromLine(projectOf(target), target, item.id, [
+      meta.askedAt ? el('span', {}, ['asked ', agoNode(meta.askedAt)]) : null,
+      meta.askedBy ? el('span', { text: `by ${asText(meta.askedBy)}` }) : null,
+      meta.priority === 'high' ? el('span', { text: 'high priority' }) : null,
+      deferred ? el('span', { text: 'set aside' }) : null,
+    ]),
+    el('h2', { class: 'title', text: asText(item.title) }),
   ];
   if (content.context) parts.push(...written(content.context));
+  if (!unsettled(waiting) && !isHeld) parts.push(holdsLine(item));
   // Votes: beside the files, here or on their own page, or a way to that page.
   const isAlone = isReviewing(key);
   const isElsewhere = hasOwnPage(item) && !isAlone;
-  const isOpen = target.access !== 'see' && !unsettled(state.latest.get(key));
+  const isOpen = target.access !== 'see' && !unsettled(waiting) && !isHeld;
   const form = voteOf(item) && !isElsewhere ? votingForm(target, item) : null;
   if (form) form.show(isOpen, busy, votes => sendVotes(target, item, votes));
   if (isElsewhere) {
@@ -219,25 +143,28 @@ export function drawItem(target, item) {
     parts.push(el('div', { class: 'row' }, reviewLink(key, isElsewhere ? ownPageWords(item, isOpen).open : 'Open on its own page',
       isElsewhere && isOpen, () => { openVoting(key); render(); })));
   }
-  if (assumed) {
-    parts.push(el('p', { class: 'note warn', text: `Claude moved on${meta.assumption ? `, going with: ${asText(meta.assumption)}` : '.'}` }));
-  }
-  if (meta.recommend) {
-    parts.push(el('p', { class: 'muted' }, linked(`Claude would pick: ${asText(meta.recommend)}${meta.because ? ` — ${asText(meta.because)}` : ''}`)));
-  }
   if (meta.heldAnswer) {
     parts.push(el('p', { class: 'note', text: `Held in its group: ${asText(meta.heldAnswer)}` }));
   }
 
   if (item.kind === 'task') {
     const steps = Array.isArray(content.steps) ? content.steps : [];
-    if (steps.length) parts.push(el('ol', { class: 'steps' }, steps.map(step => el('li', {}, linked(step)))));
+    // Ticked off for the person's own sake: only "It is done" is sent.
+    if (steps.length) parts.push(el('ol', { class: 'steps' }, steps.map((step, number) => {
+      const words = el('span', { class: 'step', id: `step-${number}` }, linked(step));
+      return el('li', {}, [el('input', { type: 'checkbox', checked: draft.ticks.includes(number), 'aria-labelledby': `step-${number}`, 'data-focus': named(`step/${number}`),
+        onchange: event => { draft.ticks = [...draft.ticks.filter(one => one !== number), ...(event.target.checked ? [number] : [])]; } }), words]);
+    })));
     if (content.check) parts.push(el('p', { class: 'muted' }, linked(`Claude will check: ${asText(content.check)}`)));
   }
 
   // While an answer to this item is on its way, or held for review, the page
   // offers no second one: it would only be held behind the first.
-  const waiting = state.latest.get(key);
+  if (isHeld) {
+    parts.push(el('p', { class: 'note good', role: 'status', text: `You: ${said(state.held)}. It goes to Claude in a few seconds.` }),
+      el('div', { class: 'row' }, el('button', { type: 'button', class: 'quiet', text: 'Undo', 'data-focus': named('undo'), onclick: () => undo() })));
+    return article(parts);
+  }
   if (unsettled(waiting)) {
     const after = responseNote(waiting);
     if (after) parts.push(after);
@@ -247,19 +174,18 @@ export function drawItem(target, item) {
     if (waiting.waiting === 'trust') {
       // The session has it and holds it: trusting the device there applies
       // it, or it can be taken back here.
-      const busy = state.busy.has(`review/${waiting.id}`);
       parts.push(el('div', { class: 'row' }, [
-        el('button', { type: 'button', class: 'quiet', disabled: busy, text: 'Withdraw this answer', 'data-focus': named('withdraw'),
+        el('button', { type: 'button', class: 'quiet', disabled: state.busy.has(`review/${waiting.id}`), text: 'Withdraw this answer', 'data-focus': named('withdraw'),
           onclick: () => resolve(waiting, 'dismiss') }),
       ]));
       const error = state.errors.get(`review/${waiting.id}`);
       if (error) parts.push(el('p', { class: 'note bad', role: 'alert', text: error }));
     }
-    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
+    return article(parts);
   }
   if (target.access === 'see') {
     parts.push(el('p', { class: 'muted', text: `Shared with you by ${asText(target.owner)} to see, not to answer.` }));
-    return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
+    return article(parts);
   }
   if (target.endedAt) {
     parts.push(el('p', { class: 'muted', text: voteOf(item)
@@ -269,12 +195,13 @@ export function drawItem(target, item) {
 
   // The controls.
   const text = el('textarea', {
-    placeholder: item.kind === 'task' ? 'A note, if you cannot do it (optional)' : 'Or write an answer',
+    rows: 2,
+    placeholder: item.kind === 'task' ? 'Something in the way?' : 'Or write your own',
     'aria-label': item.kind === 'task' ? 'Note' : 'Your answer',
+    'data-focus': named('text'),
     oninput: event => { draft.text = event.target.value; },
   });
   text.value = draft.text;
-  text.dataset.focus = `${key}/text`;
 
   if (form) parts.push(form.end);
   else if (isElsewhere) {
@@ -283,43 +210,48 @@ export function drawItem(target, item) {
     const options = (Array.isArray(content.options) ? content.options : []).map(optionLabel).filter(Boolean);
     const isMulti = content.isMulti === true;
     const recommended = asText(meta.recommend);
-    if (options.length) {
-      parts.push(el('div', { class: 'options' }, options.map(label => {
+    const assumption = asText(meta.assumption);
+    // A pick that is one of the options is marked there. One in Claude's own
+    // words is offered beside them, and goes as words, not as a choice.
+    const all = recommended && !options.includes(recommended) ? [...options, recommended] : options;
+    if (all.length) {
+      parts.push(el('div', { class: 'options' }, all.map((label, number) => {
+        const isOffered = number < options.length;
         const picked = draft.picks.includes(label);
+        const isPick = label === recommended;
+        const why = assumed && label === assumption ? ['In use now.', '']
+          : isPick ? ["Claude's pick.", meta.because ? ` ${asText(meta.because)}` : ''] : null;
         return el('button', {
           type: 'button',
-          class: `option${picked ? ' picked' : ''}${label === recommended ? ' recommended' : ''}`,
-          'aria-pressed': isMulti ? String(picked) : undefined,
+          class: `option${picked ? ' picked' : ''}${isPick ? ' recommended' : ''}`,
+          'aria-pressed': isMulti && isOffered ? String(picked) : undefined,
           disabled: busy,
-          'data-focus': named(`option/${label}`),
-          text: label,
-          onclick: () => {
-            if (!isMulti) {
-              answer(target, item, [label], draft.text.trim());
-              return;
-            }
-            draft.picks = picked ? draft.picks.filter(one => one !== label) : draft.picks.concat([label]);
-            render();
+          'data-focus': named(isOffered ? `option/${label}` : 'use'),
+          onclick: event => {
+            if (isMulti && isOffered) {
+              draft.picks = picked ? draft.picks.filter(one => one !== label) : draft.picks.concat([label]);
+              render();
+            } else if (isStray(event)) {
+              // Meant for the question before.
+            } else if (isOffered) answer(target, item, [label], draft.text.trim());
+            else answer(target, item, [], [recommended, draft.text.trim()].filter(Boolean).join('\n\n'));
           },
-        });
+        }, [
+          el('span', { class: 'number', 'aria-hidden': 'true', text: isMulti && isOffered ? (picked ? '✓' : '') : String(number + 1) }),
+          el('span', { class: 'label', text: label }),
+          why ? el('span', { class: 'why' }, [el('strong', { text: why[0] }), why[1]]) : null,
+        ]);
       })));
     }
-    // A pick that is one of the options is pressed there; one in Claude's own
-    // words is sent from here, with anything written under it.
-    if (recommended && !options.includes(recommended)) {
-      parts.push(el('div', { class: 'row' }, el('button', {
-        type: 'button', class: 'quiet', disabled: busy, 'data-focus': named('use'), text: 'Use what Claude would pick',
-        onclick: () => answer(target, item, [], [recommended, draft.text.trim()].filter(Boolean).join('\n\n')),
-      })));
-    }
-    parts.push(text);
-    parts.push(el('div', { class: 'row' }, [
+    parts.push(el('div', { class: 'own' }, [text,
       el('button', {
         type: 'button',
+        class: isMulti && options.length ? '' : 'quiet',
         disabled: busy,
         'data-focus': named('send'),
         text: isMulti && options.length ? 'Send' : 'Send answer',
-        onclick: () => {
+        onclick: event => {
+          if (isStray(event)) return;
           const words = draft.text.trim();
           const picks = isMulti ? draft.picks.slice() : [];
           if (!picks.length && !words) {
@@ -332,50 +264,34 @@ export function drawItem(target, item) {
       }),
     ]));
   } else if (item.kind === 'task') {
-    parts.push(text);
-    parts.push(el('div', { class: 'row' }, [
-      el('button', { type: 'button', disabled: busy, 'data-focus': named('done'), text: 'Done', onclick: () => respond(target, item, 'finish', { isDone: true, text: draft.text.trim() }) }),
-      el('button', { type: 'button', class: 'quiet', disabled: busy, 'data-focus': named('cannot'), text: "Can't do it", onclick: () => respond(target, item, 'finish', { isDone: false, text: draft.text.trim() }) }),
+    const finish = isDone => event => { if (!isStray(event)) give(target, item, 'finish', { isDone, text: draft.text.trim() }); };
+    parts.push(text, el('div', { class: 'row' }, [
+      el('button', { type: 'button', class: 'main', disabled: busy, 'data-focus': named('done'), text: 'It is done', onclick: finish(true) }),
+      el('button', { type: 'button', class: 'quiet', disabled: busy, 'data-focus': named('cannot'), text: "Can't do it", onclick: finish(false) }),
     ]));
   } else {
     parts.push(el('p', { class: 'muted', text: `This page doesn't know "${asText(item.kind)}" items. Its content:` }));
     parts.push(el('pre', { class: 'text', text: JSON.stringify(content, null, 2) }));
   }
 
-  const secondary = [
-    assumed ? el('button', {
-      type: 'button',
-      disabled: busy,
-      'data-focus': named('keep'),
-      text: 'Clear: keep what Claude went with',
-      onclick: () => respond(target, item, 'keep', {}),
-    }) : null,
-    el('button', {
-      type: 'button',
-      class: 'quiet',
-      disabled: busy,
-      'data-focus': named('discuss'),
-      text: "Let's discuss",
-      onclick: () => respond(target, item, 'discuss', assumed ? { asCorrection: true } : {}),
-    }),
-  ];
-  if (!assumed && (item.kind === 'question' || item.kind === 'task')) {
-    secondary.push(el('button', {
-      type: 'button',
-      class: 'quiet',
-      disabled: busy,
-      'data-focus': named('defer'),
-      text: deferred ? 'Bring back' : 'Defer',
-      onclick: () => respond(target, item, 'defer', { isDeferred: !deferred }),
-    }));
+  const also = (name, words, action, extra) => el('button', { type: 'button', class: 'soft', disabled: busy, 'data-focus': named(name), text: words,
+    onclick: event => { if (!isStray(event)) give(target, item, action, extra); } });
+  const canSetAside = !assumed && (item.kind === 'question' || item.kind === 'task');
+  parts.push(el('footer', { class: 'also' }, [
+    assumed ? also('keep', 'Keep what Claude chose', 'keep', {}) : null,
+    meta.group ? also('group', 'Send what I have', 'send', { group: asText(meta.group) }) : null,
+    also('discuss', 'Talk it over in Claude Code', 'discuss', assumed ? { asCorrection: true } : {}),
+    canSetAside ? also('defer', deferred ? 'Bring back' : 'Set aside', 'defer', { isDeferred: !deferred }) : null,
+    state.usesKeys && !isAlone ? el('span', { class: 'keys-hint', text: item.kind === 'question' && !form && !isElsewhere ? 'Numbers answer, J and K move' : 'J and K move' }) : null,
+  ]));
+  if (meta.group) {
+    parts.push(el('p', { class: 'muted', text: `Part of a group to answer together: ${asText(meta.group)}. Claude gets the answers once you have given them all, or press "Send what I have".` }));
   }
-  parts.push(el('div', { class: 'row' }, secondary));
 
-  const after = responseNote(state.latest.get(key));
+  const after = responseNote(waiting);
   if (after) parts.push(after);
   if (busy) parts.push(el('p', { class: 'muted', text: 'Sending…' }));
   const refusal = state.errors.get(key);
   if (refusal) parts.push(el('p', { class: 'note bad', role: 'alert', text: refusal }));
-
-  return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
+  return article(parts);
 }

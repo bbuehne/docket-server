@@ -16,7 +16,7 @@ pytest.importorskip('playwright')
 
 from playwright.sync_api import expect  # noqa: E402
 
-from test_browser import sign_in  # noqa: E402
+from test_browser import settings, sign_in  # noqa: E402
 from test_browser_files import both, Both, described, upload  # noqa: E402, F401
 from test_browser_templates import picture  # noqa: E402
 from test_browser_votes import answers, opened  # noqa: E402
@@ -75,7 +75,7 @@ def ask(both: Both, script: str, labels: tuple[str, ...] = ('Rust', 'Teal'), wit
 def reviewed(both: Both, page: Any) -> Any:  # noqa: F811
     page.set_default_timeout(8000)
     sign_in(page, both)
-    page.locator('.item-row').click()
+    page.locator('.item').wait_for()
     return opened(page, 'Open the page')
 
 
@@ -182,7 +182,7 @@ def test_what_was_done_in_it_outlasts_news_on_the_docket(both: Both, page: Any) 
     inside.get_by_role('button', name='Turn').click()
     tab.locator('.file').first.get_by_role('button', name='Choose this one').click()
     ask(both, script, title='Which colour now?', is_there=True, vote='one', comments=True)
-    expect(tab.get_by_text('Which colour now?').first).to_be_visible()
+    expect(tab.locator('.title', has_text='Which colour now?')).to_be_visible()
     expect(inside.locator('#out')).to_have_text('Turned 1')
 
 
@@ -216,7 +216,7 @@ def test_a_page_is_kept_used_again_and_changed(both: Both, page: Any, tmp_path: 
                  'content': {'options': [], 'files': {'digest': 'sha256-4mib', 'items': items, 'vote': 'one', **files}}}]}).raise_for_status()
 
     asked({'bundle': bundle, 'page': {'template': kept['id'], 'size': kept['size'], 'digest': kept['digest']}})
-    page.get_by_text('And the hall?').click()
+    page.locator('.item-row', has_text='And the hall?').click()
     tab = opened(page, 'Open the page')
     expect(tab.frame_locator('.made iframe').locator('#out')).to_have_text('First 2')
     expect(tab.locator('.file img')).to_have_count(0)
@@ -233,6 +233,7 @@ def test_a_page_is_kept_used_again_and_changed(both: Both, page: Any, tmp_path: 
     tab.get_by_text('Kept as the template').wait_for()
     tab.close()
 
+    settings(page)
     with page.context.expect_page() as made:
         page.get_by_role('link', name='See, keep or delete stored files').click()
     stored = made.value

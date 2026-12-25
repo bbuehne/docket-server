@@ -121,36 +121,43 @@ the other's; a test holds them to it. There is no build step.
 ## The docket page
 
 The server serves a page at `/docket` (and `/` leads there) for a phone or
-any browser: every session's items, newest first, each project with a
-colour of its own, and the list of what is held for review. It updates live,
-and can be added to a phone's home screen. It is titled **Docket**, for what
-it shows: Eponine only carries it.
+any browser: every session's questions and tasks, each project with a colour
+of its own, and what is held for review. It updates live, and can be added to
+a phone's home screen. It is titled **Docket**, for what it shows: Eponine
+only carries it.
 
-- **Compact rows.** Each item is one line with its id (searchable) and how
-  long it has waited, until
-  opened; open, it has the pane's controls: option buttons, a text box, a
-  task's steps with Done and Can't do it, Defer, Let's discuss, Send what I
-  have for a group.
-- **Order.** **Newest** lists every project's items together, latest first.
-  **By urgency** puts what blocks a session first, and **By project** keeps
-  each project's together. A group always stays together. The browser
-  remembers the choice.
+- **On a computer** it is a desk: what to show on the left, the queue beside
+  it, and the open question with its answers in the rest.
+- **On a phone** it shows one question at a time, on its project's colour, and
+  the next comes up when one is answered. **See all** is the whole list.
+- **The queue** is in sections by what waiting costs: Claude has stopped,
+  needs your review, holding some work up, from people, when you have a
+  minute. Below those: answers on their way, what Claude chose for itself
+  (folded until opened), and what was set aside. **Settings** can order it by
+  newest or by project instead. A group always stays together.
+- **What to show.** Everything, what has stopped Claude, questions, tasks, or
+  what comes from people, each with how many wait; one project; and a search,
+  which finds ids too. A project alone has an address, `/docket?project=...`,
+  and its sharing is a press away.
+- **Claude's pick** is marked among the options with its reason.
+- **Undo.** An answer is held for six seconds, and can be taken back until
+  then. It goes sooner if another is given or the page is left. If the
+  browser was stopped before it could go, the page says so at the next visit.
+  Votes, and letting go of many at once, go right away. Settings can switch
+  the wait off.
+- **Keys**, on a computer: a number picks that option, J and K move through
+  the queue. Settings can switch them off.
 - **Votes.** A question can ask for a vote on its files, a comment on each, or
   both. Nothing goes until **Send**; until then it is kept in that browser.
 - **Links and Copy.** A web address in an item is a link, shown in full. A
   command or path in backticks has a **Copy** button.
-- **Filters.** A slim strip stays pinned while scrolling: search, and All,
-  Questions or Tasks. **Filters** opens the rest: hide what Claude moved on
-  from (on by default), hide what's set aside, open every item, and one chip
-  per project. The button counts the filters that differ from the defaults.
-  The choices are remembered in the browser.
-- **A project's page.** A project's chip (or `/docket?project=...`) shows that
-  project alone, with its sharing.
-- **Moved-on items.** A question Claude moved on from shows what Claude went
-  with. An answer to it goes as a correction only after the person confirms;
-  **Clear** lets it go and keeps what Claude chose, and **Clear all moved-on**
-  does that for every one shown.
-- **Theme:** auto (the device's), dark or light.
+- **What Claude already chose.** Each shows what Claude went with. An answer to
+  it goes as a correction only after the person confirms; **Keep what Claude
+  chose** lets it go, and **Keep all of these** does that for every one shown.
+- **Theme:** auto (the device's), dark or light, in Settings. One question at a
+  time is on its project's colour in any theme.
+
+What a person chose to see is remembered in the browser.
 
 It signs in with a name and password. The browser then holds a client key of
 its own (`see` and `answer`) in an HttpOnly cookie for 30 days; signing out
@@ -260,7 +267,7 @@ Being in a team shows no one anyone else's sessions until a project is shared
 with the team. Teams are listed, and managed by their admins, on
 `/docket/keys`.
 
-**Sharing.** From a project's page (pick its chip under Filters), its owner
+**Sharing.** A project's owner (pick the project, then **Sharing**)
 shares it with a person or a team: to see, or to see and answer, and
 optionally with answers going straight through instead of waiting for the
 owner's OK. A shared project shows the owner's name in place of their machine

@@ -154,11 +154,12 @@ def test_the_switch_under_sharing_ends_it(asked: Asked, page: Any) -> None:
     dana = asked.as_person('dana')
     expect(dana.get_by_role('button', name='Add files')).to_be_visible()
     sign_in(page, asked.both)  # type: ignore[arg-type]
-    page.get_by_role('button', name='Filters').click()
     page.locator('#project-chips').get_by_role('button', name='shop').click()
+    page.get_by_role('button', name='Sharing').click()
     switch = page.get_by_label('dana may send files')
     expect(switch).to_be_checked()
     switch.uncheck()
+    page.locator('.item-row', has_text='What does the shop look like?').click()
     expect(page.get_by_text('nobody may send you any yet')).to_be_visible()
     dana.reload()
     expect(dana.get_by_text("hasn't let you send files yet")).to_be_visible()

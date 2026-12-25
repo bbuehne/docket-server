@@ -16,7 +16,7 @@ pytest.importorskip('playwright')
 from playwright.sync_api import expect  # noqa: E402
 
 from eponine.signing import asked_digest, verifies  # noqa: E402
-from test_browser import sign_in  # noqa: E402
+from test_browser import leave, note, sign_in  # noqa: E402
 from test_browser_files import both, Both, described, PNG, sound, upload  # noqa: E402, F401
 
 BUNDLE = 'v' * 32
@@ -67,7 +67,7 @@ def test_choosing_one_inside_the_question_reaches_the_session_signed(both: Both,
     expect(page.get_by_text('You chose Voice 2, 2 comments. Nothing is sent until you press Send.')).to_be_visible()
     assert answers(both, target) == []
     send.click()
-    page.get_by_text('You: Voice 2').wait_for()
+    note(page, 'You: Voice 2').wait_for()
     expect(send).to_have_count(0)
 
     [answer] = answers(both, target)
@@ -87,7 +87,7 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     docket = page
     page = opened(page, 'Open the 4 pictures to vote')
     expect(page).to_have_title('Which screens?')
-    expect(page.locator('#filters')).to_be_hidden()
+    expect(page.locator('#queue')).to_be_hidden()
     page.locator('.file', has_text='Title').get_by_role('button', name='Yes').click()
     page.locator('.file', has_text='Map').get_by_role('button', name='No', exact=True).click()
     page.get_by_label('Comment on Map').fill('Labels too small')
@@ -103,7 +103,7 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     page.reload()
     expect(page.get_by_text('1 yes, 1 no, 2 without a vote, 1 comment.')).to_be_visible()
 
-    expect(docket.locator('#filters')).to_be_visible()
+    expect(docket.locator('#queue')).to_be_visible()
     page.get_by_role('button', name='Send to Claude').click()
     page.get_by_text('Waiting for the session to take it').wait_for()
     [answer] = answers(both, target)
@@ -111,7 +111,7 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
                                       'About all of them: Nearly there')
     assert page.evaluate("JSON.parse(localStorage.getItem('docket.votes')).drafts") == []
     page.get_by_role('button', name='Back to the docket').click()
-    expect(page.locator('#filters')).to_be_visible()
+    expect(page.locator('#queue')).to_be_visible()
     expect(page.get_by_role('link', name='Open the 4 pictures')).to_be_visible()
     expect(page).not_to_have_title('Which screens?')
 
@@ -125,10 +125,10 @@ def test_a_link_opens_the_voting_page_and_back_does_not_return_to_it(both: Both,
     assert page.locator('.vote textarea').count() == 0, 'comments were not asked for'
     page.get_by_role('button', name='None', exact=True).click()
     page.get_by_role('button', name='Send to Claude').click()
-    page.get_by_text('You: None').wait_for()
+    note(page, 'You: None').wait_for()
     assert answers(both, target)[0]['body']['choices'] == ['None']
     page.get_by_role('button', name='Back to the docket').click()
-    expect(page.locator('#filters')).to_be_visible()
+    expect(page.locator('#queue')).to_be_visible()
     page.goto(f'{both.url}/docket?vote={target}/q99')
     page.get_by_text('This has been answered, or is no longer waiting.').wait_for()
 
@@ -141,7 +141,7 @@ def test_what_is_too_long_is_said_and_signing_out_keeps_nothing(both: Both, page
     page.get_by_label('Comment on Same').first.fill('x' * 4001)
     page.get_by_text('Too long to send').wait_for()
     expect(page.get_by_role('button', name='Send to Claude')).to_be_disabled()
-    page.get_by_role('button', name='Sign out').click()
+    leave(page, 'Sign out')
     page.get_by_text('Signed out.').wait_for()
     assert page.evaluate("localStorage.getItem('docket.votes')") is None
     assert page.locator('textarea').count() == 0
@@ -162,7 +162,6 @@ def test_voting_fits_a_phone(both: Both, page: Any, tmp_path: Path) -> None:  # 
     ask(both, ['Voice 1', 'Voice 2', 'Voice 3', 'A_very_long_unbroken_name_' * 4], vote='one', comments=True)
     page.set_viewport_size({'width': 360, 'height': 800})
     sign_in(page, both)
-    page.locator('.item-row').click()
     page.get_by_role('link', name='Open the 4 recordings to vote').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth') <= 360
     page.screenshot(path=str(tmp_path / 'list.png'), full_page=True)

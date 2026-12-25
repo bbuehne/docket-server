@@ -20,13 +20,23 @@ export const state = {
   cards: new Map(),     // "target/item" -> { signature, node }: cards kept across renders
   stream: null,         // the AbortController of the open event stream
   live: false,          // whether the stream is connected now
-  headFor: null,        // which project's banner is drawn, so a share being typed survives renders
+  headFor: null,        // which project's page is drawn, so a share being typed survives renders
+  held: null,           // the answer just given, until it goes: it can still be undone (given.js)
+  going: new Map(),     // "target/item" -> the answer being posted: no longer waiting, whatever the server has yet to say
+  notSent: null,        // "target/item" whose answer could not be sent, while something else is open
+  sequence: [],         // what waits for the person, by key, in the order it is listed
+  answered: 0,          // how many they have answered on this visit
+  cameUpAt: -1000,      // when the last question came up by itself
+  isWide: true,         // the desk, rather than one question at a time
+  usesKeys: true,       // whether the number keys answer
   view: {               // what the person chose to see; project comes from the address
-    project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false, openAll: false,
+    project: null, kind: 'all', search: '', hideMoved: true, hideDeferred: false,
+    open: null,         // the key of what is open to be read and answered
+    panel: null,        // 'settings' or 'project', in its place
+    isAll: false,       // on a phone: the whole list, rather than one
     vote: null,         // "target/item", or "s/<id>" for a stakeholder question, whose files have a page of their own
-    order: 'newest',    // or 'urgent', or 'project': under each project, in its sessions' own order
+    order: 'urgent',    // or 'newest', or 'project'
   },
-  opened: new Set(),    // "target/item" opened from its compact row
   linked: null,         // what a notification or link asked to see, until it is shown
 };
 
@@ -36,7 +46,7 @@ export function forget() {
   if (state.stream) state.stream.abort();
   state.stream = null;
   state.live = false;
-  for (const kept of [state.targets, state.latest, state.drafts, state.busy, state.errors, state.cards, state.opened,
+  for (const kept of [state.targets, state.latest, state.drafts, state.busy, state.going, state.errors, state.cards,
     state.stakeholderDrafts, state.stakeholderCards, state.stakeholderBusy, state.stakeholderErrors]) {
     kept.clear();
   }
@@ -45,7 +55,11 @@ export function forget() {
   state.whom = null;
   state.decidedOpen = false;
   state.headFor = null;
-  state.view.search = '';
+  state.held = null;
+  state.notSent = null;
+  state.sequence = [];
+  state.answered = 0;
+  Object.assign(state.view, { search: '', open: null, panel: null, isAll: false });
 }
 
 export const keyOf = (target, item) => `${target}/${item}`;

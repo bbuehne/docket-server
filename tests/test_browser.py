@@ -101,7 +101,33 @@ def question(item_id: str = 'q1', title: str = 'Tabs or spaces?') -> dict:
             'content': {'options': ['Tabs', 'Spaces']}, 'meta': {}}
 
 
+def option(page, label: str):
+    return page.locator('.option', has_text=label)
+
+
+def note(page, words: str):
+    """What an open item says of the answer it was given."""
+    return page.locator('.note', has_text=words)
+
+
+def settings(page) -> None:
+    page.get_by_role('button', name='Settings').click()
+
+
+def leave(page, words: str = 'Sign out') -> None:
+    page.locator('#open-settings:visible, #forget:visible').first.wait_for()
+    if not page.locator('#forget').is_visible():
+        settings(page)
+    page.get_by_role('button', name=words).click()
+
+
+def at_once(page) -> None:
+    """Answers go at once, not after the seconds in which they can be undone."""
+    page.context.add_init_script("localStorage.setItem('docket.undo', 'no')")
+
+
 def sign_in(page, live: Live, where: str = '/docket') -> None:
+    at_once(page)
     page.goto(live.url + where)
     page.get_by_label('Name', exact=True).fill('barry')
     page.get_by_label('Password', exact=True).fill(PASSWORD)
@@ -118,8 +144,8 @@ def test_a_person_signs_in_answers_and_the_session_gets_a_signed_answer(page, li
 
     sign_in(page, live)
     page.locator('.item-row', has_text='Tabs or spaces?').click()
-    page.get_by_role('button', name='Spaces').click()
-    page.get_by_text('You: Spaces').wait_for()
+    option(page, 'Spaces').click()
+    note(page, 'You: Spaces').wait_for()
 
     answer = take(live, target)[0]
     assert answer['body']['choices'] == ['Spaces']
@@ -131,7 +157,7 @@ def test_a_person_signs_in_answers_and_the_session_gets_a_signed_answer(page, li
 
 def test_signing_out_ends_this_browsers_key(page, live: Live) -> None:
     sign_in(page, live)
-    page.get_by_role('button', name='Sign out').click()
+    leave(page, 'Sign out')
     page.get_by_text('Signed out.').wait_for()
     page.reload()
     page.get_by_role('heading', name='Sign in', exact=True).wait_for()
@@ -188,18 +214,17 @@ def test_one_answer_at_a_time_and_the_header_says_whose_docket(page, live: Live)
     sign_in(page, live)
     page.get_by_text(f"barry · 127.0.0.1:{live.url.rsplit(':', 1)[1]}").wait_for()
     page.locator('.item-row', has_text='Tabs or spaces?').click()
-    page.get_by_role('button', name='Spaces').click()
-    page.get_by_text('You: Spaces').wait_for()
+    option(page, 'Spaces').click()
+    note(page, 'You: Spaces').wait_for()
     # Sent and waiting for the session: no second answer is offered...
-    assert page.get_by_role('button', name='Tabs').count() == 0
+    assert option(page, 'Tabs').count() == 0
     # ...even after a reload, when only the server knows an answer is on its way.
     page.reload()
     # After a reload it is a compact row again, marked as answered.
-    row = page.locator('.item-row', has_text='Tabs or spaces?')
-    row.get_by_text('answered').wait_for()
-    row.click()
+    page.get_by_role('heading', name='On its way to Claude').wait_for()
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
     page.get_by_text('Waiting for the session').wait_for()
-    assert page.get_by_role('button', name='Tabs').count() == 0
+    assert option(page, 'Tabs').count() == 0
     assert len(take(live, target)) == 1
 
 
@@ -207,8 +232,8 @@ def test_an_answer_held_until_its_device_is_trusted_says_so_and_can_be_withdrawn
     target = queue(live, question())
     sign_in(page, live)
     page.locator('.item-row', has_text='Tabs or spaces?').click()
-    page.get_by_role('button', name='Spaces').click()
-    page.get_by_text('You: Spaces').wait_for()
+    option(page, 'Spaces').click()
+    note(page, 'You: Spaces').wait_for()
     [given] = take(live, target)
     with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
         http.post(f"/v1/targets/{target}/responses/{given['id']}/outcome",
@@ -217,51 +242,47 @@ def test_an_answer_held_until_its_device_is_trusted_says_so_and_can_be_withdrawn
     assert given['signature']['key'] in page.get_by_text('Waiting for you to trust').inner_text()
     page.get_by_role('button', name='Withdraw this answer').click()
     # Withdrawn: the item can be answered again.
-    page.get_by_role('button', name='Tabs').wait_for()
+    option(page, 'Tabs').wait_for()
 
 
 def test_what_became_of_an_answer_while_the_page_was_away_is_learned_on_its_return(page, live: Live) -> None:
     target = queue(live, question())
     sign_in(page, live)
     page.locator('.item-row', has_text='Tabs or spaces?').click()
-    page.get_by_role('button', name='Spaces').click()
-    page.get_by_text('With the session').or_(page.get_by_text('You: Spaces')).first.wait_for()
+    option(page, 'Spaces').click()
+    note(page, 'With the session').or_(note(page, 'You: Spaces')).first.wait_for()
     [given] = take(live, target)
-    page.get_by_text('With the session').wait_for()
+    note(page, 'With the session').wait_for()
     live.server.config.app.state.hub.read_again(live.store.person_by_name('barry')['id'])
     page.get_by_text('Reconnecting').wait_for()
     with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
         http.post(f"/v1/targets/{target}/responses/{given['id']}/outcome", json={'accepted': True}).raise_for_status()
     page.get_by_text('Live', exact=True).wait_for()
-    page.get_by_role('button', name='Tabs').wait_for()
-    assert page.get_by_text('With the session').count() == 0
+    option(page, 'Tabs').wait_for()
+    assert note(page, 'With the session').count() == 0
 
 
 def test_clearing_what_claude_moved_on_from(page, live: Live) -> None:
     target = queue(live, {**question('q1', 'Use tabs?'), 'status': 'assumed', 'meta': {'assumption': 'Spaces'}},
                    {**question('q2', 'Port?'), 'status': 'assumed', 'meta': {'assumption': '7390'}}, question('q3', 'Open one'))
     sign_in(page, live)
-    # Moved-on items are hidden by default; the switch says how many.
-    page.get_by_text('Open one').wait_for()
+    # What Claude chose is folded away at first; its heading says how many.
+    page.locator('.item-row', has_text='Open one').wait_for()
     assert page.locator('.item-row', has_text='Use tabs?').count() == 0
-    # The filters are a slim strip until opened; hiding moved-on is the
-    # default, so the button counts nothing.
-    assert page.get_by_role('button', name='Clear all moved-on (2)').is_hidden()
-    filters = page.get_by_role('button', name='Filters', exact=False)
-    assert filters.inner_text() == 'Filters ▾' and filters.get_attribute('aria-expanded') == 'false'
-    filters.click()
-    assert filters.get_attribute('aria-expanded') == 'true'
+    fold = page.get_by_role('button', name='Claude already chose (2)')
+    assert fold.get_attribute('aria-expanded') == 'false'
+    assert page.get_by_role('button', name='Keep all of these').count() == 0
+    fold.click()
+    assert fold.get_attribute('aria-expanded') == 'true'
+    expect(page.locator('.item-row', has_text='Use tabs?')).to_contain_text('Went with: Spaces')
+    # The browser remembers that it was opened.
+    page.reload()
+    page.locator('.item-row', has_text='Use tabs?').wait_for()
     page.once('dialog', lambda dialog: dialog.accept())
-    page.get_by_role('button', name='Clear all moved-on (2)').click()
-    page.get_by_role('button', name='Clear all moved-on').wait_for(state='hidden')
+    page.get_by_role('button', name='Keep all of these (2)').click()
+    page.get_by_role('button', name='Keep all of these').wait_for(state='hidden')
     sent = sorted((one['item'], one['action']) for one in take(live, target))
     assert sent == [('q1', 'keep'), ('q2', 'keep')]
-    # A filter that differs from the defaults is counted, and Escape closes.
-    page.get_by_label('Hide set aside').check()
-    assert filters.inner_text() == 'Filters (1) ▴'
-    page.keyboard.press('Escape')
-    assert filters.inner_text() == 'Filters (1) ▾'
-    assert page.get_by_label('Hide set aside').is_hidden()
 
 
 def test_each_item_shows_its_id_and_search_finds_it(page, live: Live) -> None:
@@ -274,18 +295,22 @@ def test_each_item_shows_its_id_and_search_finds_it(page, live: Live) -> None:
     assert page.locator('.item-row .item-id').all_inner_texts() == ['q79']
 
 
-def test_collapse_folds_the_card_and_sends_nothing(page, live: Live) -> None:
-    target = queue(live, question('q1', 'Tabs or spaces?'))
+def test_looking_at_another_question_sends_nothing(page, live: Live) -> None:
+    target = queue(live, question('q1', 'Tabs or spaces?'), question('q2', 'Which port?'))
     sign_in(page, live)
     page.locator('.item-row', has_text='Tabs or spaces?').click()
-    page.get_by_role('button', name='Collapse to one line (nothing is sent)').click()
-    page.locator('.item-row', has_text='Tabs or spaces?').wait_for()
+    page.get_by_label('Your answer').fill('Half a thought')
+    page.locator('.item-row', has_text='Which port?').click()
+    expect(page.locator('.item .title')).to_have_text('Which port?')
+    page.locator('.item-row', has_text='Tabs or spaces?').click()
+    expect(page.get_by_label('Your answer')).to_have_value('Half a thought')
     assert take(live, target) == []
 
 
 def test_the_theme_switch_changes_the_colours_and_is_remembered(page, live: Live) -> None:
     sign_in(page, live)
     page.get_by_text('Nothing waits for you.').wait_for()
+    settings(page)
     background = lambda: page.evaluate('getComputedStyle(document.body).backgroundColor')  # noqa: E731
     page.emulate_media(color_scheme='light')
     assert page.get_by_role('button', name='Theme: auto').is_visible()
@@ -293,8 +318,9 @@ def test_the_theme_switch_changes_the_colours_and_is_remembered(page, live: Live
     page.get_by_role('button', name='Theme: auto').click()
     assert page.locator('html').get_attribute('data-theme') == 'dark'
     dark = background()
-    assert dark != light and dark == 'rgb(21, 23, 26)'
+    assert dark != light and dark == 'rgb(24, 30, 40)'
     page.reload()
+    settings(page)
     page.get_by_role('button', name='Theme: dark').wait_for()
     assert background() == dark, 'kept on this device'
     page.get_by_role('button', name='Theme: dark').click()
@@ -307,8 +333,8 @@ def test_sharing_a_project_from_its_page(page, live: Live) -> None:
     live.store.set_password(live.store.add_person('dana'), PASSWORD + ' 2')
     queue(live, question('q1', 'Tabs or spaces?'))
     sign_in(page, live)
-    page.get_by_role('button', name='Filters', exact=False).click()
-    page.locator('.project-chip').nth(1).click()  # the one project, after 'All projects'
+    page.locator('.project-chip').first.click()
+    page.locator('#about-project').get_by_role('button').click()
     page.get_by_text('Not shared with anyone.').wait_for()
     page.get_by_label('Person').fill('dana')
     page.get_by_label('Can answer').check()
@@ -323,8 +349,8 @@ def test_sharing_a_project_from_its_page(page, live: Live) -> None:
     page.get_by_label('Name', exact=True).fill('dana')
     page.get_by_label('Password', exact=True).fill(PASSWORD + ' 2')
     page.get_by_role('button', name='Sign in').click()
-    page.get_by_role('button', name='Filters', exact=False).click()
-    page.locator('.project-chip').nth(1).click()
+    page.locator('.project-chip').first.click()
+    page.locator('#about-project').get_by_role('button').click()
     page.get_by_text('Shared with you by barry: you can answer').wait_for()
     page.get_by_role('button', name='Mute notifications').click()
     page.get_by_role('button', name='Unmute notifications').wait_for()
@@ -366,7 +392,8 @@ def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None
     assert asked['state'] == 'draft'
 
     sign_in(page, live)
-    page.get_by_role('heading', name='Stakeholder questions').wait_for()
+    page.get_by_role('heading', name='From people').wait_for()
+    page.locator('.item-row', has_text='Should prices round').click()
     page.get_by_label('Question', exact=True).fill('Should prices round to 5 credits?')
     page.get_by_role('button', name='Send to stakeholders').click()
     page.get_by_text('No answers yet.').wait_for()
@@ -376,7 +403,7 @@ def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None
     page.get_by_label('Name', exact=True).fill('dana')
     page.get_by_label('Password', exact=True).fill(PASSWORD + ' 2')
     page.get_by_role('button', name='Sign in').click()
-    page.get_by_text('Should prices round to 5 credits?').wait_for()
+    page.locator('.item-row', has_text='Should prices round to 5 credits?').wait_for()
     assert page.get_by_text('Tabs or spaces?').count() == 0, "a stakeholder sees nothing else of the project"
     page.get_by_role('button', name='No', exact=True).click()
     page.get_by_label('Your answer, in words').fill('Players like exact numbers.')
@@ -385,9 +412,10 @@ def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None
 
     page.context.clear_cookies()
     sign_in(page, live)
+    page.locator('.item-row', has_text='Should prices round').click()
     page.get_by_text('dana: No: Players like exact numbers.').wait_for()
     page.get_by_role('button', name='Accept this').click()
-    page.get_by_text('Decided (1)').wait_for()
+    page.get_by_role('button', name='Decided (1)').wait_for()
     with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
         [told] = http.get(f'/v1/targets/{target}/responses', params={'wait': 0}).json()['decisions']
     assert told['decision'] == 'No: Players like exact numbers.' and told['answeredBy'] == 'dana'
@@ -397,8 +425,8 @@ def test_a_projects_discord_channel_is_set_on_its_page_and_never_shown_back(page
     hook = 'https://discord.com/api/webhooks/123456789012345678/' + 'a' * 68
     queue(live, question('q1', 'Tabs or spaces?'))
     sign_in(page, live)
-    page.get_by_role('button', name='Filters', exact=False).click()
-    page.locator('.project-chip').nth(1).click()
+    page.locator('.project-chip').first.click()
+    page.locator('#about-project').get_by_role('button').click()
     page.get_by_text('paste its webhook').wait_for()
     page.get_by_label('Discord channel webhook').fill('https://example.com/not-discord')
     page.get_by_role('button', name='Save', exact=True).click()
@@ -420,14 +448,14 @@ def test_signing_out_leaves_nothing_of_the_person_on_screen(page, live: Live) ->
         http.post(f'/v1/targets/{target}/stakeholder-questions', json={'title': 'A private plan'}).raise_for_status()
     sign_in(page, live)
     page.get_by_text('A private plan').first.wait_for()
-    page.get_by_role('button', name='Filters', exact=False).click()
-    page.locator('.project-chip').nth(1).click()
+    page.locator('.project-chip').first.click()
+    page.locator('#about-project').get_by_role('button').click()
     page.get_by_text('paste its webhook').wait_for()
     # Something missing is left out, not written as the word "null".
     assert 'null' not in page.locator('main').inner_text()
-    page.get_by_role('button', name='Sign out').click()
+    leave(page, 'Sign out')
     page.get_by_text('Signed out').first.wait_for()
-    for section in ('#stakeholder', '#filters', '#project-head', '#review', '#sessions'):
+    for section in ('#rail', '#queue', '#project-head', '#reading', '#settings', '#toast'):
         assert page.locator(section).inner_text().strip() == '' or page.locator(section).is_hidden(), section
     assert 'A private' not in page.content()
 
@@ -438,11 +466,11 @@ def test_an_answer_given_at_once_waits_to_be_signed(page, live: Live) -> None:
     target = queue(live, question())
     sign_in(page, live)
     page.locator('.item-row', has_text='Tabs or spaces?').click()
-    page.get_by_role('button', name='Spaces').click()
+    option(page, 'Spaces').click()
     page.wait_for_timeout(500)
     assert held and take(live, target) == [], 'not sent unsigned while the key is on its way'
     held[0].continue_()
-    page.get_by_text('You: Spaces').wait_for()
+    note(page, 'You: Spaces').wait_for()
     [given] = take(live, target)
     assert given['signature'] is not None
 
@@ -455,14 +483,14 @@ def test_a_server_that_goes_away_and_comes_back(page, live: Live) -> None:
 
     live.stop()
     page.get_by_text('Reconnecting in').wait_for()
-    page.get_by_role('button', name='Spaces').click()
+    option(page, 'Spaces').click()
     page.get_by_text("The server can't be reached just now.").wait_for()
-    assert page.get_by_role('button', name='Spaces').is_enabled(), 'it can be tried again'
+    assert option(page, 'Spaces').is_enabled(), 'it can be tried again'
 
     live.start()
     page.get_by_text('Live', exact=True).wait_for()
-    page.get_by_role('button', name='Spaces').click()
-    page.get_by_text('You: Spaces').wait_for()
+    option(page, 'Spaces').click()
+    note(page, 'You: Spaces').wait_for()
     [given] = take(live, target)
     assert given['body']['choices'] == ['Spaces'], 'sent once'
 
@@ -502,11 +530,11 @@ def test_a_link_to_an_item_opens_it_past_the_filters(page, live: Live) -> None:
     sign_in(page, live)
     page.locator('.item-row', has_text='Question number 1').first.wait_for()
     # An open page is told by the service worker which one a click was about.
-    page.get_by_role('button', name='Questions', exact=True).click()
+    page.get_by_role('button', name='Questions').click()
     page.evaluate("""hash => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: hash } }))""",
                   f'#i/{target}/t1')
     task = page.locator(f'[data-key="{target}/t1"]')
-    task.get_by_role('button', name='Done').wait_for()
+    task.get_by_role('button', name='It is done').wait_for()
     expect(task).to_be_in_viewport()
     # A page opened by the click has it in its address.
     page.goto('about:blank')
@@ -525,6 +553,7 @@ def test_docket_and_eponines_own_pages_each_say_what_they_are(page, live: Live) 
     page.locator('.item-row').first.wait_for()
     expect(page.locator('h1')).to_have_text('Docket')
     expect(page).to_have_title(re.compile('^Docket · barry'))
+    settings(page)
     page.get_by_role('link', name='Keys').click()
     page.get_by_role('heading', name='Your keys').wait_for()
     expect(page.locator('h1')).to_have_text('Eponine')
@@ -536,7 +565,7 @@ def test_docket_and_eponines_own_pages_each_say_what_they_are(page, live: Live) 
     # Signing out of either leaves nothing of the person's there.
     page.goto(live.url + '/docket/keys')
     page.locator('.key-row').first.wait_for()
-    page.get_by_role('button', name='Sign out').click()
+    leave(page, 'Sign out')
     page.get_by_text('Signed out').first.wait_for()
     assert page.locator('.key-row').count() == 0 and page.locator('#keys').is_hidden()
     # A 401 is how the page learns nobody is signed in: the browser logs it.
@@ -563,10 +592,10 @@ def test_each_row_says_how_long_it_has_waited(page, live: Live) -> None:
     expect(waited('Asked 10:00.')).to_have_text('12m')
     # On a phone nothing runs off the side.
     page.set_viewport_size({'width': 375, 'height': 800})
+    page.locator('body[data-size="phone"]').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth') <= 375
-    for name in ('All', 'Questions', 'Tasks'):
-        box = page.locator('.segmented').get_by_role('button', name=name, exact=True).bounding_box()
-        assert box and box['height'] < 50, f'{name} is on one line'
+    page.get_by_role('button', name='See all').click()
+    assert page.evaluate('document.documentElement.scrollWidth') <= 375
     page.goto(live.url + '/docket/keys')
     page.locator('.key-row').first.wait_for()
     assert page.evaluate('document.documentElement.scrollWidth') <= 375

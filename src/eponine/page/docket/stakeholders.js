@@ -1,8 +1,8 @@
 import { call, connected, session } from '../shared/api.js';
-import { $, agoNode, asText, el, fill } from '../shared/dom.js';
-import { drawFiles, filesOf } from './files.js';
+import { agoNode, asText, el, fill } from '../shared/dom.js';
+import { countWords, drawFiles, filesOf } from './files.js';
 import { besideOwn, chose, tally } from './gathered.js';
-import { aroundPlace, drawReviewed, isReviewing, nameTab, reviewLink } from './review.js';
+import { aroundPlace, drawReviewed, isReviewing, reviewLink } from './review.js';
 import { render, state } from './state.js';
 import { drawAdding, drawSentIn } from './uploads.js';
 import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
@@ -26,42 +26,21 @@ export async function loadStakeholder(draw) {
   loadWhom();
 }
 
-function stakeholderInView(question) {
-  const view = state.view;
-  if (!view.project || !question.mine) return true;
-  return `${asText(question.machine)}\u0001${asText(question.root)}`.toLowerCase() === view.project.toLowerCase();
-}
-
-export function drawStakeholder() {
+// Lets go of what was kept for questions that are no longer there.
+export function tidyStakeholder() {
   const known = state.stakeholder.filter(one => one.state !== 'withdrawn');
   for (const kept of [state.stakeholderCards, state.stakeholderDrafts, state.stakeholderErrors]) {
     for (const id of kept.keys()) if (!known.some(one => one.id === id)) kept.delete(id);
   }
-  const shown = known.filter(stakeholderInView);
-  const open = shown.filter(one => one.state !== 'decided');
-  const decided = shown.filter(one => one.state === 'decided');
-  $('stakeholder').hidden = shown.length === 0;
-  // On a question's own page its card is there, and only there.
-  if (state.view.vote) {
-    fill($('stakeholder-list'));
-    return;
-  }
-  fill($('stakeholder-list'),
-    ...open.map(card),
-    decided.length ? el('details', { open: state.decidedOpen, ontoggle: event => { state.decidedOpen = event.target.open; } }, [
-      el('summary', { text: `Decided (${decided.length})`, 'data-focus': 'decided' }), ...decided.map(card)]) : null,
-  );
 }
 
-// One question on a page of its own: /docket?vote=s/<id>.
-export function drawStakeholderAlone(id) {
-  const question = state.stakeholder.find(one => one.id === id && one.state !== 'withdrawn');
-  nameTab(question);
-  return [
-    el('button', { type: 'button', class: 'quiet', text: '‹ Back to the docket', 'data-focus': 'voting/back',
-      onclick: () => { openVoting(null); render(); } }),
-    question ? card(question) : el('p', { class: 'empty', text: 'This question was withdrawn, or is not yours to see.' }),
-  ];
+// What the list says of one, beside its title.
+export function questionNote(question) {
+  if (question.state === 'decided') return `Decided: ${asText(question.decision)}`;
+  if (question.state === 'draft') return 'Not sent yet';
+  if (!question.mine) return question.answers.length ? 'You answered. You can still change it' : `${asText(question.owner)} asks you`;
+  const files = question.uploads.length;
+  return [`${question.answers.length} of ${question.to.length} answered`, files ? countWords(files) : null].filter(Boolean).join(', ');
 }
 
 // A question drawn as any other with files is: the same page, votes and players.
@@ -100,10 +79,10 @@ function drawTheFiles(question, beside, isOpen) {
 
 // A question is drawn again only when it changed, so what is being written
 // under one stays as it is while others come and go.
-function card(question) {
+export function drawQuestion(question, color = 0) {
   const { id } = question;
   const draft = state.stakeholderDrafts.get(id);
-  const signature = JSON.stringify([question, state.stakeholderBusy.has(id), state.stakeholderErrors.get(id) || null,
+  const signature = JSON.stringify([question, color, state.stakeholderBusy.has(id), state.stakeholderErrors.get(id) || null,
     draft && draft.choice !== undefined ? [draft.choice] : null, state.view.vote === `s/${id}`,
     question.state === 'draft' && question.mine ? stakeholdersOf(question) : null]);
   const kept = state.stakeholderCards.get(id);
@@ -112,7 +91,7 @@ function card(question) {
     : question.mine ? drawOwnQuestion(question) : drawTheirQuestion(question);
   const error = state.stakeholderErrors.get(id);
   const node = aroundPlace(el('article', { class: 'held stakeholder-q', id: sq(question), 'data-key': sq(question), tabindex: '-1' }, [
-    ...stakeholderHead(question),
+    ...stakeholderHead(question, color),
     ...inside,
     error ? el('p', { class: 'note bad', role: 'alert', text: error }) : null,
   ]));
@@ -147,15 +126,14 @@ function button(question, name, props) {
     'data-focus': `${sq(question)}/${name}`, ...props });
 }
 
-function stakeholderHead(question) {
-  const facts = question.mine
-    ? [question.project, question.state === 'draft' ? 'draft: not sent' : `for ${question.to.join(', ') || 'no one yet'}`]
-    : [`${asText(question.project)}, from ${asText(question.owner)}`];
-  return [
-    el('p', { class: 'title' }, [el('span', { class: 'item-id', text: sq(question) }), asText(question.title)]),
-    el('p', { class: 'muted' }, [facts.filter(Boolean).join(' · '), ' · ', agoNode(question.sentAt || question.createdAt)]),
-    question.context ? el('p', { class: 'text', text: asText(question.context) }) : null,
-  ];
+function stakeholderHead(question, color) {
+  const from = el('p', { class: `from pc-${color}` }, [
+    el('span', { class: 'where-from', text: asText(question.project) }), el('span', { class: 'item-id', text: sq(question) }),
+    el('span', { text: !question.mine ? `from ${asText(question.owner)}` : question.state === 'draft' ? 'draft: not sent' : `for ${question.to.join(', ') || 'no one yet'}` }),
+    agoNode(question.sentAt || question.createdAt)]);
+  return [from, el('h2', { class: 'title', text: asText(question.title) }),
+    // A draft has it in a box, to be changed.
+    question.context && !(question.mine && question.state === 'draft') ? el('p', { class: 'text', text: asText(question.context) }) : null];
 }
 
 // One at a time under each question: pressing twice sends once.

@@ -81,7 +81,7 @@ Backups of Eponine do not include the files.
 An upload nobody finishes goes after 24 hours. Each number is a setting; a
 change applies to files put there afterwards.
 
-**Files**, at the bottom of the docket page, leads to everything a person has stored:
+**Files**, in the docket page's settings, leads to everything a person has stored:
 why each is kept and when it goes. There they can keep it longer, ask to be told
 before it goes, or delete it at once.
 

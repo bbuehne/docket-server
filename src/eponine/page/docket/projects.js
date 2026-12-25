@@ -1,6 +1,6 @@
-import { $, asText, el } from '../shared/dom.js';
-import { optionLabel } from './items.js';
+import { asText, el } from '../shared/dom.js';
 import { render, state } from './state.js';
+import { optionLabel } from './words.js';
 
 export function projectOf(target) {
   const root = asText(target.project || target.repoRoot || target.root);
@@ -56,40 +56,32 @@ export function assignColors(projects) {
 
 export const colorOf = key => colorByKey.get(key) ?? hashOf(key) % COLORS;
 
-export function projectPill(project) {
-  return el('span', { class: `project-pill pc-${colorOf(project.key)}`, title: project.root, text: project.label || project.name });
+// Whose something is, above it: its project, its session where the project has
+// several or it ended, its id, and what else is given.
+export function fromLine(project, target, id, more) {
+  const sessions = target ? [...state.targets.values()].filter(one => (one.items || []).length && projectOf(one).key === project.key) : [];
+  const words = [project.label || project.name, sessions.length > 1 ? asText(target.name || target.id) : null, target && target.endedAt ? 'ended' : null];
+  return el('p', { class: `from pc-${colorOf(project.key)}` }, [
+    el('span', { class: 'where-from', title: project.root, text: words.filter(Boolean).join(' · ') }), el('span', { class: 'item-id', text: asText(id) }), ...more]);
 }
 
 export const isMovedOn = item => item.status === 'assumed';
 export const isDeferred = item => (item.meta || {}).isDeferred === true;
 
-function searchable(target, item) {
+// What a search looks through.
+export function itemText(target, item) {
   const content = item.content || {};
   const meta = item.meta || {};
   const options = (Array.isArray(content.options) ? content.options : []).map(optionLabel);
   const steps = (Array.isArray(content.steps) ? content.steps : []).map(asText);
   return [item.id, item.title, content.context, content.check, meta.recommend, meta.assumption, meta.blocks, meta.group,
-    target.name, projectOf(target).name, ...options, ...steps].map(asText).join('\n').toLowerCase();
-}
-
-// `isAnyMoved` leaves out the switch that hides what Claude moved on from.
-export function passes(target, item, isAnyMoved = false) {
-  const view = state.view;
-  if (view.kind !== 'all' && item.kind !== view.kind) return false;
-  if (view.hideMoved && !isAnyMoved && isMovedOn(item)) return false;
-  if (view.hideDeferred && isDeferred(item)) return false;
-  const words = view.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length) {
-    const text = searchable(target, item);
-    if (!words.every(word => text.includes(word))) return false;
-  }
-  return true;
+    target.name, projectOf(target).name, ...options, ...steps].map(asText).join('\n');
 }
 
 // A project's own page is an address, so it can be bookmarked and shared:
 // /docket?project=<machine>|<folder>.
 export function showProject(key) {
-  state.view.project = key;
+  Object.assign(state.view, { project: key, open: null, panel: null });
   const address = new URL(location.href);
   if (key) address.searchParams.set('project', key.replace('\u0001', '|'));
   else address.searchParams.delete('project');
@@ -106,9 +98,9 @@ export function readProjectFromAddress() {
 const VIEW_STORE = 'docket.view';
 
 export function saveView() {
-  const { kind, hideMoved, hideDeferred, openAll, order } = state.view;
+  const { kind, hideMoved, hideDeferred, order } = state.view;
   try {
-    localStorage.setItem(VIEW_STORE, JSON.stringify({ kind, hideMoved, hideDeferred, openAll, order }));
+    localStorage.setItem(VIEW_STORE, JSON.stringify({ kind, hideMoved, hideDeferred, sort: order }));
   } catch {
     // Kept for this visit only.
   }
@@ -117,15 +109,11 @@ export function saveView() {
 export function loadView() {
   try {
     const kept = JSON.parse(localStorage.getItem(VIEW_STORE) || '{}');
-    if (['all', 'question', 'task'].includes(kept.kind)) state.view.kind = kept.kind;
+    if (['all', 'stopped', 'question', 'task', 'people'].includes(kept.kind)) state.view.kind = kept.kind;
     if (typeof kept.hideMoved === 'boolean') state.view.hideMoved = kept.hideMoved;
     if (typeof kept.hideDeferred === 'boolean') state.view.hideDeferred = kept.hideDeferred;
-    if (typeof kept.openAll === 'boolean') state.view.openAll = kept.openAll;
-    if (['newest', 'urgent', 'project'].includes(kept.order)) state.view.order = kept.order;
+    if (['newest', 'urgent', 'project'].includes(kept.sort)) state.view.order = kept.sort;
   } catch {
     // Defaults, then.
   }
-  $('hide-moved').checked = state.view.hideMoved;
-  $('hide-deferred').checked = state.view.hideDeferred;
-  $('open-all').checked = state.view.openAll;
 }

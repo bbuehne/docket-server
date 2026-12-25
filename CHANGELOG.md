@@ -19,9 +19,21 @@ version running, and `formats`, which changes whenever a message does.
 - A response carries the title of what it answers.
 - A session is told how many stakeholder questions of its project wait for their
   owner to send them (`drafts`).
-
 - A draft of a stakeholder question says who it would go to, or that its project
   has no stakeholders yet, and one can be added right there.
+- An answer given on the docket page can be undone for six seconds before it
+  goes. Settings can switch that off.
+- On a computer the docket page can be used from the keyboard: a number picks
+  that option, J and K move through the queue.
+
+### Changed
+
+- The docket page is new. On a computer it is a desk: what to show, the queue,
+  and the open question side by side. On a phone it is one question at a time,
+  on its project's colour, with the whole list a press away. The queue is in
+  sections by what waiting costs, and Claude's own pick is marked among the
+  options with its reason. Theme, order, notifications, stored files, keys and
+  signing out are under Settings. Nothing changes for sessions or other clients.
 
 ### Fixed
 

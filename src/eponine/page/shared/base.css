@@ -2,16 +2,21 @@
 
 :root {
   color-scheme: light dark;
-  --bg: #f6f6f4;
+  --bg: #f3f6f9;
+  --rail: #e6ebf1;
   --card: #ffffff;
-  --text: #1d1f23;
-  --muted: #5d636d;
-  --line: #d9dbe0;
-  --accent: #2d5fd3;
+  --field: #ffffff;
+  --text: #121821;
+  --muted: #4b5767;
+  --line: #dde3ea;
+  --edge: #8a96a5;
+  --accent: #1f4fd8;
   --accent-text: #ffffff;
-  --warn: #a35a00;
+  --pick: #eef3ff;
+  --soft: #edf1f5;
+  --warn: #8a4b00;
   --bad: #b3261e;
-  --good: #1e7a3a;
+  --good: #1e6b38;
   --held: #fff4df;
 }
 
@@ -19,32 +24,42 @@
    they chose dark. data-theme on <html> is the page's own switch. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #15171a;
-    --card: #1f2226;
-    --text: #e7e9ec;
-    --muted: #9aa1ab;
-    --line: #353a41;
-    --accent: #7aa2ff;
-    --accent-text: #0d1020;
-    --warn: #f0a845;
-    --bad: #ff8a80;
-    --good: #6fcf8a;
-    --held: #2e2716;
+    --bg: #11161e;
+    --rail: #0c1016;
+    --card: #181e28;
+    --field: #11161e;
+    --text: #e8ecf2;
+    --muted: #a6b1c0;
+    --line: #2c3544;
+    --edge: #65738a;
+    --accent: #8fb0ff;
+    --accent-text: #0b1328;
+    --pick: #1d2a47;
+    --soft: #262f3d;
+    --warn: #f2b45e;
+    --bad: #ff968d;
+    --good: #78d597;
+    --held: #33290f;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-    --bg: #15171a;
-    --card: #1f2226;
-    --text: #e7e9ec;
-    --muted: #9aa1ab;
-    --line: #353a41;
-    --accent: #7aa2ff;
-    --accent-text: #0d1020;
-    --warn: #f0a845;
-    --bad: #ff8a80;
-    --good: #6fcf8a;
-    --held: #2e2716;
+    --bg: #11161e;
+    --rail: #0c1016;
+    --card: #181e28;
+    --field: #11161e;
+    --text: #e8ecf2;
+    --muted: #a6b1c0;
+    --line: #2c3544;
+    --edge: #65738a;
+    --accent: #8fb0ff;
+    --accent-text: #0b1328;
+    --pick: #1d2a47;
+    --soft: #262f3d;
+    --warn: #f2b45e;
+    --bad: #ff968d;
+    --good: #78d597;
+    --held: #33290f;
 }
 :root[data-theme="light"] { color-scheme: light; }
 
@@ -54,7 +69,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   padding-bottom: env(safe-area-inset-bottom);
 }
 
@@ -105,17 +120,19 @@ h2 { font-size: 1rem; margin: 1rem 0 0.5rem; }
 .muted { color: var(--muted); font-size: 0.9rem; }
 button {
   font: inherit;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.9rem;
-  border-radius: 6px;
+  min-height: 2.75rem;
+  padding: 0.4rem 1.1rem;
+  border-radius: 8px;
   border: 1px solid var(--accent);
+  font-weight: 600;
   background: var(--accent);
   color: var(--accent-text);
   cursor: pointer;
   text-align: left;
   overflow-wrap: anywhere;
 }
-button.quiet { background: transparent; color: var(--accent); border-color: var(--line); }
+button.quiet { background: transparent; color: var(--text); border-color: var(--edge); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 button:disabled { opacity: 0.5; cursor: default; }
 
 /* An element marked hidden stays hidden, whatever display a rule gives it. */
@@ -124,16 +141,16 @@ button:disabled { opacity: 0.5; cursor: default; }
 textarea, input, select {
   font: inherit;
   width: 100%;
-  padding: 0.45rem;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--field);
   color: var(--text);
 }
 textarea { min-height: 3.2rem; resize: vertical; margin-top: 0.4rem; }
 
 .button-link { display: inline-block; padding: 0.5rem 1rem; border-radius: 6px; background: var(--accent);
-  color: var(--bg); text-decoration: none; font-weight: 600; }
+  color: var(--accent-text); text-decoration: none; font-weight: 600; }
 
 /* On a narrow screen who it is gives way first; a button's words never break. */
 .who { color: var(--muted); font-size: 0.85rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

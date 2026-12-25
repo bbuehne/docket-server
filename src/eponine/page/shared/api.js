@@ -61,7 +61,8 @@ function stillSignedIn(ended) {
   if (session.ended !== ended || !connected()) throw new Error('Signed out before the server answered.');
 }
 
-export async function call(method, path, body, quiet) {
+// `isLeaving`: the page is closing, and the browser is to finish it alone.
+export async function call(method, path, body, quiet, isLeaving = false) {
   const { ended } = session;
   stillSignedIn(ended);
   const how = credentialsOf();
@@ -75,6 +76,7 @@ export async function call(method, path, body, quiet) {
     cache: 'no-store',
     credentials: how.credentials,
     referrerPolicy: 'no-referrer',
+    keepalive: isLeaving,
   });
   stillSignedIn(ended);
   if (answer.status === 401 && !quiet) {
