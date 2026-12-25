@@ -12,6 +12,7 @@ import { listen, loadAll, lookAgain } from './live.js';
 import { changeNotifyText, showNotify, toggleNotify } from './notifications.js';
 import { assignColors, groupByProject, loadView, passes, projectOf, readProjectFromAddress, saveView, showProject } from './projects.js';
 import { drawStakeholder } from './stakeholders.js';
+import { forgetSending } from './uploads.js';
 import { drawWith, forget, keyOf, render, state } from './state.js';
 import { nameTab } from './review.js';
 import { dropVotes, hideVotes, readVoteFromAddress, recallVotes } from './votes.js';
@@ -61,6 +62,7 @@ function draw() {
 function closed() {
   forget();
   forgetFiles();
+  forgetSending();
   hideVotes();
   document.querySelector('main').classList.remove('alone');
   $('search').value = '';

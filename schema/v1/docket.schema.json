@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "e2b410528eac8203",
+  "x-formats": "1e15206a3ee3da82",
   "x-endpoints": [
     {
       "method": "POST",
@@ -236,6 +236,24 @@
     },
     {
       "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/uploads",
+      "request": "#/$defs/UploadIn",
+      "response": "#/$defs/UploadStarted"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/uploads/{upload_id}/arrived",
+      "request": null,
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/uploads/{upload_id}/remove",
+      "request": null,
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
       "path": "/v1/stakeholder-questions/{question_id}/withdraw",
       "request": null,
       "response": "#/$defs/StakeholderQuestion"
@@ -277,10 +295,22 @@
       "response": "#/$defs/Response"
     },
     {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/left/seen",
+      "request": "#/$defs/LeftSeenIn",
+      "response": "#/$defs/LeftSeen"
+    },
+    {
       "method": "PUT",
       "path": "/v1/targets/{target_id}/mute",
       "request": "#/$defs/MuteIn",
       "response": "#/$defs/Muted"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/targets/{target_id}/passed-files/{upload_id}",
+      "request": null,
+      "response": "#/$defs/PassedFileOpened"
     },
     {
       "method": "POST",
@@ -1563,6 +1593,66 @@
       "title": "Keys",
       "type": "object"
     },
+    "LeftSeen": {
+      "additionalProperties": false,
+      "properties": {
+        "seen": {
+          "title": "Seen",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seen"
+      ],
+      "title": "LeftSeen",
+      "type": "object"
+    },
+    "LeftSeenIn": {
+      "additionalProperties": false,
+      "description": "The votes left for an earlier session that this one has told Claude\nof, by the ids of their responses, as DecisionsSeenIn.",
+      "properties": {
+        "ids": {
+          "items": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+            "type": "string"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "title": "LeftSeenIn",
+      "type": "object"
+    },
+    "LeftVote": {
+      "additionalProperties": false,
+      "description": "A person's vote on a question whose session ended without taking it,\nfor the next session of the same project on the same computer. `response`\nis as that session would have got it: a signature covers that session's\nid (`target`), not this one's. `item` is the question as it stands.",
+      "properties": {
+        "session": {
+          "title": "Session",
+          "type": "string"
+        },
+        "item": {
+          "$ref": "#/$defs/Item"
+        },
+        "response": {
+          "$ref": "#/$defs/Response"
+        }
+      },
+      "required": [
+        "session",
+        "item",
+        "response"
+      ],
+      "title": "LeftVote",
+      "type": "object"
+    },
     "ListedIssue": {
       "additionalProperties": false,
       "description": "One issue. `state` is any short lowercase word: show one you don't know\nas it is.",
@@ -1802,6 +1892,66 @@
       "title": "OutcomeTaken",
       "type": "object"
     },
+    "PassedFile": {
+      "additionalProperties": false,
+      "description": "A file a stakeholder sent in, which the owner passed on. To fetch it, a\nsession asks /v1/targets/{id}/passed-files/{file}: it answers 404 once\nthe file is no longer kept.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "size": {
+          "title": "Size",
+          "type": "integer"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "person",
+        "name",
+        "type",
+        "size",
+        "digest"
+      ],
+      "title": "PassedFile",
+      "type": "object"
+    },
+    "PassedFileOpened": {
+      "additionalProperties": false,
+      "description": "Where a session fetches a passed-on file, and until when: a GET, with\nnothing but the ticket that is in the address.",
+      "properties": {
+        "address": {
+          "title": "Address",
+          "type": "string"
+        },
+        "expiresAt": {
+          "title": "Expiresat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "address",
+        "expiresAt"
+      ],
+      "title": "PassedFileOpened",
+      "type": "object"
+    },
     "PassedOn": {
       "additionalProperties": false,
       "description": "Stakeholders' words on a question that is still open, which its owner\npassed on to the project's sessions. It decides nothing: it is something\nto read, not an instruction. `note` is the owner's own.",
@@ -1832,6 +1982,13 @@
         "passedAt": {
           "title": "Passedat",
           "type": "number"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/PassedFile"
+          },
+          "title": "Files",
+          "type": "array"
         }
       },
       "required": [
@@ -2365,6 +2522,18 @@
           "title": "Item",
           "type": "string"
         },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
         "itemRevision": {
           "title": "Itemrevision",
           "type": "integer"
@@ -2654,6 +2823,13 @@
           },
           "title": "Passedon",
           "type": "array"
+        },
+        "left": {
+          "items": {
+            "$ref": "#/$defs/LeftVote"
+          },
+          "title": "Left",
+          "type": "array"
         }
       },
       "required": [
@@ -2679,6 +2855,25 @@
         "revision"
       ],
       "title": "Revision",
+      "type": "object"
+    },
+    "Sender": {
+      "additionalProperties": false,
+      "properties": {
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "canUpload": {
+          "title": "Canupload",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "person",
+        "canUpload"
+      ],
+      "title": "Sender",
       "type": "object"
     },
     "ServiceIn": {
@@ -2810,6 +3005,11 @@
           "default": false,
           "title": "Stakeholder",
           "type": "boolean"
+        },
+        "canUpload": {
+          "default": false,
+          "title": "Canupload",
+          "type": "boolean"
         }
       },
       "required": [
@@ -2885,6 +3085,11 @@
         "stakeholder": {
           "default": false,
           "title": "Stakeholder",
+          "type": "boolean"
+        },
+        "canUpload": {
+          "default": false,
+          "title": "Canupload",
           "type": "boolean"
         }
       },
@@ -3462,15 +3667,22 @@
     },
     "StakeholderPassOnIn": {
       "additionalProperties": false,
-      "description": "What the owner passes on to the project's sessions while the question\nstays open: some answers, by id, with a note of their own if they like.",
+      "description": "What the owner passes on to the project's sessions while the question\nstays open: some answers, or files that were sent in, or both, by id, with\na note of their own if they like.",
       "properties": {
         "answers": {
           "items": {
             "type": "integer"
           },
           "maxItems": 50,
-          "minItems": 1,
           "title": "Answers",
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "title": "Files",
           "type": "array"
         },
         "note": {
@@ -3481,9 +3693,6 @@
           "type": "string"
         }
       },
-      "required": [
-        "answers"
-      ],
       "title": "StakeholderPassOnIn",
       "type": "object"
     },
@@ -3632,6 +3841,30 @@
         "mine": {
           "title": "Mine",
           "type": "boolean"
+        },
+        "wantsFiles": {
+          "default": false,
+          "title": "Wantsfiles",
+          "type": "boolean"
+        },
+        "uploads": {
+          "items": {
+            "$ref": "#/$defs/Upload"
+          },
+          "title": "Uploads",
+          "type": "array"
+        },
+        "canUpload": {
+          "default": false,
+          "title": "Canupload",
+          "type": "boolean"
+        },
+        "senders": {
+          "items": {
+            "$ref": "#/$defs/Sender"
+          },
+          "title": "Senders",
+          "type": "array"
         }
       },
       "required": [
@@ -3723,6 +3956,11 @@
             }
           ],
           "default": null
+        },
+        "wantsFiles": {
+          "default": false,
+          "title": "Wantsfiles",
+          "type": "boolean"
         }
       },
       "required": [
@@ -4239,6 +4477,147 @@
         "teams"
       ],
       "title": "Teams",
+      "type": "object"
+    },
+    "Upload": {
+      "additionalProperties": false,
+      "description": "A file a stakeholder sent in under a question: its sender and the\nquestion's owner see it, and nobody else. Null `arrivedAt`: not all of it\nhas come yet.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "size": {
+          "title": "Size",
+          "type": "integer"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string"
+        },
+        "bundle": {
+          "title": "Bundle",
+          "type": "string"
+        },
+        "addedAt": {
+          "title": "Addedat",
+          "type": "number"
+        },
+        "arrivedAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Arrivedat"
+        },
+        "passedOnAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Passedonat"
+        }
+      },
+      "required": [
+        "id",
+        "person",
+        "name",
+        "type",
+        "size",
+        "digest",
+        "bundle",
+        "addedAt",
+        "arrivedAt"
+      ],
+      "title": "Upload",
+      "type": "object"
+    },
+    "UploadIn": {
+      "additionalProperties": false,
+      "description": "A file a stakeholder is about to send in under a question.",
+      "properties": {
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "maxLength": 100,
+          "pattern": "^[a-z]+/[a-z0-9.+-]+$",
+          "title": "Type",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740992,
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        },
+        "digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "size",
+        "digest"
+      ],
+      "title": "UploadIn",
+      "type": "object"
+    },
+    "UploadStarted": {
+      "additionalProperties": false,
+      "description": "Where a file's bytes go, piece by piece, and what lets them in.",
+      "properties": {
+        "upload": {
+          "$ref": "#/$defs/Upload"
+        },
+        "address": {
+          "title": "Address",
+          "type": "string"
+        },
+        "ticket": {
+          "title": "Ticket",
+          "type": "string"
+        },
+        "expiresAt": {
+          "title": "Expiresat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "upload",
+        "address",
+        "ticket",
+        "expiresAt"
+      ],
+      "title": "UploadStarted",
       "type": "object"
     }
   }

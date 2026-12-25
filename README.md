@@ -315,6 +315,11 @@ answer, and each sees only their own. The owner sees everyone's, and who has ope
 can pass answers on to the project's sessions without closing it
 (`passedOn`, in a session's next reply).
 
+**Files can come back too.** A question can ask for some (`wantsFiles`): photos,
+recordings, videos, PDFs or logs. Only the stakeholders the owner lets may send
+any, only the owner sees them, and a session gets only those the owner ticks and
+passes on. See [docs/havresac.md](docs/havresac.md).
+
 **A Discord channel can be told,** link only. On the project's page, paste a
 channel webhook (in Discord: the channel's settings, Integrations, Webhooks,
 New Webhook, Copy Webhook URL). When a question goes out, the server posts to
@@ -352,6 +357,9 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Client | `POST /v1/stakeholder-questions/{id}/answer` | A stakeholder answers (`choice`, `text`, and `votes` on its files); a second answer replaces the first. Needs `answer`. |
 | Client | `POST /v1/stakeholder-questions/{id}/opened` | A stakeholder has it open: its owner sees who has, and when first. Needs `see`. |
 | Client | `POST /v1/stakeholder-questions/{id}/pass-on` | The owner passes some answers (`answers`, by id, with a `note` if they like) on to the project's sessions, as they are now. The question stays open. Needs `see` and `answer`. |
+| Client | `POST /v1/stakeholder-questions/{id}/uploads`, `.../uploads/{upload}/arrived`, `.../uploads/{upload}/remove` | A stakeholder who may send files starts one, says it has arrived, or takes it back. Needs `answer`. |
+| Target | `GET /v1/targets/{id}/passed-files/{upload}` | Where to fetch a file that was passed on, for a while. 404 once it is no longer kept. |
+| Target | `POST /v1/targets/{id}/left/seen` | The session has these votes (`ids`), given to a session of the same project and computer that has ended (`left`, in its replies). Until it says so, each is offered again after two minutes. |
 | Target | `POST /v1/targets/{id}/passed-on/seen` | The session has these words passed on (`ids`), as with decisions. |
 | Client | `GET`, `PUT /v1/targets/{id}/stakeholder-settings` | The owner's standing approval for the project (`approveEach`), whether a new page made by a tool waits for them all the same (`showNewPages`), its Discord channel webhook (`discordWebhook`, empty to remove; never sent back, only whether one is set), and its stakeholders, with those a notice can't mention. Needs `see` and `answer`. |
 | Client | `PUT /v1/targets/{id}/mute` | Mute (`muted: true`) or unmute notifications from the project a shared target belongs to, every session of it. A shared target says `muted`. Needs `see`. |

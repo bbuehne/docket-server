@@ -4,6 +4,7 @@ import { drawFiles, filesOf } from './files.js';
 import { besideOwn, chose, tally } from './gathered.js';
 import { aroundPlace, drawReviewed, isReviewing, nameTab, reviewLink } from './review.js';
 import { render, state } from './state.js';
+import { drawAdding, drawSentIn } from './uploads.js';
 import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
 import { loadWhom, stakeholdersOf, whomLine } from './whom.js';
 
@@ -201,23 +202,46 @@ function drawWhom(question, to) {
   ])];
 }
 
-async function addStakeholder(question, person) {
+// `more`: what else they may do than answer.
+async function addStakeholder(question, person, more = {}) {
   const { id } = question;
   if (state.stakeholderBusy.has(id)) return;
   state.stakeholderBusy.add(id);
   state.stakeholderErrors.delete(id);
   render();
   try {
-    await call('POST', '/v1/shares', { machine: question.machine, root: question.root, person, stakeholder: true });
+    await call('POST', '/v1/shares', { machine: question.machine, root: question.root, person, stakeholder: true, ...more });
     const draft = state.stakeholderDrafts.get(id);
     if (draft && asText(draft.add).trim() === person) delete draft.add;
   } catch (failure) {
     if (connected()) state.stakeholderErrors.set(id, asText(failure.message));
   }
-  await loadWhom();
+  await Promise.all([loadWhom(), loadStakeholder(false)]);
   state.stakeholderBusy.delete(id);
   render();
 }
+
+// Of a question that asks for files: who may send some, and letting others.
+function drawSenders(question) {
+  if (!question.wantsFiles) return [];
+  const may = question.senders.filter(one => one.canUpload).map(one => one.person);
+  const others = question.senders.filter(one => !one.canUpload).map(one => one.person);
+  return [
+    el('p', { class: may.length ? 'muted' : 'note warn', text: may.length
+      ? `It asks for files. ${may.join(', ')} may send some.` : 'It asks for files, but nobody may send you any yet.' }),
+    others.length ? el('div', { class: 'row' }, others.map(person => button(question, `let/${person}`, { class: 'quiet',
+      text: `Let ${person} send files`, onclick: () => addStakeholder(question, person, { canUpload: true }) }))) : null,
+    others.length ? el('p', { class: 'hint', text: 'This lets them send files for this whole project, until you switch it off under the project\'s sharing.' }) : null,
+  ];
+}
+
+// The files someone sent, and a way to add more or take one back.
+const drawOwnFiles = question => drawAdding(question, upload => button(question, `remove/${upload.id}`, { class: 'quiet', text: 'Remove',
+  'aria-label': `Remove ${asText(upload.name)}`, onclick: () => window.confirm(`Remove ${asText(upload.name)}? It is deleted at once.`)
+    && stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/uploads/${upload.id}/remove`) }), () => loadStakeholder(true));
+
+const tickedOf = question => ((state.stakeholderDrafts.get(question.id) || {}).ticks || [])
+  .filter(id => question.uploads.some(one => one.id === id));
 
 function drawOwnQuestion(question) {
   const withdraw = button(question, 'withdraw', { class: 'quiet', text: 'Withdraw',
@@ -235,6 +259,7 @@ function drawOwnQuestion(question) {
     });
     return [
       ...drawTheFiles(question, null, false),
+      ...drawSenders(question),
       el('label', { class: 'field' }, ['Question', title]),
       el('label', { class: 'field' }, ['What they need to know', context]),
       el('label', { class: 'field' }, ['Options, one a line', options]),
@@ -247,6 +272,12 @@ function drawOwnQuestion(question) {
   const note = box(question, 'note', '', 'input', 'A note to go with what you pass on (optional)');
   const passOn = (name, words, answers) => button(question, name, { class: 'quiet', text: words, onclick: () =>
     stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/pass-on`, { answers: answers.map(one => one.id), note: note.value }) });
+  const pickFiles = button(question, 'pass/files', { class: 'quiet', text: 'Pass the ticked files on to Claude', disabled: !tickedOf(question).length,
+    onclick: () => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/pass-on`, { files: tickedOf(question), note: note.value }) });
+  const tick = (id, isOn) => {
+    write(question, 'ticks', [...tickedOf(question).filter(one => one !== id), ...(isOn ? [id] : [])]);
+    pickFiles.disabled = !tickedOf(question).length;
+  };
   const isVote = Boolean(question.files) && Boolean(voteOf(asItem(question)));
   const seen = question.opened.map(one => one.person);
   const unseen = question.to.filter(name => !seen.includes(name) && !question.answers.some(one => one.person === name));
@@ -269,8 +300,12 @@ function drawOwnQuestion(question) {
         ]),
       ])))
       : el('p', { class: 'muted', text: 'No answers yet.' }),
-    question.answers.length ? el('label', { class: 'field' }, ['A note to go with what you pass on (optional)', note]) : null,
-    question.answers.length > 1 ? el('div', { class: 'row' }, passOn('pass/all', 'Pass all on to Claude', question.answers)) : null,
+    ...drawSenders(question),
+    drawSentIn(question, tickedOf(question), tick),
+    question.answers.length || question.uploads.length ? el('label', { class: 'field' }, ['A note to go with what you pass on (optional)', note]) : null,
+    question.answers.length > 1 || question.uploads.length ? el('div', { class: 'row' }, [
+      question.answers.length > 1 ? passOn('pass/all', 'Pass all answers on to Claude', question.answers) : null,
+      question.uploads.length ? pickFiles : null]) : null,
     el('label', { class: 'field' }, ['Or decide in your own words', own]),
     el('div', { class: 'row' }, [
       isVote && question.answers.length ? button(question, 'tally', { class: 'quiet', text: 'Write down the votes as they stand',
@@ -297,6 +332,7 @@ function drawTheirQuestion(question) {
   }));
   return [
     ...drawTheFiles(question, null, true),
+    drawOwnFiles(question),
     buttons.length ? el('div', { class: 'row' }, buttons) : null,
     el('label', { class: 'field' }, ['In words (optional with a choice)', words]),
     el('div', { class: 'row' }, [button(question, 'answer', { text: mine ? 'Change my answer' : 'Send my answer',
@@ -308,16 +344,17 @@ function drawTheirQuestion(question) {
 function drawTheirVote(question, mine) {
   const item = asItem(question);
   const said = mine ? el('p', { class: 'note good said', text: `Your answer:\n${mine.words}` }) : null;
-  if (hasOwnPage(item) && !isReviewing(`s/${question.id}`)) return [...drawTheFiles(question, null, true), said];
+  if (hasOwnPage(item) && !isReviewing(`s/${question.id}`)) return [...drawTheFiles(question, null, true), drawOwnFiles(question), said];
   const form = votingForm(HERE, item, asText(question.owner), mine || null);
   form.show(true, state.stakeholderBusy.has(question.id),
     (_, votes) => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/answer`, votes));
-  return [...drawTheFiles(question, form.beside, true), form.end, said];
+  return [...drawTheFiles(question, form.beside, true), drawOwnFiles(question), form.end, said];
 }
 
 function drawDecided(question) {
   const said = question.answers.length && !question.mine ? el('p', { class: 'muted said', text: `Your answer:\n${question.answers[0].words}` }) : null;
   return [...drawTheFiles(question, question.mine && question.files && voteOf(asItem(question)) ? number => besideOwn(question, number) : null, false),
+    question.mine ? drawSentIn(question, [], null) : drawOwnFiles(question),
     said, el('p', { class: 'note good said', text: `Decided: ${asText(question.decision)}` })];
 }
 

@@ -38,14 +38,30 @@ class Caller:
 
 
 @dataclass(frozen=True)
+class Incoming:
+    """The one file an `add` ticket lets in, and who sends it for what."""
+
+    sender: int
+    sender_name: str
+    project: str
+    title: str
+    name: str
+    type: str
+    size: int
+    digest: str
+
+
+@dataclass(frozen=True)
 class Ticket:
     """What a ticket Eponine gave out opens: `view` one bundle, `manage` all of
-    its owner's, or `server`, for Eponine itself."""
+    its owner's, `add` the one file it names to their files, or `server`, for
+    Eponine itself."""
 
     kind: str
     owner: int
     bundle: str
     expires_at: float
+    file: Incoming | None = None
 
 
 class Issuer:
@@ -98,7 +114,11 @@ class Issuer:
             if answer.status_code == 401:
                 return None
             body = _body(answer)
-            return Ticket(str(body['kind']), int(body['owner']), str(body['bundle']), float(body['expiresAt']))
+            file = body.get('file')
+            return Ticket(str(body['kind']), int(body['owner']), str(body['bundle']), float(body['expiresAt']),
+                          None if file is None else Incoming(
+                              int(file['sender']), str(file['senderName']), str(file['project']), str(file['title']),
+                              str(file['name']), str(file['type']), int(file['size']), str(file['digest'])))
 
         return self._once('ticket', ticket, ask)
 

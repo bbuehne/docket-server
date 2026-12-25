@@ -9,6 +9,8 @@ eponine = "http://127.0.0.1:7390"        # as Havresac reaches Eponine; in compo
 
 [sizes]
 attached_file_mb = 200        # the largest file
+uploaded_file_mb = 50         # the largest file a stakeholder may send in
+uploads_per_person_gb = 1     # what one stakeholder may have sent in for a project, out of its owner's share
 total_per_person_gb = 10
 leave_free_gb = 5             # take nothing more when the disk has less free than this
 
@@ -23,3 +25,4 @@ reminder_days = 90            # how often to mention files kept for good
 
 [types]
 attached = ["audio", "picture", "pdf", "video"]
+uploaded = ["audio", "picture", "pdf", "video", "text"]    # from stakeholders; text is .txt and .log

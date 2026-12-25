@@ -213,7 +213,7 @@ function makeEntry(target, item, asked, bundle, isReading) {
     if (isReading) {
       const reader = el('div', { class: 'reader' }, el('a', { target: '_blank', rel: 'noopener noreferrer', 'data-focus': focus,
         text: 'Open in a tab of its own', 'aria-label': `Open ${label} in a tab of its own`, href: where }));
-      if (canRead()) reader.append(el('iframe', { src: where, title: label, referrerpolicy: 'no-referrer' }));
+      if (file.type === 'application/pdf' && canRead()) reader.append(el('iframe', { src: where, title: label, referrerpolicy: 'no-referrer' }));
       return reader;
     }
     return el('a', { target: '_blank', rel: 'noopener noreferrer', 'data-focus': focus, text: 'Open', 'aria-label': `Open ${label}`, href: where });

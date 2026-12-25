@@ -18,7 +18,7 @@ from ..settings import origin
 MIB = 1024 * 1024
 GIB = 1024 * MIB
 
-Family = Literal['audio', 'picture', 'pdf', 'video']
+Family = Literal['audio', 'picture', 'pdf', 'video', 'text']
 Days = Annotated[int, Field(ge=1, le=3650)]
 
 
@@ -52,6 +52,10 @@ class ServerPart(Part):
 class Sizes(Part):
     attached_file_mb: Annotated[int, Field(ge=1, le=100_000)] = 200
     total_per_person_gb: Annotated[int, Field(ge=1, le=100_000)] = 10
+    #: What stakeholders send in: one file, and all of one person's in one
+    #: project. It counts towards the 10 GB of the project's owner.
+    uploaded_file_mb: Annotated[int, Field(ge=1, le=100_000)] = 50
+    uploads_per_person_gb: Annotated[int, Field(ge=1, le=100_000)] = 1
     #: Never fill the disk past this: other programs need it too.
     leave_free_gb: Annotated[int, Field(ge=0, le=100_000)] = 5
 
@@ -68,6 +72,7 @@ class Keep(Part):
 
 class Types(Part):
     attached: Annotated[list[Family], Field(min_length=1)] = ['audio', 'picture', 'pdf', 'video']
+    uploaded: Annotated[list[Family], Field(min_length=1)] = ['audio', 'picture', 'pdf', 'video', 'text']
 
 
 class Settings(Part):
@@ -79,6 +84,14 @@ class Settings(Part):
     @property
     def file_bytes(self) -> int:
         return self.sizes.attached_file_mb * MIB
+
+    @property
+    def upload_bytes(self) -> int:
+        return self.sizes.uploaded_file_mb * MIB
+
+    @property
+    def sender_bytes(self) -> int:
+        return self.sizes.uploads_per_person_gb * GIB
 
     @property
     def person_bytes(self) -> int:

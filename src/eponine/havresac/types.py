@@ -14,6 +14,7 @@ FAMILIES: dict[str, dict[str, str]] = {
     'picture': {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'gif': 'image/gif', 'webp': 'image/webp'},
     'pdf': {'pdf': 'application/pdf'},
     'video': {'mp4': 'video/mp4', 'm4v': 'video/mp4', 'webm': 'video/webm', 'mov': 'video/quicktime'},
+    'text': {'txt': 'text/plain', 'log': 'text/plain'},
 }
 #: A page a tool made to show a bundle's files in, and the largest one taken.
 PAGE = 'text/html'
@@ -53,6 +54,11 @@ def looks_like(kind: str, head: bytes) -> bool:
             return head[:4] == b'RIFF' and head[8:12] == b'WEBP'
         case 'text/html':
             return head.lstrip()[:14].lower() == b'<!doctype html'
+        case 'text/plain':
+            # Nothing marks a text: it is one if nothing in it can't be in one.
+            # Windows writes some as UTF-16, which begins by saying so. What it
+            # says doesn't matter: a browser is told to show it as text.
+            return head[:2] in (b'\xff\xfe', b'\xfe\xff') or not any(one < 32 and one not in b'\t\n\r\f\x08\x1b' for one in head)
         case 'application/pdf':
             return head[:5] == b'%PDF-'
     return False

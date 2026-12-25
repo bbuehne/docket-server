@@ -262,7 +262,9 @@ export function drawItem(target, item) {
     return el('article', { class: `item${assumed ? ' assumed' : ''}${deferred ? ' deferred' : ''}`, 'data-key': key, tabindex: '-1' }, parts);
   }
   if (target.endedAt) {
-    parts.push(el('p', { class: 'muted', text: 'This session has ended. An answer waits for it until it resumes.' }));
+    parts.push(el('p', { class: 'muted', text: voteOf(item)
+      ? 'This session has ended. A vote waits for it, or can go to the project\'s next session on the same computer.'
+      : 'This session has ended. An answer waits for it until it resumes.' }));
   }
 
   // The controls.

@@ -330,12 +330,38 @@ def add_demonstrations(db: sqlite3.Connection) -> None:
 )""")
 
 
+def add_uploads(db: sqlite3.Connection) -> None:
+    """Files that stakeholders send in, and who may; votes left for a session
+    that ended, offered to its project's next; and what an answer was to."""
+    db.execute('ALTER TABLE shares ADD COLUMN can_upload INTEGER NOT NULL DEFAULT 0')
+    db.execute('ALTER TABLE stakeholder_questions ADD COLUMN wants_files INTEGER NOT NULL DEFAULT 0')
+    db.execute("ALTER TABLE passed_on ADD COLUMN files TEXT NOT NULL DEFAULT '[]'")
+    db.execute('ALTER TABLE responses ADD COLUMN title TEXT')
+    db.execute('ALTER TABLE responses ADD COLUMN left_to TEXT')
+    db.execute('ALTER TABLE responses ADD COLUMN left_at REAL')
+    db.execute("""CREATE TABLE uploads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  bundle TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  digest TEXT NOT NULL,
+  added_at REAL NOT NULL,
+  arrived_at REAL,
+  removed_at REAL
+)""")
+    db.execute('CREATE INDEX uploads_of_question ON uploads (question_id)')
+
+
 #: Each change, in order: a database's number is how many it has had.
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     as_first_numbered,
     name_browser_keys_as_people_would,
     add_issue_lists,
     add_demonstrations,
+    add_uploads,
 )
 
 

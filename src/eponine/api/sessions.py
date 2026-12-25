@@ -10,7 +10,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
 from ..models import (
     API, Connected, ConnectIn, DecisionsSeen, DecisionsSeenIn, Devices, Ended, OutcomeIn, OutcomeTaken, QueueIn,
     QueueTaken, Responses,
-    PassedOnSeen, PassedOnSeenIn,
+    LeftSeen, LeftSeenIn, PassedOnSeen, PassedOnSeenIn,
 )
 from ..push import level_of
 from ..store import Key, project_of
@@ -100,7 +100,8 @@ def add(app: FastAPI, server: Server) -> None:
             waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
             decided = store.take_decisions(target, REDELIVER_AFTER)
             passed = store.take_passed_on(target, REDELIVER_AFTER)
-            if not waiting and not decided and not passed and wait > 0:
+            left = store.take_left(target, REDELIVER_AFTER)
+            if not waiting and not decided and not passed and not left and wait > 0:
                 await woken(wait)
                 if not store.key_works(key.id):
                     # Revoked while it waited: what came since is not for it.
@@ -108,11 +109,12 @@ def add(app: FastAPI, server: Server) -> None:
                 waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
                 decided = store.take_decisions(target, REDELIVER_AFTER)
                 passed = store.take_passed_on(target, REDELIVER_AFTER)
+                left = store.take_left(target, REDELIVER_AFTER)
         for response in waiting:
             server.announce_response(key.person_id, response['id'])
         return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id),
                 'decisions': [decision_view(store, row) for row in decided],
-                'passedOn': [passed_view(row) for row in passed]}
+                'passedOn': [passed_view(row) for row in passed], 'left': left}
 
     @app.post('/v1/targets/{target_id}/responses/{response_id}/outcome', response_model=OutcomeTaken)
     def report_outcome(target_id: str, response_id: str, body: OutcomeIn,
@@ -147,6 +149,19 @@ def add(app: FastAPI, server: Server) -> None:
     def passed_on_seen(target_id: str, body: PassedOnSeenIn, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
         """A session has these words: don't offer them to it again."""
         return {'seen': store.passed_on_seen(server.owned_target(target_id, key), body.ids)}
+
+    @app.post('/v1/targets/{target_id}/left/seen', response_model=LeftSeen)
+    def left_seen(target_id: str, body: LeftSeenIn, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        """A session has told Claude of these votes, left for an earlier one:
+        they are settled."""
+        target = server.owned_target(target_id, key)
+        with deciding:
+            taken = store.left_seen(target, body.ids, key)
+        for one in taken:
+            server.announce_response(key.person_id, one['id'])
+        for earlier in {one['target'] for one in taken}:
+            server.announce_queue(earlier)
+        return {'seen': len(taken)}
 
     @app.post('/v1/targets/{target_id}/end', response_model=Ended)
     def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:

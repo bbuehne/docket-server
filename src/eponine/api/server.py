@@ -3,10 +3,12 @@
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Cookie, Depends, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Cookie, Depends, Header, HTTPException, Request
 
 from ..access import AccessGate
 from ..callers import address_of, same_origin
@@ -14,7 +16,7 @@ from ..discord import DiscordNotices
 from ..hub import Hub
 from ..oidc import OidcProvider
 from ..push import Pusher
-from ..store import Key, project_of, Store
+from ..store import Key, project_name, project_of, same_project, Store
 
 if TYPE_CHECKING:
     from .files import Files
@@ -23,6 +25,17 @@ RATE_PER_MINUTE = 240
 #: Calls allowed per address per minute to what needs no key: signing in,
 #: and a machine starting or polling a device code.
 OPEN_PER_MINUTE = 30
+
+
+@dataclass
+class Questions:
+    """What the calls about stakeholder questions share with those about the
+    files sent in under one."""
+
+    view: Callable[[Any, int], dict[str, Any]]
+    changed: Callable[[Any], None]
+    tell: Callable[[BackgroundTasks, int, Any, str, str], None]
+    upload_view: Callable[[Any, float | None], dict[str, Any]]
 
 
 class Server:
@@ -39,6 +52,8 @@ class Server:
         self.oidc = oidc
         #: The Havresac that holds items' files; None when there is none.
         self.files = files
+        #: Set by the calls about stakeholder questions, for those about uploads.
+        self.questions: Questions
         self.hub = Hub()
         self.behind_proxy = behind_proxy
         self.through_cloudflare = cloudflare or access is not None
@@ -174,10 +189,7 @@ class Server:
         return self.project_name_of(project_of(target))
 
     def project_name_of(self, root: str) -> str:
-        """The last folder of its root; the root itself when that is a drive's
-        or the whole disk's (`/`), as for a session in a container."""
-        parts = [part for part in root.replace('\\', '/').split('/') if part]
-        return parts[-1] if parts else root
+        return project_name(root)
 
     def broadcast(self, target: Any, event: str, data: Any) -> None:
         """An event about a target, to everyone who may see it, each with the
@@ -240,6 +252,19 @@ class Server:
         their next reply carries the new devicesAt."""
         for owner in self.store.owners_reached_by(person_id):
             self.wake_sessions_of(owner)
+
+    def wake_for(self, target: Any) -> None:
+        """Something waits for a target: it is woken, or, if it has ended, its
+        project's other sessions on that computer are, which may be offered it."""
+        if target['ended_at'] is None:
+            self.hub.wake_target(target['id'])
+        else:
+            self.wake_project(target['person_id'], target['machine'], project_of(target))
+
+    def wake_project(self, owner_id: int, machine: str, root: str) -> None:
+        for target in self.store.targets_of(owner_id):
+            if target['ended_at'] is None and target['machine'] == machine and same_project(project_of(target), root):
+                self.hub.wake_target(target['id'])
 
     def wake_sessions_of(self, person_id: int) -> None:
         for target in self.store.targets_of(person_id):

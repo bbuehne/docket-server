@@ -23,7 +23,8 @@ def add(app: FastAPI, server: Server) -> None:
                 'root': row['root'] if given else None, 'machine': row['machine'] if given else None,
                 'person': row['person_name'] if given else None, 'team': row['team_name'] if given else None,
                 'canAnswer': bool(row['can_answer']), 'straightThrough': bool(row['straight_through']),
-                'createdAt': row['created_at'], 'stakeholder': bool(row['stakeholder'])}
+                'createdAt': row['created_at'], 'stakeholder': bool(row['stakeholder']),
+                'canUpload': bool(row['can_upload'])}
 
     def received_view(row: Any, person_id: int) -> dict[str, Any]:
         view = share_view(row, given=False)
@@ -57,6 +58,8 @@ def add(app: FastAPI, server: Server) -> None:
             raise HTTPException(400, 'answers can go straight through only when answering is shared')
         if body.stakeholder and body.canAnswer:
             raise HTTPException(400, 'a stakeholder share is for stakeholder questions only: it answers nothing else')
+        if body.canUpload and not (body.stakeholder and body.person is not None):
+            raise HTTPException(400, 'only a stakeholder can be let send files in, and only one person at a time')
         mine = [t for t in store.targets_of(key.person_id)
                 if t['machine'] == body.machine and same_project(project_of(t), body.root)]
         if not mine:
@@ -75,7 +78,7 @@ def add(app: FastAPI, server: Server) -> None:
             team_id = body.team
         share_id = store.add_share(key.person_id, body.machine, project_of(mine[0]), person_id=person_id,
                                    team_id=team_id, can_answer=body.canAnswer, straight_through=body.straightThrough,
-                                   stakeholder=body.stakeholder)
+                                   stakeholder=body.stakeholder, can_upload=body.canUpload)
         if not body.stakeholder:
             server.wake_sessions_of(key.person_id)  # Whose devices may answer may have changed.
         row = next((one for one in store.shares_given(key.person_id) if one['id'] == share_id), None)

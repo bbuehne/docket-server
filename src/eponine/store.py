@@ -30,6 +30,9 @@ DEFAULT_RETENTION_DAYS = 30
 #: A session not heard from for this long is taken to have ended without
 #: saying so. Long enough for a computer left closed over a holiday week.
 VANISHED_AFTER = 7 * 86400
+#: How long a session that ended has to come back before what was left for it
+#: is offered to its project's next: closing Claude and going on takes moments.
+RESUMES_WITHIN = 120.0
 #: An issue list not refreshed for this long is deleted: its publisher
 #: refreshes it hourly, so it has been removed or turned off for good.
 LIST_FORGOTTEN_AFTER = 30 * 86400.0
@@ -118,6 +121,13 @@ def project_of(target: sqlite3.Row) -> str:
     a sender that sends none, its repository's folder, else its own."""
     keys = target.keys()
     return (('project' in keys and target['project']) or target['repo_root'] or target['root'])
+
+
+def project_name(root: str) -> str:
+    """The last folder of a project's root; the root itself when that is a
+    drive's or the whole disk's (`/`), as for a session in a container."""
+    parts = [part for part in root.replace('\\', '/').split('/') if part]
+    return parts[-1] if parts else root
 
 
 def target_id_of(person_id: int, tool: str, session_id: str) -> str:
@@ -424,7 +434,7 @@ class Store:
 
     def add_share(self, owner_id: int, machine: str, root: str, *, person_id: int | None = None,
                   team_id: int | None = None, can_answer: bool = False, straight_through: bool = False,
-                  stakeholder: bool = False) -> int:
+                  stakeholder: bool = False, can_upload: bool = False) -> int:
         """A share of a project's sessions; or, with `stakeholder`, of its
         stakeholder questions alone, granting nothing over its sessions."""
         if stakeholder:
@@ -434,24 +444,25 @@ class Store:
         for known in self._all('SELECT * FROM shares WHERE owner_id = ? AND machine = ? AND person_id IS ? AND team_id IS ?'
                                ' AND stakeholder = ?', (owner_id, machine, person_id, team_id, int(stakeholder))):
             if same_project(known['root'], root):
-                if not self._run('UPDATE shares SET can_answer = ?, straight_through = ? WHERE id = ?',
-                                 (int(can_answer), int(can_answer and straight_through), known['id'])).rowcount:
+                if not self._run('UPDATE shares SET can_answer = ?, straight_through = ?, can_upload = ? WHERE id = ?',
+                                 (int(can_answer), int(can_answer and straight_through), int(can_upload),
+                                  known['id'])).rowcount:
                     continue  # Removed at this moment: it is made anew.
                 if bool(known['can_answer']) != can_answer:
                     self.answerers_changed(owner_id)
                 self.audit('share.change', person_id=owner_id, detail={'share': known['id'], 'answer': can_answer,
-                                                                       'through': straight_through})
+                                                                       'through': straight_through, 'upload': can_upload})
                 return int(known['id'])
         cursor = self._run(
             'INSERT INTO shares (owner_id, machine, root, person_id, team_id, can_answer, straight_through, created_at,'
-            ' stakeholder) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ' stakeholder, can_upload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (owner_id, machine, root, person_id, team_id, int(can_answer), int(can_answer and straight_through),
-             self.now(), int(stakeholder)))
+             self.now(), int(stakeholder), int(can_upload)))
         share_id = int(cursor.lastrowid or 0)
         self.audit('share.add', person_id=owner_id, detail={'share': share_id, 'machine': machine, 'root': root,
                                                             'person': person_id, 'team': team_id,
                                                             'answer': can_answer, 'through': straight_through,
-                                                            'stakeholder': stakeholder})
+                                                            'stakeholder': stakeholder, 'upload': can_upload})
         return share_id
 
     def people_of_share(self, share: sqlite3.Row) -> list[int]:
@@ -607,6 +618,17 @@ class Store:
                     'SELECT person_id FROM team_members WHERE team_id = ?', (share['team_id'],)))
         return sorted(people - {owner_id})
 
+    def uploaders_of(self, owner_id: int, machine: str, root: str) -> set[int]:
+        """Those its owner lets send files in: each by a share of their own,
+        never through a team."""
+        return {row['person_id'] for row in self._all(
+            'SELECT root, person_id FROM shares WHERE owner_id = ? AND machine = ? AND stakeholder = 1 AND can_upload = 1'
+            ' AND person_id IS NOT NULL', (owner_id, machine)) if same_project(row['root'], root)}
+
+    def may_upload(self, question: sqlite3.Row, person_id: int) -> bool:
+        return (question['state'] == 'out' and bool(question['wants_files']) and self.sent_to(question, person_id)
+                and person_id in self.uploaders_of(question['owner_id'], question['machine'], question['root']))
+
     def sent_to(self, row: sqlite3.Row, person_id: int) -> bool:
         """Whether a stakeholder question went out to someone who still is a
         stakeholder of its project, and hasn't been withdrawn."""
@@ -665,14 +687,16 @@ class Store:
 
     def add_stakeholder_question(self, owner_id: int, machine: str, root: str, target_id: str | None, *,
                                  title: str, context: str, options: list[str], recommend: str | None,
-                                 addressees: list[int], state: str, files: dict[str, Any] | None = None) -> int:
+                                 addressees: list[int], state: str, files: dict[str, Any] | None = None,
+                                 wants_files: bool = False) -> int:
         now = self.now()
         cursor = self._run(
             'INSERT INTO stakeholder_questions (owner_id, machine, root, target_id, title, context, options, recommend,'
-            ' addressees, state, created_at, sent_at, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ' addressees, state, created_at, sent_at, files, wants_files)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (owner_id, machine, self.project_root_of(owner_id, machine, root), target_id, title, context,
              json.dumps(options), recommend, json.dumps(addressees), state, now, now if state == 'out' else None,
-             None if files is None else json.dumps(files, ensure_ascii=False)))
+             None if files is None else json.dumps(files, ensure_ascii=False), int(wants_files)))
         question_id = int(cursor.lastrowid or 0)
         self.audit('stakeholder.ask', person_id=owner_id, target_id=target_id,
                    detail={'question': question_id, 'state': state, 'addressees': addressees})
@@ -736,19 +760,77 @@ class Store:
         return self._all('SELECT o.opened_at, p.name AS person_name FROM stakeholder_opened o JOIN people p'
                          ' ON p.id = o.person_id WHERE o.question_id = ? ORDER BY o.opened_at', (question_id,))
 
-    def pass_on(self, question_id: int, answer_ids: Iterable[int], words: list[dict[str, str]], note: str, by: int) -> bool:
+    # -- files that stakeholders send in -------------------------------------------
+
+    def add_upload(self, question_id: int, key: Key, bundle: str, name: str, kind: str, size: int, digest: str) -> int:
+        """A file someone is about to send in: `bundle` is where it goes."""
+        upload_id = int(self._run(
+            'INSERT INTO uploads (question_id, person_id, bundle, name, type, size, digest, added_at)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            (question_id, key.person_id, bundle, name, kind, size, digest, self.now())).lastrowid or 0)
+        self.audit('upload.start', person_id=key.person_id, key_id=key.id,
+                   detail={'upload': upload_id, 'question': question_id, 'type': kind, 'size': size})
+        return upload_id
+
+    def upload(self, upload_id: int) -> sqlite3.Row | None:
+        return self._one('SELECT u.*, p.name AS person_name FROM uploads u JOIN people p ON p.id = u.person_id'
+                         ' WHERE u.id = ?', (upload_id,))
+
+    def uploads_of(self, question_id: int) -> list[sqlite3.Row]:
+        """The files sent in under a question, but for those taken back."""
+        return self._all('SELECT u.*, p.name AS person_name FROM uploads u JOIN people p ON p.id = u.person_id'
+                         ' WHERE u.question_id = ? AND u.removed_at IS NULL ORDER BY u.id', (question_id,))
+
+    def upload_arrived(self, upload_id: int) -> bool:
+        """All of it is here. True the first time."""
+        return self._run('UPDATE uploads SET arrived_at = ? WHERE id = ? AND arrived_at IS NULL AND removed_at IS NULL',
+                         (self.now(), upload_id)).rowcount > 0
+
+    def remove_upload(self, upload_id: int, key: Key) -> None:
+        self._run('UPDATE uploads SET removed_at = ? WHERE id = ? AND removed_at IS NULL', (self.now(), upload_id))
+        self.audit('upload.remove', person_id=key.person_id, key_id=key.id, detail={'upload': upload_id})
+
+    def files_passed_at(self, question_id: int) -> dict[int, float]:
+        """When each file was last passed on, by its id."""
+        return {file['id']: row['passed_at'] for row in self._all(
+            'SELECT files, passed_at FROM passed_on WHERE question_id = ? ORDER BY id', (question_id,))
+            for file in json.loads(row['files'])}
+
+    def is_passed_to(self, upload: sqlite3.Row, owner_id: int, machine: str, root: str) -> bool:
+        """Whether a project's sessions may have this file: its owner passed
+        it on to them, and neither it nor its question has been taken back."""
+        question = self.stakeholder_question(upload['question_id'])
+        return (question is not None and upload['removed_at'] is None and question['state'] != 'withdrawn'
+                and question['owner_id'] == owner_id and question['machine'] == machine
+                and same_project(question['root'], root) and upload['id'] in self.files_passed_at(question['id']))
+
+    def bundles_sent_in(self) -> set[tuple[str, int]]:
+        """The bundles that stakeholders sent in under questions still open,
+        each with whose question it is."""
+        return {(str(row[0]), int(row[1])) for row in self._all(
+            'SELECT u.bundle, q.owner_id FROM uploads u JOIN stakeholder_questions q ON q.id = u.question_id'
+            " WHERE u.removed_at IS NULL AND q.state = 'out'")}
+
+    def pass_on(self, question_id: int, answer_ids: Iterable[int], words: list[dict[str, str]], note: str, by: int,
+                files: list[dict[str, Any]] | None = None) -> bool:
         """Keeps what the owner passes on, as it reads now: an answer may be
         changed later. False when the question is no longer open, or an answer
-        has changed since `words` were made from it."""
+        has changed since `words` were made from it, or a file was taken back."""
         ids = sorted(set(answer_ids))
-        marks = ', '.join('?' * len(ids))
+        file_ids = [one['id'] for one in files or []]
+        marks, file_marks = ', '.join('?' * len(ids)), ', '.join('?' * len(file_ids))
         passed = self._run(
-            'INSERT INTO passed_on (question_id, answers, words, note, passed_at)'
-            " SELECT id, ?, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
-            f' AND (SELECT COUNT(*) FROM stakeholder_answers WHERE question_id = ? AND id IN ({marks})) = ?',
-            (json.dumps(ids), json.dumps(words, ensure_ascii=False), note, self.now(), question_id, question_id, *ids, len(ids))).rowcount
+            'INSERT INTO passed_on (question_id, answers, words, note, passed_at, files)'
+            " SELECT id, ?, ?, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
+            f' AND (SELECT COUNT(*) FROM stakeholder_answers WHERE question_id = ? AND id IN ({marks})) = ?'
+            ' AND (SELECT COUNT(*) FROM uploads WHERE question_id = ? AND arrived_at IS NOT NULL AND removed_at IS NULL'
+            f' AND id IN ({file_marks})) = ?',
+            (json.dumps(ids), json.dumps(words, ensure_ascii=False), note, self.now(),
+             json.dumps(files or [], ensure_ascii=False), question_id, question_id, *ids, len(ids),
+             question_id, *file_ids, len(file_ids))).rowcount
         if passed:
-            self.audit('stakeholder.pass_on', person_id=by, detail={'question': question_id, 'answers': ids})
+            self.audit('stakeholder.pass_on', person_id=by, detail={'question': question_id, 'answers': ids,
+                                                                        'files': file_ids})
         return passed > 0
 
     def passed_at(self, question_id: int) -> dict[int, float]:
@@ -1179,13 +1261,15 @@ class Store:
                      state: str, conflict: str | None, reason: str | None, signed: str | None = None,
                      signature: str | None = None, signer: str | None = None, signer_key: str | None = None) -> str:
         response_id = uuid.uuid4().hex
+        item = self.item(target_id, item_id)
         self._run(
             'INSERT INTO responses (id, target_id, item_id, item_revision, person_id, key_id, client, action, body,'
             ' as_correction, sent_at, received_at, state, conflict, reason, signed, signature, signer, signer_key,'
-            ' answered_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ' answered_by, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (response_id, target_id, item_id, item_revision, key.person_id, key.id, client, action,
              json.dumps(body, ensure_ascii=False), int(as_correction), sent_at, self.now(), state, conflict, reason,
-             signed, signature, signer, signer_key, self._name_of(key.person_id)),
+             signed, signature, signer, signer_key, self._name_of(key.person_id),
+             None if item is None else item.get('title')),
         )
         self.audit('response.add', person_id=key.person_id, key_id=key.id, target_id=target_id, item_id=item_id,
                    response_id=response_id, detail={'action': action, 'client': client, 'state': state,
@@ -1213,10 +1297,60 @@ class Store:
         # settled at this moment is either taken or not, never both.
         rows = self._all(
             'UPDATE responses SET state = ?, delivered_at = ? WHERE target_id = ? AND (state = ? OR'
-            ' (state = ? AND waiting IS NULL AND delivered_at < ?)) RETURNING *, rowid AS nth',
-            ('delivered', now, target_id, 'pending', 'delivered', now - redeliver_after),
+            ' (state = ? AND waiting IS NULL AND delivered_at < ?)) AND (left_at IS NULL OR left_at < ?)'
+            ' RETURNING *, rowid AS nth',
+            # Not one that another session of the project is being told of now.
+            ('delivered', now, target_id, 'pending', 'delivered', now - redeliver_after, now - redeliver_after),
         )
         return [response_of(row) for row in sorted(rows, key=lambda row: (row['received_at'], row['nth']))]
+
+    def take_left(self, target: sqlite3.Row, reoffer_after: float) -> list[dict[str, Any]]:
+        """Votes left for a session of the same project, on the same computer,
+        that ended without taking them. One is offered to one session at a
+        time, and stays open until that one says it has it (left_seen): the
+        session it was for may still come back and take it first."""
+        now = self.now()
+        due = []
+        for row in self._all(
+                'SELECT r.*, t.name AS session_name, t.root, t.repo_root, t.project FROM responses r'
+                ' JOIN targets t ON t.id = r.target_id JOIN items i ON i.target_id = r.target_id AND i.id = r.item_id'
+                ' WHERE t.person_id = ? AND t.tool = ? AND t.machine = ? AND t.id != ? AND t.ended_at < ?'
+                " AND r.action = 'answer' AND (r.state = 'pending' OR (r.state = 'delivered' AND r.delivered_at < ?))"
+                ' AND (r.left_at IS NULL OR r.left_at < ?)'
+                " AND (json_extract(i.body, '$.content.files.vote') IS NOT NULL"
+                " OR json_extract(i.body, '$.content.files.comments') = 1) ORDER BY r.received_at LIMIT 50",
+                (target['person_id'], target['tool'], target['machine'], target['id'], now - RESUMES_WITHIN,
+                 now - reoffer_after, now - reoffer_after)):
+            if not same_project(project_of(row), project_of(target)):
+                continue
+            if not self._run('UPDATE responses SET left_to = ?, left_at = ? WHERE id = ? AND state IN (?, ?)'
+                             ' AND (left_at IS NULL OR left_at < ?)',
+                             (target['id'], now, row['id'], *OPEN_STATES, now - reoffer_after)).rowcount:
+                continue
+            item = self.item(row['target_id'], row['item_id'])
+            if item is not None:
+                due.append({'session': row['session_name'], 'item': item, 'response': response_of(row)})
+        return due
+
+    def left_seen(self, target: sqlite3.Row, response_ids: Iterable[str], key: Key) -> list[dict[str, Any]]:
+        """This session has told Claude of these votes: they are settled, and
+        their questions are gone from the session that ended."""
+        taken = []
+        for response_id in response_ids:
+            row = self._one('SELECT target_id, item_id FROM responses WHERE id = ? AND left_to = ?',
+                            (response_id, target['id']))
+            if row is None or not self.settle(response_id, 'accepted', outcome='taken by a later session', key=key,
+                                              only_from=OPEN_STATES):
+                continue
+            with self._lock:
+                self._db.execute(
+                    'INSERT INTO retired_items (target_id, id, revision, fingerprint)'
+                    ' SELECT target_id, id, revision, fingerprint FROM items WHERE target_id = ? AND id = ?'
+                    ' ON CONFLICT (target_id, id) DO UPDATE SET revision = excluded.revision,'
+                    ' fingerprint = excluded.fingerprint', (row['target_id'], row['item_id']))
+                self._db.execute('DELETE FROM items WHERE target_id = ? AND id = ?', (row['target_id'], row['item_id']))
+            taken.append({'id': response_id, 'target': row['target_id']})
+        return taken
 
     def hold(self, response_id: str, waiting: str, reason: str | None, key: Key) -> None:
         """The target has the response but holds it until its person does
@@ -1370,6 +1504,7 @@ def response_of(row: sqlite3.Row) -> dict[str, Any]:
         'id': row['id'],
         'target': row['target_id'],
         'item': row['item_id'],
+        'title': row['title'],
         'itemRevision': row['item_revision'],
         'client': row['client'],
         'action': row['action'],

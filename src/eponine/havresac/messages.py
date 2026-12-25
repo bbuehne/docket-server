@@ -40,6 +40,13 @@ class BundleIn(Strict):
     files: Annotated[list[FileIn], Field(min_length=1, max_length=MAX_FILES)]
 
 
+class PiecesIn(Strict):
+    """What a stakeholder's browser says of the file it is about to send: all
+    else about it is in its ticket."""
+
+    pieces: Annotated[list[Sha256], Field(min_length=1, max_length=25_000)]
+
+
 class KeepIn(Strict):
     """What a bundle's owner wants for it. `keepDays`: at least so many days
     from now. `keepForGood`: until they remove it. `notice`: whether to tell

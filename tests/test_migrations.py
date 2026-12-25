@@ -23,8 +23,17 @@ def first_database(path: Path) -> Path:
     return path
 
 
+def before_uploads(db: sqlite3.Connection) -> None:
+    """Takes back change 5, to stand for a database from before it."""
+    db.execute('DROP TABLE uploads')
+    for table, column in (('shares', 'can_upload'), ('stakeholder_questions', 'wants_files'), ('passed_on', 'files'),
+                          ('responses', 'title'), ('responses', 'left_to'), ('responses', 'left_at')):
+        db.execute(f'ALTER TABLE {table} DROP COLUMN {column}')
+
+
 def before_demonstrations(db: sqlite3.Connection) -> None:
-    """Takes back change 4, to stand for a database from before it."""
+    """Takes back changes 5 and 4, to stand for a database from before them."""
+    before_uploads(db)
     for table in ('stakeholder_opened', 'passed_on', 'passed_on_deliveries'):
         db.execute(f'DROP TABLE {table}')
     db.execute('ALTER TABLE stakeholder_questions DROP COLUMN files')
@@ -99,6 +108,23 @@ def test_a_running_servers_database_gains_issue_lists_and_is_copied_first(tmp_pa
     assert store.person_by_name('sam') is not None and store.issue_lists(1) == []
     store.close()
     assert 'issue_lists' not in shape(tmp_path / 'e.sqlite3.before-change-3')
+
+
+def test_nobody_may_send_files_until_let_in_by_name(tmp_path: Path) -> None:
+    path = tmp_path / 'e.sqlite3'
+    store = Store(path)
+    owner, dana = store.add_person('sam'), store.add_person('dana')
+    store.add_share(owner, 'm', 'r', person_id=dana, stakeholder=True, can_upload=True)
+    store.close()
+    whole = shape(path)
+    with closing(sqlite3.connect(path)) as db:
+        before_uploads(db)
+        db.execute('PRAGMA user_version = 4')
+    store = Store(path)
+    assert store.uploaders_of(owner, 'm', 'r') == set(), 'a stakeholder from before still is one, and no more'
+    assert len(store.shares_given(owner)) == 1
+    store.close()
+    assert shape(path) == whole
 
 
 def test_a_change_that_fails_leaves_nothing_of_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

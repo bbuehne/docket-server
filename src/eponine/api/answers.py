@@ -15,7 +15,6 @@ from .server import Server
 
 def add(app: FastAPI, server: Server) -> None:
     store = server.store
-    hub = server.hub
     deciding = server.deciding
     seeing = server.seeing
     answering = server.answering
@@ -68,7 +67,7 @@ def add(app: FastAPI, server: Server) -> None:
         # within the moment, and that is told of too.
         server.announce_response(key.person_id, response_id)
         if state == 'pending':
-            hub.wake_target(target_id)
+            server.wake_for(target)
         return store.response(response_id) or {}
 
     @app.get('/v1/review', response_model=Responses)
@@ -114,7 +113,7 @@ def add(app: FastAPI, server: Server) -> None:
                 resend(response, key, body)
         server.announce_response(key.person_id, response_id)
         if body.decision == 'send':
-            hub.wake_target(response['target'])
+            server.wake_for(target)
         return store.response(response_id) or {}
 
     def resend(response: dict[str, Any], key: Key, body: ResolveIn) -> None:

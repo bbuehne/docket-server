@@ -30,7 +30,7 @@ from ..callers import address_of
 from . import digest, types
 from .config import Settings
 from .issuer import Caller, Issuer, Ticket, Unreachable
-from .messages import MAX_FILES, BundleIn, KeepIn, TemplateEditIn, TemplateIn, ToldIn
+from .messages import MAX_FILES, BundleIn, KeepIn, PiecesIn, TemplateEditIn, TemplateIn, ToldIn
 from .shelf import BUNDLE_ID, FOR_GOOD, Refused, Shelf, gone_from_here
 from .templates import Templates, tool_view
 
@@ -212,6 +212,21 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
     def as_owner(request: Request, authorization: Annotated[str | None, Header()] = None) -> Ticket:
         return ticket_of(request, bearer(request, authorization), 'manage')
 
+    def as_sender(bundle: str, request: Request, authorization: Annotated[str | None, Header()] = None) -> Ticket:
+        """A stakeholder's browser, sending in the one file its ticket names."""
+        ticket = ticket_of(request, bearer(request, authorization), 'add')
+        if ticket.bundle != bundle or ticket.file is None:
+            raise gone_from_here()
+        return ticket
+
+    def of_tools(bundle: str, caller: Caller) -> Any:
+        """A bundle its person's tools put here. What other people sent in is
+        missing to them: a session gets that from its owner, or not at all."""
+        row = shelf.owned(bundle, caller.person)
+        if row['sent_by'] is not None:
+            raise gone_from_here()
+        return row
+
     def as_eponine(request: Request, authorization: Annotated[str | None, Header()] = None) -> Ticket:
         return ticket_of(request, bearer(request, authorization), 'server')
 
@@ -229,7 +244,7 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
                 'goesAt': None if row['gone_at'] else shelf.goes_at(row), 'goneAt': row['gone_at'], 'files': files}
         if for_owner:
             view |= {'project': row['project'], 'madeBy': row['made_by'], 'notice': bool(row['wants_notice']),
-                     'keptForGood': row['kept_until'] == FOR_GOOD, 'reason': reason_of(row)}
+                     'isSentIn': row['sent_by'] is not None, 'keptForGood': row['kept_until'] == FOR_GOOD, 'reason': reason_of(row)}
         return view
 
     def reason_of(row: Any) -> str:
@@ -261,6 +276,8 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
             'digest': digest.METHOD,
             'pieceBytes': digest.PIECE,
             'types': types.endings(list(settings.types.attached)),
+            # What stakeholders may send in, which is less.
+            'uploads': {'fileBytes': settings.upload_bytes, 'types': types.endings(list(settings.types.uploaded))},
             # A page of a tool's own to show them in; null: not taken here.
             'page': None if settings.server.pages is None else {'type': types.PAGE, 'bytes': types.PAGE_BYTES},
         }, headers=OPEN)
@@ -273,29 +290,52 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         fingerprint = hashlib.sha256(json.dumps(said, sort_keys=True).encode('utf-8')).hexdigest()
         shelf.add(bundle, caller.person, caller.label, fingerprint, body.title, body.note, body.project, said['files'],
                   body.attached)
-        return bundle_view(shelf.owned(bundle, caller.person), for_tool=True)
+        return bundle_view(of_tools(bundle, caller), for_tool=True)
 
     @app.get('/v1/bundles/{bundle}')
     def get_bundle(bundle: str, caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
-        return bundle_view(shelf.owned(bundle, caller.person), for_tool=True)
+        return bundle_view(of_tools(bundle, caller), for_tool=True)
 
     @app.put('/v1/bundles/{bundle}/files/{number}/pieces/{piece}')
     async def put_piece(bundle: str, number: int, piece: int, request: Request,
                         caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
         """One piece of a file, its bytes as the whole body."""
-        data = await request.body()
+        of_tools(bundle, caller)
+        return await asyncio.to_thread(take, bundle, caller.person, number, piece, await request.body())
 
-        def take() -> dict[str, Any]:
-            shelf.take_piece(bundle, caller.person, number, piece, data, hashlib.sha256(data).hexdigest())
-            row = shelf.file(bundle, number)
-            return {'state': row['state'], 'missing': shelf.missing(row)}
+    def take(bundle: str, owner: int, number: int, piece: int, data: bytes) -> dict[str, Any]:
+        shelf.take_piece(bundle, owner, number, piece, data, hashlib.sha256(data).hexdigest())
+        row = shelf.file(bundle, number)
+        return {'state': row['state'], 'missing': shelf.missing(row)}
 
-        return await asyncio.to_thread(take)
+    @app.put('/v1/uploads/{bundle}')
+    def start_upload(bundle: str, body: PiecesIn, sender: Annotated[Ticket, Depends(as_sender)]) -> JSONResponse:
+        """A file from a stakeholder: announced here, or taken up again where it
+        stopped. What it is comes from the ticket; its pieces must be that file's."""
+        said = sender.file
+        assert said is not None
+        file = {'label': said.name, 'name': said.name, 'type': said.type, 'size': said.size, 'digest': said.digest,
+                'pieces': body.pieces}
+        shelf.add(bundle, sender.owner, said.sender_name, said.digest, said.title, '', said.project, [file], True, said.sender)
+        row = shelf.file(bundle, 0)
+        return JSONResponse({'state': row['state'], 'missing': shelf.missing(row)}, headers=OPEN)
+
+    @app.put('/v1/uploads/{bundle}/pieces/{piece}')
+    async def put_upload_piece(bundle: str, piece: int, request: Request,
+                               sender: Annotated[Ticket, Depends(as_sender)]) -> JSONResponse:
+        return JSONResponse(await asyncio.to_thread(take, bundle, sender.owner, 0, piece, await request.body()), headers=OPEN)
+
+    @app.options('/v1/uploads/{bundle}')
+    @app.options('/v1/uploads/{bundle}/pieces/{piece}')
+    def upload_asked_first() -> Response:
+        return Response(status_code=204, headers={**OPEN, 'Access-Control-Allow-Methods': 'PUT',
+                                                  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+                                                  'Access-Control-Max-Age': '3600'})
 
     @app.delete('/v1/bundles/{bundle}')
     def withdraw(bundle: str, caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
         """A tool takes back what it attached by mistake."""
-        shelf.owned(bundle, caller.person)
+        of_tools(bundle, caller)
         _remove(bundle, 'withdrawn')
         return {'gone': True}
 
@@ -448,6 +488,22 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         """Whether cleaning up goes well, and whom to tell of what: Eponine
         knows people's devices, Havresac doesn't."""
         return {'tidiedAt': shelf.tidied_at(), 'notices': shelf.notices()}
+
+    @app.get('/v1/state/uploads/{bundle}')
+    def upload_state(bundle: str, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:
+        """Whether a file that was sent in is all here."""
+        row = seen(bundle)
+        if row['sent_by'] is None:
+            raise gone_from_here()
+        return {'state': shelf.file(bundle, 0)['state']}
+
+    @app.delete('/v1/state/uploads/{bundle}')
+    def take_upload_back(bundle: str, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:
+        """Its sender takes it back."""
+        if seen(bundle)['sent_by'] is None:
+            raise gone_from_here()
+        _remove(bundle, 'withdrawn')
+        return {'gone': True}
 
     @app.get('/v1/state/templates')
     def templates_of(owner: int, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:

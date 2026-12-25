@@ -294,3 +294,12 @@ button.project-banner { cursor: pointer; }
 /* Names and reasons a tool made up may be one long word: they break. */
 .group-head > span, .chip { min-width: 0; overflow-wrap: anywhere; }
 .group-head button { flex: 0 0 auto; }
+
+/* Files that stakeholders send in. */
+.sent-in { border-top: 1px solid var(--line); margin: 0.8rem 0; padding-top: 0.4rem; }
+.sent-in h3 { font-size: 0.95rem; margin: 0.2rem 0 0.5rem; }
+.sent { margin-bottom: 0.8rem; }
+.sent .file { margin-bottom: 0.2rem; }
+.sent .file :is(img, video) { max-height: 14rem; }
+.going progress { width: 100%; accent-color: var(--accent); }
+.going p { margin: 0.2rem 0; overflow-wrap: anywhere; }

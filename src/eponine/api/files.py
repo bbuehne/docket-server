@@ -28,7 +28,7 @@ from pydantic import Field
 
 from ..models import LINE_PATTERN, Strict
 from ..push import Pusher
-from ..store import Key, Store
+from ..store import Key, project_name, project_of, Store
 from .server import Server
 
 log = logging.getLogger(__name__)
@@ -50,6 +50,8 @@ class TicketIn(Strict):
     target: Annotated[str, Field(max_length=64)] = ''
     item: Annotated[str, Field(max_length=64)] = ''
     question: Annotated[int, Field(ge=1, le=2 ** 62)] | None = None
+    #: One file that was sent in under the question, instead of the question's own.
+    upload: Annotated[int, Field(ge=1, le=2 ** 62)] | None = None
 
 
 class KeepPageIn(TicketIn):
@@ -88,6 +90,17 @@ def question_shown(store: Store, question_id: int, person_id: int) -> Any:
     return row if row['owner_id'] == person_id or store.sent_to(row, person_id) else None
 
 
+def upload_shown(store: Store, upload_id: int, person_id: int) -> Any:
+    """A file sent in that this person may open, with its question: they own
+    the question, or sent the file themself."""
+    upload = store.upload(upload_id)
+    row = None if upload is None or upload['removed_at'] is not None else store.stakeholder_question(upload['question_id'])
+    if upload is None or row is None:
+        return None
+    is_theirs = upload['person_id'] == person_id and store.sent_to(row, person_id)
+    return (upload, row) if row['owner_id'] == person_id or is_theirs else None
+
+
 # -- tickets: signed here, and checked here -----------------------------------------
 
 
@@ -97,12 +110,13 @@ def _signature(store: Store, body: str) -> str:
 
 
 def make_ticket(store: Store, kind: str, owner: int, key: Key | None = None, bundle: str = '',
-                target: str = '', question: int | None = None) -> dict[str, Any]:
+                target: str = '', question: int | None = None, upload: int | None = None) -> dict[str, Any]:
     """Opens files for a while: `view` one bundle, `manage` all of a person's,
-    `server` for Eponine's own calls. It names the key it was given to, so
+    `add` one file that a stakeholder sends in, `server` for Eponine's own calls. It names the key it was given to, so
     signing out ends it."""
     expires_at = store.now() + TICKET_FOR
-    said = {'kind': kind, 'owner': owner, 'bundle': bundle, 'target': target, 'question': question, 'expiresAt': expires_at,
+    said = {'kind': kind, 'owner': owner, 'bundle': bundle, 'target': target, 'question': question, 'upload': upload,
+            'expiresAt': expires_at,
             'key': None if key is None else key.id, 'person': None if key is None else key.person_id}
     body = base64.urlsafe_b64encode(json.dumps(said, separators=(',', ':')).encode('ascii')).decode('ascii').rstrip('=')
     return {'ticket': f'{body}.{_signature(store, body)}', 'expiresAt': expires_at}
@@ -119,14 +133,39 @@ def read_ticket(store: Store, ticket: str) -> dict[str, Any] | None:
         return None
     if said['key'] is not None and not store.key_works(said['key']):
         return None
-    if said['kind'] == 'view' and said.get('question') is not None:
+    found = {name: said[name] for name in ('kind', 'owner', 'bundle', 'expiresAt')}
+    upload_id = said.get('upload')
+    if said['kind'] == 'add':
+        file = incoming(store, upload_id, said['person'])
+        return None if file is None else {**found, 'file': file}
+    if said['kind'] == 'view' and upload_id is not None and said['target']:
+        target, upload = store.target(said['target']), store.upload(upload_id)
+        if target is None or upload is None or not store.is_passed_to(
+                upload, said['person'], target['machine'], project_of(target)):
+            return None
+    elif said['kind'] == 'view' and upload_id is not None:
+        if upload_shown(store, upload_id, said['person']) is None:
+            return None
+    elif said['kind'] == 'view' and said.get('question') is not None:
         if question_shown(store, said['question'], said['person']) is None:
             return None
     elif said['kind'] == 'view':
         target = store.target(said['target'])
         if target is None or store.access_to(target, said['person']) is None:
             return None
-    return {name: said[name] for name in ('kind', 'owner', 'bundle', 'expiresAt')}
+    return found
+
+
+def incoming(store: Store, upload_id: int, person_id: int) -> dict[str, Any] | None:
+    """The one file an `add` ticket lets in, while its sender still may."""
+    upload = store.upload(upload_id)
+    question = None if upload is None or upload['removed_at'] is not None else store.stakeholder_question(upload['question_id'])
+    if upload is None or question is None or upload['person_id'] != person_id or not store.may_upload(question, person_id):
+        return None
+    # Its sender can read this too, so it names the project and not its folder.
+    return {'sender': person_id, 'senderName': upload['person_name'], 'project': project_name(question['root']),
+            'title': f"For: {question['title']}", 'name': upload['name'], 'type': upload['type'], 'size': upload['size'],
+            'digest': upload['digest']}
 
 
 # -- the calls ------------------------------------------------------------------------
@@ -154,6 +193,13 @@ def add(app: FastAPI, server: Server) -> None:
     def ticket(body: TicketIn, key: Annotated[Key, Depends(server.seeing)]) -> dict[str, Any]:
         """Opens the files of one item, for someone who may see it."""
         where = address()
+        if body.upload is not None:
+            opened = upload_shown(store, body.upload, key.person_id)
+            if opened is None:
+                raise HTTPException(404, 'no such file for you')
+            upload, row = opened
+            return {**make_ticket(store, 'view', row['owner_id'], key, upload['bundle'], upload=upload['id']),
+                    'address': where, 'pages': None}
         if body.question is not None:
             row = question_shown(store, body.question, key.person_id)
             if row is None:
@@ -229,7 +275,8 @@ def add(app: FastAPI, server: Server) -> None:
         value, and all this says of one is whether something waits on it."""
         address()
         server.knock(request)
-        waiting, shown = store.bundles_waiting(), store.bundles_shown()
+        # What stakeholders sent in waits with its question, for its owner alone.
+        waiting, shown = store.bundles_waiting() | store.bundles_sent_in(), store.bundles_shown()
         asked = [(one.bundle, one.owner) for one in body.bundles]
         return {'inUse': [one[0] for one in asked if one in waiting or one in shown],
                 'shown': [one[0] for one in asked if one in shown]}

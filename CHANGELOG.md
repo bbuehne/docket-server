@@ -10,6 +10,14 @@ version running, and `formats`, which changes whenever a message does.
 
 ### Added
 
+- A stakeholder question can ask for files, and the people its owner lets can
+  send photos, recordings, videos, PDFs and logs on the page. Only the owner
+  sees them, and ticks which ones a session gets. New settings for Havresac:
+  `uploaded_file_mb`, `uploads_per_person_gb` and `types.uploaded`.
+- A vote on a question whose session has ended goes to the next session of the
+  same project on the same computer.
+- A response carries the title of what it answers.
+
 - A draft of a stakeholder question says who it would go to, or that its project
   has no stakeholders yet, and one can be added right there.
 

@@ -2,7 +2,7 @@ import { call } from '../shared/api.js';
 import { asText, el, fill } from '../shared/dom.js';
 import { loadAll } from './live.js';
 import { showProject } from './projects.js';
-import { drawDiscord } from './stakeholders.js';
+import { drawDiscord, loadStakeholder } from './stakeholders.js';
 import { render, state } from './state.js';
 import { loadWhom } from './whom.js';
 
@@ -59,6 +59,8 @@ async function fillSharing(box, project) {
       el('span', { text: one.person ? one.person : `team ${asText(one.team)}` }),
       el('span', { class: 'muted', text: one.stakeholder ? 'stakeholder: its stakeholder questions only'
         : !one.canAnswer ? 'sees' : one.straightThrough ? 'answers, straight through' : 'answers, with your OK' }),
+      one.stakeholder && one.person ? el('label', { class: 'check' }, [el('input', { type: 'checkbox', checked: one.canUpload,
+        'aria-label': `${one.person} may send files`, onchange: event => letSend(one, event.target) }), ' May send files, when a question asks for some']) : null,
       el('button', {
         type: 'button', class: 'quiet', text: 'Remove',
         onclick: async () => {
@@ -71,6 +73,9 @@ async function fillSharing(box, project) {
     ])))
     : el('p', { class: 'muted', text: 'Not shared with anyone.' });
   const error = el('p', { class: 'error', role: 'alert' });
+  const letSend = (one, box) => call('POST', '/v1/shares', { machine: one.machine, root: one.root, person: one.person, stakeholder: true, canUpload: box.checked })
+    .then(() => loadStakeholder(true))
+    .catch(failure => { error.textContent = asText(failure.message); box.checked = !box.checked; });
   const form = el('form', {
     class: 'share-form',
     onsubmit: async event => {

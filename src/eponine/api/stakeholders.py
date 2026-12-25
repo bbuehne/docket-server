@@ -20,8 +20,8 @@ from ..models import (
     StakeholderAnswerIn, StakeholderDecideIn, StakeholderEditIn, StakeholderQuestion, StakeholderQuestionIn,
     StakeholderPassOnIn, StakeholderQuestions, StakeholderSettings, StakeholderSettingsIn,
 )
-from ..store import Key, project_of, same_project, Store
-from .server import Server
+from ..store import Key, project_of, Store
+from .server import Questions, Server
 
 
 #: An answer's words, comments on its files included.
@@ -42,6 +42,19 @@ def add(app: FastAPI, server: Server) -> None:
         people = [store.person(one) for one in ids]
         return [person['name'] for person in people if person]
 
+    def upload_view(row: Any, passed_at: float | None) -> dict[str, Any]:
+        return {'id': row['id'], 'person': row['person_name'], 'name': row['name'], 'type': row['type'],
+                'size': row['size'], 'digest': row['digest'], 'bundle': row['bundle'], 'addedAt': row['added_at'],
+                'arrivedAt': row['arrived_at'], 'passedOnAt': passed_at}
+
+    def senders_of(row: Any) -> list[dict[str, Any]]:
+        """Whom a question that asks for files is for (a draft for nobody in
+        particular: all the project's), and who of them may send any."""
+        whom = json.loads(row['addressees']) or store.stakeholders_of(row['owner_id'], row['machine'], row['root'])
+        may = store.uploaders_of(row['owner_id'], row['machine'], row['root'])
+        people = [store.person(one) for one in whom]
+        return [{'person': one['name'], 'canUpload': one['id'] in may} for one in people if one]
+
     def question_view(row: Any, person_id: int) -> dict[str, Any]:
         mine = row['owner_id'] == person_id
         owner = store.person(row['owner_id'])
@@ -50,6 +63,9 @@ def add(app: FastAPI, server: Server) -> None:
                     'votes': json.loads(one['votes']), 'words': words_of(row, one), 'answeredAt': one['answered_at'],
                     'passedOnAt': passed.get(one['id'])}
                    for one in store.stakeholder_answers(row['id']) if mine or one['person_id'] == person_id]
+        handed = store.files_passed_at(row['id']) if mine else {}
+        uploads = [upload_view(one, handed.get(one['id'])) for one in store.uploads_of(row['id'])
+                   if (mine and one['arrived_at'] is not None) or one['person_id'] == person_id]
         addressees = json.loads(row['addressees'])
         return {'id': row['id'], 'project': server.project_name_of(row['root']), 'owner': owner['name'] if owner else '',
                 'machine': row['machine'] if mine else None, 'root': row['root'] if mine else None,
@@ -58,6 +74,8 @@ def add(app: FastAPI, server: Server) -> None:
                 'state': row['state'], 'createdAt': row['created_at'], 'sentAt': row['sent_at'],
                 'decidedAt': row['decided_at'], 'decision': row['decision'], 'answers': answers, 'mine': mine,
                 'files': None if row['files'] is None else json.loads(row['files']),
+                'wantsFiles': bool(row['wants_files']), 'canUpload': not mine and store.may_upload(row, person_id),
+                'uploads': uploads, 'senders': senders_of(row) if mine and row['wants_files'] else [],
                 'opened': [{'person': one['person_name'], 'openedAt': one['opened_at']}
                            for one in store.opened(row['id'])] if mine else []}
 
@@ -105,10 +123,7 @@ def add(app: FastAPI, server: Server) -> None:
                 and person_id in store.stakeholders_of(row['owner_id'], row['machine'], row['root']))
 
     def wake_sessions(row: Any) -> None:
-        for target in store.targets_of(row['owner_id']):
-            if (target['ended_at'] is None and target['machine'] == row['machine']
-                    and same_project(project_of(target), row['root'])):
-                hub.wake_target(target['id'])
+        server.wake_project(row['owner_id'], row['machine'], row['root'])
 
     def address_for(owner_id: int, request: Request) -> str:
         """This server's address as people reach it, for a link sent elsewhere.
@@ -154,6 +169,8 @@ def add(app: FastAPI, server: Server) -> None:
         target = server.owned_target(target_id, key)
         if body.files is not None and server.files is None:
             raise HTTPException(400, 'this server has no place for files')
+        if body.wantsFiles and server.files is None:
+            raise HTTPException(400, 'this server has no place for files, so it can\'t ask for any')
         root = project_of(target)
         addressees = resolve_addressees(key.person_id, target['machine'], root, body.to)
         goes = bool(addressees) and not store.approves_each(key.person_id, target['machine'], root)
@@ -164,7 +181,8 @@ def add(app: FastAPI, server: Server) -> None:
         question_id = store.add_stakeholder_question(
             key.person_id, target['machine'], root, target_id, title=body.title, context=body.context,
             options=body.options, recommend=body.recommend, addressees=[] if not body.to else addressees,
-            state='out' if goes else 'draft', files=None if body.files is None else body.files.model_dump())
+            state='out' if goes else 'draft', files=None if body.files is None else body.files.model_dump(),
+            wants_files=body.wantsFiles)
         row = store.stakeholder_question(question_id)
         if goes:
             store.edit_stakeholder_question(question_id, addressees=addressees)
@@ -249,15 +267,18 @@ def add(app: FastAPI, server: Server) -> None:
     def pass_on_stakeholder_answers(question_id: int, body: StakeholderPassOnIn,
                                     key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
         """The owner lets the project's sessions read some answers as they are
-        now. The question stays open."""
+        now, and have some of the files sent in. The question stays open."""
         row = owned_question(question_id, key)
         if row['state'] != 'out':
             raise HTTPException(409, f'this question is {row["state"]}: only one that is out has answers to pass on')
         given = [one for one in store.stakeholder_answers(question_id) if one['id'] in body.answers]
         words = [{'person': one['person_name'], 'text': words_of(row, one)} for one in given]
-        if (len(given) != len(set(body.answers))
-                or not store.pass_on(question_id, body.answers, words, body.note.strip(), key.person_id)):
-            raise HTTPException(409, 'one of these answers changed meanwhile, or the question was closed: read it again')
+        files = [{'id': one['id'], 'person': one['person_name'], 'name': one['name'], 'type': one['type'],
+                  'size': one['size'], 'digest': one['digest']}
+                 for one in store.uploads_of(question_id) if one['id'] in body.files]
+        if (len(given) != len(set(body.answers)) or len(files) != len(set(body.files))
+                or not store.pass_on(question_id, body.answers, words, body.note.strip(), key.person_id, files)):
+            raise HTTPException(409, 'one of these changed meanwhile, or the question was closed: read it again')
         wake_sessions(row)
         stakeholder_changed(row)
         return question_view(row, key.person_id)
@@ -322,6 +343,8 @@ def add(app: FastAPI, server: Server) -> None:
             store.set_shows_new_pages(key.person_id, target['machine'], root, body.showNewPages)
         return get_stakeholder_settings(target_id, key, request)
 
+    server.questions = Questions(question_view, stakeholder_changed, tell, upload_view)
+
 
 def votes_on(row: Any, body: StakeholderAnswerIn) -> list[dict[str, Any]]:
     """An answer's votes and comments, in the files' order, if they are what
@@ -369,7 +392,7 @@ def words_of(row: Any, answer: Any) -> str:
 
 def passed_view(row: Any) -> dict[str, Any]:
     return {'id': row['id'], 'question': row['question_id'], 'title': row['title'], 'words': json.loads(row['words']),
-            'note': row['note'], 'passedAt': row['passed_at']}
+            'note': row['note'], 'passedAt': row['passed_at'], 'files': json.loads(row['files'])}
 
 
 def decision_view(store: Store, row: Any) -> dict[str, Any]:

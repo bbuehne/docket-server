@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from . import digest, types
-from .config import GIB, Settings
+from .config import GIB, MIB, Settings
 
 log = logging.getLogger(__name__)
 
@@ -115,6 +115,10 @@ MIGRATIONS = (
       made_at REAL NOT NULL,
       PRIMARY KEY (template, number)
     );
+    """,
+    # Who sent a bundle in, when that isn't one of its owner's own tools.
+    """
+    ALTER TABLE bundles ADD COLUMN sent_by INTEGER;
     """,
 )
 
@@ -199,7 +203,7 @@ class Shelf:
     # -- making a bundle, and its files arriving ---------------------------------
 
     def add(self, bundle: str, owner: int, made_by: str, fingerprint: str, title: str, note: str, project: str,
-            files: list[dict[str, Any]], attached: bool = False) -> None:
+            files: list[dict[str, Any]], attached: bool = False, sent_by: int | None = None) -> None:
         """A new bundle, its files still to come. Sent again just the same, it
         changes nothing: a sender that heard no reply may simply repeat it. An
         upload given up on as unfinished is opened again by it, from the start."""
@@ -211,26 +215,34 @@ class Shelf:
                     return
                 raise Refused(409, 'id_taken', 'that bundle id is in use for something else')
             for one in files:
-                self._acceptable(one)
-            self._room_for(db, owner, sum(one['size'] for one in files))
+                self._acceptable(one, sent_by is not None)
+            self._room_for(db, owner, sum(one['size'] for one in files), sent_by, project)
             keep = self.settings.keep
             db.execute('INSERT INTO bundles (id, owner, fingerprint, title, note, project, made_by, made_at, used_at,'
-                       ' after_answer_days, unanswered_days, shared_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                       ' after_answer_days, unanswered_days, shared_days, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                        (bundle, owner, fingerprint, title, note, project, made_by, self.now(),
                         self.now() if attached else None,
-                        keep.after_answer_days, keep.unanswered_days, keep.shared_days))
+                        keep.after_answer_days, keep.unanswered_days, keep.shared_days, sent_by))
             db.executemany("INSERT INTO files (bundle, number, label, name, type, size, digest, pieces, state, changed_at)"
                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)",
                            [(bundle, number, one['label'], one['name'], one['type'], one['size'], one['digest'],
                              ''.join(one['pieces']), self.now()) for number, one in enumerate(files)])
 
-    def _room_for(self, db: sqlite3.Connection, owner: int, total: int) -> None:
+    def _room_for(self, db: sqlite3.Connection, owner: int, total: int, sent_by: int | None = None,
+                  project: str = '') -> None:
+        if sent_by is not None:
+            theirs = db.execute("SELECT COALESCE(SUM(size), 0) FROM files JOIN bundles ON bundles.id = files.bundle"
+                                " WHERE owner = ? AND sent_by = ? AND project = ? AND files.state IN ('waiting', 'ready')",
+                                (owner, sent_by, project)).fetchone()[0]
+            if theirs + total > self.settings.sender_bytes:
+                raise Refused(507, 'no_space', 'your files here would take more than the '
+                                               f'{self.settings.sizes.uploads_per_person_gb} GB one person may send in for a project')
         held = db.execute("SELECT COALESCE(SUM(size), 0) FROM files JOIN bundles ON bundles.id = files.bundle"
                           " WHERE owner = ? AND files.state IN ('waiting', 'ready')", (owner,)).fetchone()[0]
         held += db.execute('SELECT COALESCE(SUM(size), 0) FROM versions JOIN templates ON templates.id = versions.template'
                            ' WHERE owner = ?', (owner,)).fetchone()[0]
         if held + total > self.settings.person_bytes:
-            raise Refused(507, 'no_space', 'your files would take more than the '
+            raise Refused(507, 'no_space', 'the files would take more than the '
                                            f'{self.settings.sizes.total_per_person_gb} GB each person has here')
         # What is promised to uploads under way is counted as used already.
         promised = db.execute("SELECT COALESCE(SUM(size), 0) FROM files WHERE state = 'waiting'").fetchone()[0]
@@ -249,8 +261,8 @@ class Shelf:
         if not numbers:
             return
         for number in numbers:
-            self._acceptable(files[number])
-        self._room_for(db, known['owner'], sum(files[number]['size'] for number in numbers))
+            self._acceptable(files[number], known['sent_by'] is not None)
+        self._room_for(db, known['owner'], sum(files[number]['size'] for number in numbers), known['sent_by'], project)
         db.executemany("UPDATE files SET state = 'waiting', why = NULL, changed_at = ? WHERE bundle = ? AND number = ?",
                        [(self.now(), known['id'], number) for number in numbers])
         if known['gone_at'] is not None:
@@ -258,14 +270,16 @@ class Shelf:
                        ' used_at = ?, released_at = NULL WHERE id = ?',
                        (title, note, project, self.now(), self.now() if attached else None, known['id']))
 
-    def _acceptable(self, one: dict[str, Any]) -> None:
-        if one['size'] > self.settings.file_bytes:
-            raise Refused(413, 'too_large', f"{one['label']} is larger than the {self.settings.sizes.attached_file_mb} MB "
-                                            'a file may be here')
-        is_page = one['type'] == types.PAGE and self.settings.server.pages is not None
+    def _acceptable(self, one: dict[str, Any], is_sent_in: bool = False) -> None:
+        sizes, kinds = self.settings.sizes, self.settings.types
+        most, families = (sizes.uploaded_file_mb, kinds.uploaded) if is_sent_in else (sizes.attached_file_mb, kinds.attached)
+        if one['size'] > most * MIB:
+            raise Refused(413, 'too_large', f"{one['label']} is larger than the {most} MB a file may be here")
+        # A page runs a script, which only the owner's own tools may bring.
+        is_page = one['type'] == types.PAGE and self.settings.server.pages is not None and not is_sent_in
         if is_page and one['size'] > types.PAGE_BYTES:
             raise Refused(413, 'too_large', f"{one['label']} is larger than the {types.PAGE_BYTES // 2 ** 20} MB a page may be here")
-        if not is_page and one['type'] not in types.endings(list(self.settings.types.attached)).values():
+        if not is_page and one['type'] not in types.endings(list(families)).values():
             raise Refused(415, 'type_not_accepted', f"{one['label']} is {one['type']}, which is not accepted here")
         if len(one['pieces']) != digest.pieces_of(one['size']) or digest.of_pieces(one['pieces']) != one['digest']:
             raise Refused(422, 'digest_mismatch', f"the pieces listed for {one['label']} don't make up its digest")

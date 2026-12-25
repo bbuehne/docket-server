@@ -29,6 +29,7 @@ from .push import Pusher
 from .store import Store
 from .api import (
     answers, clients, files as file_calls, issue_lists, keys, machines, notifications, pages, sessions, sharing, signin, stakeholders, teams,
+    uploads,
 )
 from .api.server import Server
 from .api.files import Files
@@ -45,8 +46,8 @@ PURGE_EVERY = 3600.0
 
 #: In the order their paths are tried: the pages come last, since one of theirs
 #: takes any path under /docket/.
-CALLS = (sessions, clients, answers, signin, machines, keys, teams, sharing, stakeholders, notifications, issue_lists,
-         file_calls, pages)
+CALLS = (sessions, clients, answers, signin, machines, keys, teams, sharing, stakeholders, uploads, notifications,
+         issue_lists, file_calls, pages)
 
 
 def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access: AccessGate | None = None,

@@ -173,6 +173,17 @@ class PassedOnSeen(Strict):
     seen: int
 
 
+class LeftSeenIn(Strict):
+    """The votes left for an earlier session that this one has told Claude
+    of, by the ids of their responses, as DecisionsSeenIn."""
+
+    ids: Annotated[list[Annotated[str, _line(64, min_length=1)]], Field(min_length=1, max_length=50)]
+
+
+class LeftSeen(Strict):
+    seen: int
+
+
 class OutcomeIn(Strict):
     """What a target made of a response it was given."""
 
@@ -317,6 +328,9 @@ class ShareIn(Strict):
     #: A stakeholder share instead: the person or team sees and answers the
     #: project's stakeholder questions only, never its sessions or other items.
     stakeholder: bool = False
+    #: With `stakeholder`, for one person: they may send files in, under a
+    #: question that asks for some.
+    canUpload: bool = False
 
 
 # -- stakeholder questions ------------------------------------------------------------
@@ -395,6 +409,9 @@ class StakeholderQuestionIn(Strict):
     recommend: Annotated[str, _line(300)] | None = None
     to: Annotated[list[Annotated[str, _line(200, min_length=1)]], Field(max_length=50)] = Field(default_factory=list)
     files: ShownFiles | None = None
+    #: It asks them for files, such as screenshots. Those the owner lets may
+    #: add some; a session gets one only when the owner passes it on.
+    wantsFiles: bool = False
 
 
 class StakeholderEditIn(Strict):
@@ -418,10 +435,28 @@ class StakeholderAnswerIn(Strict):
 
 class StakeholderPassOnIn(Strict):
     """What the owner passes on to the project's sessions while the question
-    stays open: some answers, by id, with a note of their own if they like."""
+    stays open: some answers, or files that were sent in, or both, by id, with
+    a note of their own if they like."""
 
-    answers: Annotated[list[int], Field(min_length=1, max_length=50)]
+    answers: Annotated[list[int], Field(max_length=50)] = Field(default_factory=list)
+    files: Annotated[list[int], Field(max_length=50)] = Field(default_factory=list)
     note: Annotated[str, _text(4000)] = ''
+
+    @model_validator(mode='after')
+    def _something(self) -> StakeholderPassOnIn:
+        if not self.answers and not self.files:
+            raise ValueError('at least one answer or file')
+        return self
+
+
+class UploadIn(Strict):
+    """A file a stakeholder is about to send in under a question."""
+
+    name: Annotated[str, _line(200, min_length=1)]
+    type: Annotated[str, Field(pattern=r'^[a-z]+/[a-z0-9.+-]+$', max_length=100)]
+    size: Annotated[int, Field(ge=1, le=2 ** 53)]
+    #: As Havresac counts it (sha256-4mib).
+    digest: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 
 
 class StakeholderDecideIn(Strict):
@@ -556,6 +591,19 @@ class PassedWords(Strict):
     text: str
 
 
+class PassedFile(Strict):
+    """A file a stakeholder sent in, which the owner passed on. To fetch it, a
+    session asks /v1/targets/{id}/passed-files/{file}: it answers 404 once
+    the file is no longer kept."""
+
+    id: int
+    person: str
+    name: str
+    type: str
+    size: int
+    digest: str
+
+
 class PassedOn(Strict):
     """Stakeholders' words on a question that is still open, which its owner
     passed on to the project's sessions. It decides nothing: it is something
@@ -567,6 +615,16 @@ class PassedOn(Strict):
     words: list[PassedWords]
     note: str
     passedAt: float
+    #: Files among it: something other people made, to look at.
+    files: list[PassedFile] = Field(default_factory=list)
+
+
+class PassedFileOpened(Strict):
+    """Where a session fetches a passed-on file, and until when: a GET, with
+    nothing but the ticket that is in the address."""
+
+    address: str
+    expiresAt: float
 
 
 class StakeholderAnswer(Strict):
@@ -585,6 +643,38 @@ class StakeholderAnswer(Strict):
 class StakeholderOpened(Strict):
     person: str
     openedAt: float
+
+
+class Upload(Strict):
+    """A file a stakeholder sent in under a question: its sender and the
+    question's owner see it, and nobody else. Null `arrivedAt`: not all of it
+    has come yet."""
+
+    id: int
+    person: str
+    name: str
+    type: str
+    size: int
+    digest: str
+    bundle: str
+    addedAt: float
+    arrivedAt: float | None
+    #: When the owner last passed it on. For them; null for others.
+    passedOnAt: float | None = None
+
+
+class UploadStarted(Strict):
+    """Where a file's bytes go, piece by piece, and what lets them in."""
+
+    upload: Upload
+    address: str
+    ticket: str
+    expiresAt: float
+
+
+class Sender(Strict):
+    person: str
+    canUpload: bool
 
 
 class StakeholderQuestion(Strict):
@@ -613,6 +703,15 @@ class StakeholderQuestion(Strict):
     opened: list[StakeholderOpened]
     #: Whether the person reading it owns the project.
     mine: bool
+    #: Whether it asks for files, and those sent in so far: for its owner
+    #: everyone's, for others their own.
+    wantsFiles: bool = False
+    uploads: list[Upload] = Field(default_factory=list)
+    #: Whether the person reading it may add files to it now.
+    canUpload: bool = False
+    #: Of a question that asks for files, for its owner: whom it is for, and
+    #: whether each may send some.
+    senders: list[Sender] = Field(default_factory=list)
 
 
 class StakeholderQuestions(Strict):
@@ -728,6 +827,9 @@ class Response(Strict):
     id: str
     target: str
     item: str
+    #: The item's title when it was answered, so a client can still say what
+    #: was asked once the item is gone or reworded. Null if it was gone already.
+    title: str | None = None
     itemRevision: int
     client: str
     action: Action | Literal['followup']
@@ -755,6 +857,17 @@ class Response(Strict):
     waiting: Literal['trust'] | None = None
 
 
+class LeftVote(Strict):
+    """A person's vote on a question whose session ended without taking it,
+    for the next session of the same project on the same computer. `response`
+    is as that session would have got it: a signature covers that session's
+    id (`target`), not this one's. `item` is the question as it stands."""
+
+    session: str
+    item: Item
+    response: Response
+
+
 class Responses(Strict):
     responses: list[Response]
     #: For a session: when the devices that may answer it last changed. When it
@@ -766,6 +879,10 @@ class Responses(Strict):
     #: Stakeholders' words the owner passed on before deciding, likewise
     #: (POST .../passed-on/seen).
     passedOn: list[PassedOn] = Field(default_factory=list)
+    #: Votes left for an earlier session of this project, likewise
+    #: (POST .../left/seen). Until a session says it has one, it stays
+    #: waiting for the session it was for, too.
+    left: list[LeftVote] = Field(default_factory=list)
 
 
 class Device(Strict):
@@ -784,6 +901,7 @@ class Devices(Strict):
 
 
 Item.model_rebuild()
+Responses.model_rebuild()
 
 
 class OutcomeTaken(Strict):
@@ -884,6 +1002,8 @@ class Share(Strict):
     createdAt: float
     #: A stakeholder share: its stakeholder questions only, never its sessions.
     stakeholder: bool = False
+    #: Whether this person may send files in under a question that asks for some.
+    canUpload: bool = False
 
 
 class Shares(Strict):
