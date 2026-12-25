@@ -5,6 +5,7 @@ import { besideOwn, chose, tally } from './gathered.js';
 import { aroundPlace, drawReviewed, isReviewing, nameTab, reviewLink } from './review.js';
 import { render, state } from './state.js';
 import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
+import { loadWhom, stakeholdersOf, whomLine } from './whom.js';
 
 let asked = 0;
 
@@ -21,6 +22,7 @@ export async function loadStakeholder(draw) {
   if (!connected() || turn !== asked) return;
   state.stakeholder = questions;
   if (draw) render();
+  loadWhom();
 }
 
 function stakeholderInView(question) {
@@ -101,7 +103,8 @@ function card(question) {
   const { id } = question;
   const draft = state.stakeholderDrafts.get(id);
   const signature = JSON.stringify([question, state.stakeholderBusy.has(id), state.stakeholderErrors.get(id) || null,
-    draft && draft.choice !== undefined ? [draft.choice] : null, state.view.vote === `s/${id}`]);
+    draft && draft.choice !== undefined ? [draft.choice] : null, state.view.vote === `s/${id}`,
+    question.state === 'draft' && question.mine ? stakeholdersOf(question) : null]);
   const kept = state.stakeholderCards.get(id);
   if (kept && kept.signature === signature) return kept.node;
   const inside = question.state === 'decided' ? drawDecided(question)
@@ -178,6 +181,44 @@ async function stakeholderCall(question, path, body) {
   render();
 }
 
+const namesIn = text => text.split(',').map(name => name.trim()).filter(Boolean);
+
+// Whom the draft would go to, kept in step with what is typed in its "For"
+// box, and a way to add a stakeholder without leaving it.
+function drawWhom(question, to) {
+  const there = stakeholdersOf(question);
+  if (!there) return [];
+  const line = el('div', {}, whomLine(there, namesIn(to.value)));
+  to.addEventListener('input', () => fill(line, whomLine(there, namesIn(to.value))));
+  const name = box(question, 'add', '', 'input', 'Stakeholder to add');
+  name.placeholder = 'Their name on this server';
+  const add = () => name.value.trim() && addStakeholder(question, name.value.trim());
+  name.addEventListener('keydown', event => { if (event.key === 'Enter') add(); });
+  return [line, el('details', { open: !there.length || Boolean(name.value) }, [
+    el('summary', { text: 'Add a stakeholder', 'data-focus': `${sq(question)}/adding` }),
+    el('p', { class: 'hint', text: 'They will see and answer this project\'s stakeholder questions, and nothing else of yours. They need a name on this server first.' }),
+    el('div', { class: 'row adding' }, [name, button(question, 'add-press', { text: 'Add', onclick: add })]),
+  ])];
+}
+
+async function addStakeholder(question, person) {
+  const { id } = question;
+  if (state.stakeholderBusy.has(id)) return;
+  state.stakeholderBusy.add(id);
+  state.stakeholderErrors.delete(id);
+  render();
+  try {
+    await call('POST', '/v1/shares', { machine: question.machine, root: question.root, person, stakeholder: true });
+    const draft = state.stakeholderDrafts.get(id);
+    if (draft && asText(draft.add).trim() === person) delete draft.add;
+  } catch (failure) {
+    if (connected()) state.stakeholderErrors.set(id, asText(failure.message));
+  }
+  await loadWhom();
+  state.stakeholderBusy.delete(id);
+  render();
+}
+
 function drawOwnQuestion(question) {
   const withdraw = button(question, 'withdraw', { class: 'quiet', text: 'Withdraw',
     onclick: () => window.confirm(`Withdraw ${sq(question)}?`)
@@ -190,7 +231,7 @@ function drawOwnQuestion(question) {
     const send = () => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/send`, {
       title: title.value.trim(), context: context.value,
       options: options.value.split('\n').map(line => line.trim()).filter(Boolean),
-      to: to.value.split(',').map(name => name.trim()).filter(Boolean),
+      to: namesIn(to.value),
     });
     return [
       ...drawTheFiles(question, null, false),
@@ -198,6 +239,7 @@ function drawOwnQuestion(question) {
       el('label', { class: 'field' }, ['What they need to know', context]),
       el('label', { class: 'field' }, ['Options, one a line', options]),
       el('label', { class: 'field' }, ['For (names; empty for all stakeholders)', to]),
+      ...drawWhom(question, to),
       el('div', { class: 'row' }, [button(question, 'send', { text: 'Send to stakeholders', onclick: send }), withdraw]),
     ];
   }

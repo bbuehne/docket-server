@@ -258,6 +258,7 @@ button.project-banner { cursor: pointer; }
 .share-form input[type="text"] { flex: 1 1 12rem; }
 .share-form .check { display: flex; gap: 0.3rem; align-items: center; font-size: 0.9rem; }
 .share-form .check input { width: auto; }
+.adding input { flex: 1 1 12rem; width: auto; }
 
 /* Stakeholder questions: labelled fields stacked, answers listed with Accept. */
 .stakeholder-q .field { display: block; margin: 0.5rem 0; font-size: 0.9rem; }

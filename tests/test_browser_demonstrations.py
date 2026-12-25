@@ -194,3 +194,51 @@ def test_a_tools_page_is_shown_to_them_too(shown: Shown) -> None:
     tab.get_by_role('button', name='Send to barry').click()
     tab.get_by_text('This is what you sent.').wait_for()
     expect(tab.frame_locator('.made iframe').locator('#out')).to_have_text('Rust,Teal')
+
+
+def test_a_draft_says_whom_it_goes_to_and_a_stakeholder_is_added_there(shown: Shown, tmp_path: Any) -> None:
+    for share in shown.store.shares_given(1):
+        shown.store.remove_share(share['id'], by=1)
+    shown.propose(shown.pictures('Rust', 'Teal'), vote='one')
+    barry = shown.person('barry')
+    draft = barry.locator('.stakeholder-q')
+    draft.get_by_text('Nobody would get this yet: the project has no stakeholders.').wait_for()
+    barry.screenshot(path=str(tmp_path / 'nobody.png'), full_page=True)
+    draft.get_by_label('What they need to know').fill('For the lid')
+    adding = draft.get_by_label('Stakeholder to add')
+    adding.fill('nobody-here')
+    draft.get_by_role('button', name='Add', exact=True).click()
+    draft.get_by_text('no person named nobody-here on this server').wait_for()
+    expect(adding).to_have_value('nobody-here')
+    adding.fill('dana')
+    adding.press('Enter')
+    draft.get_by_text('Goes to dana.').wait_for()
+    expect(draft.get_by_text('no person named')).to_have_count(0)
+    expect(draft.get_by_label('What they need to know')).to_have_value('For the lid')
+    [share] = shown.store.shares_given(1)
+    assert share['stakeholder'] and not share['can_answer'] and not share['straight_through']
+
+    draft.get_by_text('Add a stakeholder').click()
+    adding.fill('kim')
+    draft.get_by_role('button', name='Add', exact=True).click()
+    draft.get_by_text('Goes to dana and kim.').wait_for()
+    whom = draft.get_by_label('For (names, or empty for all)')
+    whom.press_sequentially('kim, sam')
+    draft.get_by_text('sam is not a stakeholder of this project. It has dana and kim.').wait_for()
+    whom.fill('kim')
+    draft.get_by_text('Goes to kim.').wait_for()
+    barry.screenshot(path=str(tmp_path / 'somebody.png'), full_page=True)
+    draft.get_by_role('button', name='Send to stakeholders').click()
+    draft.get_by_text('0 of 1 answered · not opened yet by kim').wait_for()
+
+
+def test_a_draft_counts_a_teams_members_but_not_its_owner(shown: Shown) -> None:
+    for share in shown.store.shares_given(1):
+        shown.store.remove_share(share['id'], by=1)
+    team = shown.store.add_team('design')
+    shown.store.set_member(team, 1, True)
+    shown.store.set_member(team, 2, False)
+    shown.store.add_share(1, 'm', 'r', team_id=team, stakeholder=True)
+    shown.propose(shown.pictures('Rust', 'Teal'), vote='one')
+    barry = shown.person('barry')
+    barry.get_by_text('Goes to dana.').wait_for()

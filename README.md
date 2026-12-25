@@ -286,7 +286,7 @@ beside Eponine and deletes them once they are no longer needed. See
 Questions about what to build, for people who decide features but don't see
 the code: a designer, a game's balance owner, a client. A question belongs to
 a project, not a session, and its stakeholders are whoever the owner shares
-the project with **as a stakeholder** (from the project's page): they see and
+the project with **as a stakeholder** (from the project's page, or on a draft): they see and
 answer that project's stakeholder questions only, never its sessions or other
 items.
 

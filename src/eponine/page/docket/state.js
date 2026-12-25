@@ -11,6 +11,7 @@ export const state = {
   stakeholderCards: new Map(),  // question id -> { signature, node }, kept across renders
   stakeholderBusy: new Set(),   // question id with a request on its way
   stakeholderErrors: new Map(), // question id -> a refusal to show under it
+  whom: null,           // { given, teams }: stakeholder shares and teams, once read for a draft
   decidedOpen: false,   // whether the list of decided questions is open
   latest: new Map(),    // "target/item" -> the newest response to it
   drafts: new Map(),    // "target/item" -> { text, picks, asked, isGone } the person is composing
@@ -41,6 +42,7 @@ export function forget() {
   }
   state.review = [];
   state.stakeholder = [];
+  state.whom = null;
   state.decidedOpen = false;
   state.headFor = null;
   state.view.search = '';

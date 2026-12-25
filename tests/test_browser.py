@@ -366,7 +366,7 @@ def test_a_stakeholder_question_from_draft_to_decision(page, live: Live) -> None
     assert asked['state'] == 'draft'
 
     sign_in(page, live)
-    page.get_by_text('Stakeholder questions').wait_for()
+    page.get_by_role('heading', name='Stakeholder questions').wait_for()
     page.get_by_label('Question', exact=True).fill('Should prices round to 5 credits?')
     page.get_by_role('button', name='Send to stakeholders').click()
     page.get_by_text('No answers yet.').wait_for()

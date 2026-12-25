@@ -4,6 +4,7 @@ import { loadAll } from './live.js';
 import { showProject } from './projects.js';
 import { drawDiscord } from './stakeholders.js';
 import { render, state } from './state.js';
+import { loadWhom } from './whom.js';
 
 // Mutes a project shared with you: its items still show here, but notify none
 // of your devices. The server applies it to every session of the project.
@@ -64,6 +65,7 @@ async function fillSharing(box, project) {
           if (!window.confirm(`Stop sharing ${project.name} with ${one.person || `team ${one.team}`}?`)) return;
           await call('POST', `/v1/shares/${encodeURIComponent(one.id)}/remove`).catch(() => undefined);
           fillSharing(box, project);
+          loadWhom();
         },
       }),
     ])))
@@ -84,6 +86,7 @@ async function fillSharing(box, project) {
       try {
         await call('POST', '/v1/shares', body);
         fillSharing(box, project);
+        loadWhom();
       } catch (failure) {
         error.textContent = asText(failure.message);
       }
