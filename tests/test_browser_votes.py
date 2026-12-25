@@ -23,12 +23,12 @@ BUNDLE = 'v' * 32
 
 
 def ask(both: Both, labels: list[str], options: list[str] | None = None, pictures: bool = False,  # noqa: F811
-        title: str = 'Which voice?', bundle: str = BUNDLE, **files: Any) -> tuple[str, dict[str, Any]]:
+        title: str = 'Which voice?', bundle: str = BUNDLE, isMulti: bool = False, **files: Any) -> tuple[str, dict[str, Any]]:
     data, kind = (PNG, 'image/png') if pictures else (sound(5), 'audio/wav')
     made = [described(label, kind, data) for label in labels]
     upload(both, bundle, [(one, data) for one in made])
     item = {'id': 'q1', 'kind': 'question', 'title': title, 'status': 'open', 'meta': {}, 'content': {
-        'options': options or [], 'files': {'bundle': bundle, 'digest': 'sha256-4mib', 'items': [
+        'options': options or [], **({'isMulti': True} if isMulti else {}), 'files': {'bundle': bundle, 'digest': 'sha256-4mib', 'items': [
             {name: one[name] for name in ('label', 'type', 'size', 'digest')} for one in made], **files}}}
     with httpx2.Client(base_url=both.url, headers=both.key) as http:
         target = http.post('/v1/targets', json={'tool': 'cc-docket', 'session': 's1', 'name': 'voices', 'cwd': 'c',
@@ -162,3 +162,32 @@ def test_voting_fits_a_phone(both: Both, page: Any, tmp_path: Path) -> None:  # 
     page.get_by_role('button', name='Choose this one').first.click()
     assert page.evaluate('document.documentElement.scrollWidth') <= 360
     page.screenshot(path=str(tmp_path / 'vote.png'), full_page=True)
+
+
+@pytest.mark.parametrize('several', [False, True])
+def test_a_question_with_comments_but_no_vote_keeps_its_options(both: Both, page: Any, several: bool) -> None:  # noqa: F811
+    target, _ = ask(both, ['Cover'], ['Publish', 'Wait', 'Ask Dana'], pictures=True, title='Publish it?',
+                    comments=True, isMulti=several)
+    sign_in(page, both)
+    page.locator('.item-row').click()
+    page.get_by_role('button', name='Wait', exact=True).click()
+    page.get_by_role('button', name='Publish', exact=True).click()
+    page.get_by_label('Comment on Cover').fill('Crop the left edge')
+    chosen = ['Publish', 'Wait'] if several else ['Publish']
+    expect(page.get_by_text(f"You chose {', '.join(chosen)}, 1 comment.")).to_be_visible()
+    page.get_by_role('button', name='Send to Claude').click()
+    page.get_by_text('Waiting for the session to take it').wait_for()
+    [answer] = answers(both, target)
+    assert (answer['body']['choices'], answer['body']['text']) == (chosen, 'About Cover: Crop the left edge')
+
+
+def test_an_option_that_cannot_be_sent_says_so_and_keeps_the_comments(both: Both, page: Any) -> None:  # noqa: F811
+    target, _ = ask(both, ['Cover'], ['y' * 301], pictures=True, comments=True)
+    sign_in(page, both)
+    page.locator('.item-row').click()
+    page.get_by_role('button', name='yyy').click()
+    page.get_by_label('Comment on Cover').fill('Fine')
+    page.get_by_role('button', name='Send to Claude').click()
+    page.get_by_text("That option can't be sent as a choice").wait_for()
+    expect(page.get_by_label('Comment on Cover')).to_have_value('Fine')
+    assert answers(both, target) == []

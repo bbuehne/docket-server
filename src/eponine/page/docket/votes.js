@@ -32,7 +32,7 @@ const optionsOf = item => (Array.isArray(item.content.options) ? item.content.op
 
 // -- what has been voted and written, and not sent -------------------------------
 
-const drafts = new Map();   // "target/item" -> { asked, chosen, votes, comments, overall, at }
+const drafts = new Map();   // "target/item" -> { asked, chosen, picks, votes, comments, overall, at }
 const forms = new Map();    // "target/item" -> the controls, kept across renders
 
 function save() {
@@ -101,7 +101,7 @@ function answerOf(item, draft) {
     // A choice must be one the question offers; else it is said in words.
     if (label && optionsOf(item).includes(label)) choices = [label];
     else lines.push(label ? `Chose: ${label}` : 'Chose none of them.');
-  }
+  } else choices = optionsOf(item).filter(one => draft.picks.includes(one));
   labels.forEach((_, number) => {
     const comment = asText(draft.comments[number]).trim();
     const voted = { yes: 'yes', no: 'no' }[draft.votes[number]] || 'no vote';
@@ -114,7 +114,7 @@ function answerOf(item, draft) {
 }
 
 const commentCount = draft => Object.values(draft.comments).filter(one => one.trim()).length;
-const isEmpty = draft => draft.chosen === null && !Object.keys(draft.votes).length && !commentCount(draft) && !draft.overall.trim();
+const isEmpty = draft => draft.chosen === null && !draft.picks.length && !Object.keys(draft.votes).length && !commentCount(draft) && !draft.overall.trim();
 
 function summary(item, draft) {
   const { vote } = voteOf(item);
@@ -130,6 +130,7 @@ function summary(item, draft) {
     said.push(`${yes} yes`, `${no} no`);
     if (yes + no < files.length) said.push(`${files.length - yes - no} without a vote`);
   }
+  if (draft.picks.length) said.push(`You chose ${optionsOf(item).filter(one => draft.picks.includes(one)).join(', ')}`);
   if (comments) said.push(`${comments} comment${comments === 1 ? '' : 's'}`);
   return `${said.join(', ')}${said.length ? '. ' : ''}Nothing is sent until you press Send.`;
 }
@@ -139,6 +140,7 @@ function summary(item, draft) {
 function makeForm(key, item, asked) {
   let draft = drafts.get(key);
   if (!draft || draft.asked !== asked) draft = { asked, chosen: null, votes: {}, comments: {}, overall: '', at: 0 };
+  draft.picks ??= [];
   const { vote, comments } = voteOf(item);
   const files = filesOf(item);
   const options = optionsOf(item);
@@ -189,8 +191,16 @@ function makeForm(key, item, asked) {
       () => draft.comments[number] || '', text => { draft.comments[number] = text; }) : null,
   ]));
 
-  // What the question offers besides its files: "None of these", say.
-  const others = vote === 'one' ? options.filter(one => !labels.includes(one)) : [];
+  // What the question offers besides its files: "None of these", say. Without
+  // a choice of file to make, its options are what they are on any question.
+  const others = vote === 'one' ? options.filter(one => !labels.includes(one)) : options;
+  const isPicked = one => (vote === 'one' ? draft.chosen === one : draft.picks.includes(one));
+  function choose(one) {
+    const picked = isPicked(one);
+    if (vote === 'one') draft.chosen = picked ? null : one;
+    else if (picked) draft.picks = draft.picks.filter(other => other !== one);
+    else draft.picks = item.content.isMulti === true ? [...draft.picks, one] : [one];
+  }
   const words = el('p', { class: 'muted', role: 'status' });
   const button = el('button', { type: 'button', class: 'send-votes', text: 'Send to Claude', 'data-focus': `${key}/send`,
     onclick: () => send(answerOf(item, draft)) });
@@ -200,8 +210,8 @@ function makeForm(key, item, asked) {
     button.disabled = isBusy || over > 0 || isEmpty(draft);
   });
   const end = el('div', { class: 'vote-end' }, [
-    others.length ? el('div', { class: 'row' }, others.map((one, index) => toggle(on => (on ? `✓ ${one}` : one), `other/${index}`,
-      () => draft.chosen === one, () => { draft.chosen = draft.chosen === one ? null : one; }))) : null,
+    others.length ? el('div', { class: 'row' }, others.map((one, index) => toggle(
+      on => `${on ? '✓ ' : ''}${one}${one === pick ? ' (Claude\'s pick)' : ''}`, `other/${index}`, () => isPicked(one), () => choose(one)))) : null,
     box('overall', 'About all of them', 'Anything about all of them (optional)', () => draft.overall, text => { draft.overall = text; }),
     words, button,
   ]);

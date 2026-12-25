@@ -172,6 +172,7 @@ one ordinary answer, signed like any other:
 | --- | --- | --- |
 | `one` | The file's label, or the other option | `About Voice 1: Too bright` for each comment |
 | `each` | Empty | A line for each file: `Map: no. Labels too small`, `Shop: no vote` |
+| Comments only | The question's options, as on any question | `About Cover: Crop the left edge` for each comment |
 
 What was written about all of them comes last, after `About all of them:`. If
 the choice isn't one of the `options`, the text starts with `Chose:` and

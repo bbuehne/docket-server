@@ -85,13 +85,16 @@ function confirmCorrection(item) {
 // The server takes a choice of one line, at most this long.
 const CHOICE_MAX = 300;
 
+function canSend(target, item, choices) {
+  if (!choices.some(one => [...one].length > CHOICE_MAX || /[\u0000-\u001f\u007f]/.test(one))) return true;
+  state.errors.set(keyOf(target.id, item.id),
+    `That option can't be sent as a choice: it has more than one line, or more than ${CHOICE_MAX} characters. Write which one you mean instead.`);
+  render();
+  return false;
+}
+
 function answer(target, item, choices, text) {
-  if (choices.some(one => [...one].length > CHOICE_MAX || /[\u0000-\u001f\u007f]/.test(one))) {
-    state.errors.set(keyOf(target.id, item.id),
-      `That option can't be sent as a choice: it has more than one line, or more than ${CHOICE_MAX} characters. Write which one you mean instead.`);
-    render();
-    return;
-  }
+  if (!canSend(target, item, choices)) return;
   const { ok, extra } = confirmCorrection(item);
   if (!ok) return;
   respond(target, item, 'answer', { choices, text, ...extra });
@@ -99,6 +102,7 @@ function answer(target, item, choices, text) {
 
 // Votes and comments go together, once: what was written stays until they have gone.
 async function sendVotes(target, item, votes) {
+  if (!canSend(target, item, votes.choices)) return;
   const { ok, extra } = confirmCorrection(item);
   if (ok && await respond(target, item, 'answer', { ...votes, ...extra })) {
     sentVotes(keyOf(target.id, item.id));
