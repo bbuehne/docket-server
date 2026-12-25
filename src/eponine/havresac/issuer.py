@@ -102,17 +102,20 @@ class Issuer:
 
         return self._once('ticket', ticket, ask)
 
-    def in_use(self, bundles: list[tuple[str, int]]) -> set[str]:
-        """Which of these bundles, each with its owner, a waiting item of that
-        owner's points to."""
+    def in_use(self, bundles: list[tuple[str, int]]) -> tuple[set[str], set[str]]:
+        """Which of these bundles, each with its owner, something of that
+        owner's still points to; and which of those other people are shown."""
         found: set[str] = set()
+        shown: set[str] = set()
         for at in range(0, len(bundles), AT_ONCE):
             some = bundles[at:at + AT_ONCE]
             answer = self._ask('POST', '/v1/files/in-use',
                                json={'bundles': [{'bundle': bundle, 'owner': owner} for bundle, owner in some]})
-            named = _body(answer)['inUse']
-            found.update(str(one) for one in named)
-        return found
+            body = _body(answer)
+            found.update(str(one) for one in body['inUse'])
+            # An Eponine from before stakeholder questions had files says nothing of it.
+            shown.update(str(one) for one in body.get('shown', []))
+        return found, shown
 
 
 def _body(answer: httpx2.Response) -> dict[str, Any]:

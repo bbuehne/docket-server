@@ -23,6 +23,14 @@ def first_database(path: Path) -> Path:
     return path
 
 
+def before_demonstrations(db: sqlite3.Connection) -> None:
+    """Takes back change 4, to stand for a database from before it."""
+    for table in ('stakeholder_opened', 'passed_on', 'passed_on_deliveries'):
+        db.execute(f'DROP TABLE {table}')
+    db.execute('ALTER TABLE stakeholder_questions DROP COLUMN files')
+    db.execute('ALTER TABLE stakeholder_answers DROP COLUMN votes')
+
+
 def shape(path: Path) -> dict[str, set]:
     db = sqlite3.connect(path)
     try:
@@ -66,6 +74,7 @@ def test_a_database_from_just_before_numbering_only_gets_its_number(tmp_path: Pa
     store.add_person('sam')
     store.close()
     db = sqlite3.connect(path)
+    before_demonstrations(db)
     db.execute('DROP TABLE issue_lists')  # Newer than numbering: it wasn't there yet.
     db.execute('PRAGMA user_version = 0')
     db.close()
@@ -81,6 +90,7 @@ def test_a_running_servers_database_gains_issue_lists_and_is_copied_first(tmp_pa
     store.add_person('sam')
     store.close()
     db = sqlite3.connect(path)
+    before_demonstrations(db)
     db.execute('DROP TABLE issue_lists')
     db.execute('PRAGMA user_version = 2')
     db.close()

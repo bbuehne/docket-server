@@ -39,7 +39,7 @@ INBOUND: tuple[type[BaseModel], ...] = (
     models.PushSubscribeIn, models.PushUnsubscribeIn, models.ApnsDeviceIn, models.ApnsDeviceRemoveIn,
     models.SigningKeyIn, models.MuteIn, models.DecisionsSeenIn, models.ShareIn, models.TeamMemberIn, models.TeamRemoveIn,
     models.TeamRetentionIn, models.StakeholderQuestionIn, models.StakeholderEditIn, models.StakeholderAnswerIn,
-    models.StakeholderDecideIn, models.StakeholderSettingsIn, models.IssueListIn,
+    models.StakeholderDecideIn, models.StakeholderPassOnIn, models.PassedOnSeenIn, models.StakeholderSettingsIn, models.IssueListIn,
 )
 #: What the server sends back, and on the event stream.
 OUTBOUND: tuple[type[BaseModel], ...] = (
@@ -48,7 +48,7 @@ OUTBOUND: tuple[type[BaseModel], ...] = (
     models.DeviceStarted, models.DeviceToken, models.DeviceRequest, models.DeviceDecided, models.Keys,
     models.KeyIssued, models.KeyRevoked, models.PushKey, models.PushSubscribed, models.SigningKey, models.SignInMethods, models.Teams, models.Team, models.Shares,
     models.Devices, models.Muted, models.DecisionsSeen, models.StakeholderQuestion, models.StakeholderQuestions,
-    models.StakeholderSettings, models.IssueListTaken, models.IssueListDeleted, models.IssueList, models.IssueLists,
+    models.PassedOnSeen, models.StakeholderSettings, models.IssueListTaken, models.IssueListDeleted, models.IssueList, models.IssueLists,
     *EVENTS.values(),
 )
 

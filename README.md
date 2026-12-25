@@ -307,6 +307,15 @@ items.
    has it), and each one that connects later (`decisions` in `Connected`, the
    latest 50). Decisions are kept.
 
+**Files can go with one:** pictures, recordings, PDFs or videos to look at,
+with a vote, comments or both (`files`; see
+[docs/havresac.md](docs/havresac.md)). A question stays open until the owner
+decides it. Until then its stakeholders can come back to it and change their
+answer, and each sees only their own. The owner sees everyone's, and who has opened it, and
+can pass answers on to the project's sessions without closing it
+(`passedOn`, in a session's next reply). The server does this now; **the
+docket page doesn't show these files or votes yet.**
+
 **A Discord channel can be told,** link only. On the project's page, paste a
 channel webhook (in Discord: the channel's settings, Integrations, Webhooks,
 New Webhook, Copy Webhook URL). When a question goes out, the server posts to
@@ -341,7 +350,10 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Target | `POST /v1/targets/{id}/stakeholder-questions` | Propose a stakeholder question for the session's project. It waits as a draft for the owner, unless the project has standing approval. |
 | Client | `GET /v1/stakeholder-questions` | The person's own projects' stakeholder questions (with every answer), and those sent to them (with their own answer). Needs `see`. |
 | Client | `POST /v1/stakeholder-questions/{id}/send`, `/withdraw`, `/decide` | The owner sends a draft (with edits), withdraws one, or decides one (`answer`, an answer's id, and or `text`). Needs `see` and `answer`. |
-| Client | `POST /v1/stakeholder-questions/{id}/answer` | A stakeholder answers (`choice` and or `text`); a second answer replaces the first. Needs `answer`. |
+| Client | `POST /v1/stakeholder-questions/{id}/answer` | A stakeholder answers (`choice`, `text`, and `votes` on its files); a second answer replaces the first. Needs `answer`. |
+| Client | `POST /v1/stakeholder-questions/{id}/opened` | A stakeholder has it open: its owner sees who has, and when first. Needs `see`. |
+| Client | `POST /v1/stakeholder-questions/{id}/pass-on` | The owner passes some answers (`answers`, by id, with a `note` if they like) on to the project's sessions, as they are now. The question stays open. Needs `see` and `answer`. |
+| Target | `POST /v1/targets/{id}/passed-on/seen` | The session has these words passed on (`ids`), as with decisions. |
 | Client | `GET`, `PUT /v1/targets/{id}/stakeholder-settings` | The owner's standing approval for the project (`approveEach`), its Discord channel webhook (`discordWebhook`, empty to remove; never sent back, only whether one is set), and its stakeholders, with those a notice can't mention. Needs `see` and `answer`. |
 | Client | `PUT /v1/targets/{id}/mute` | Mute (`muted: true`) or unmute notifications from the project a shared target belongs to, every session of it. A shared target says `muted`. Needs `see`. |
 | Client | `GET /v1/shares`, `POST /v1/shares`, `POST /v1/shares/{id}/remove` | Shares made and shares received; share a project (by machine and root) with a person or a team, to see or to answer, optionally straight through; remove one, or leave one made to you. Needs `see` and `answer`. |

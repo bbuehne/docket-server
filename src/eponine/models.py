@@ -163,6 +163,16 @@ class DecisionsSeen(Strict):
     seen: int
 
 
+class PassedOnSeenIn(Strict):
+    """The words passed on that a session has, by id, as DecisionsSeenIn."""
+
+    ids: Annotated[list[int], Field(min_length=1, max_length=50)]
+
+
+class PassedOnSeen(Strict):
+    seen: int
+
+
 class OutcomeIn(Strict):
     """What a target made of a response it was given."""
 
@@ -318,6 +328,36 @@ class ShareIn(Strict):
 # sessions. A stakeholder's words never reach a session on their own.
 
 
+class ShownFile(Strict):
+    """A file as a question names it, in the order of its bundle."""
+
+    label: Annotated[str, _line(200, min_length=1)]
+    type: Annotated[str, Field(pattern=r'^[a-z]+/[a-z0-9.+-]+$', max_length=100)]
+    size: Annotated[int, Field(ge=1, le=2 ** 53)]
+    digest: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+
+
+class ShownFiles(Strict):
+    """Files, held by Havresac, for a question's stakeholders to look at, and
+    what is asked about them: a vote for one of them, or yes or no to each;
+    comments; both; or neither."""
+
+    bundle: Annotated[str, Field(pattern=r'^[a-z0-9]{26,64}$')]
+    digest: Annotated[str, _line(40, min_length=1)]
+    items: Annotated[list[ShownFile], Field(min_length=1, max_length=20)]
+    vote: Literal['one', 'each'] | None = None
+    comments: bool = False
+
+
+class FileVote(Strict):
+    """What a stakeholder says of one file, by its place in the list, from 0.
+    Where one file is chosen, the chosen one is `yes` and no other has a vote."""
+
+    file: Annotated[int, Field(ge=0, le=19)]
+    vote: Literal['yes', 'no'] | None = None
+    comment: Annotated[str, _text(2000)] = ''
+
+
 class StakeholderQuestionIn(Strict):
     """A question a session proposes for its project's stakeholders. `to`
     names the stakeholders it is for; empty means all of them."""
@@ -327,6 +367,7 @@ class StakeholderQuestionIn(Strict):
     options: Annotated[list[Annotated[str, _line(300, min_length=1)]], Field(max_length=10)] = Field(default_factory=list)
     recommend: Annotated[str, _line(300)] | None = None
     to: Annotated[list[Annotated[str, _line(200, min_length=1)]], Field(max_length=50)] = Field(default_factory=list)
+    files: ShownFiles | None = None
 
 
 class StakeholderEditIn(Strict):
@@ -340,10 +381,20 @@ class StakeholderEditIn(Strict):
 
 
 class StakeholderAnswerIn(Strict):
-    """A stakeholder's answer: one of the options, some words, or both."""
+    """A stakeholder's answer: one of the options, some words, votes and
+    comments on the question's files, or any of these together."""
 
     choice: Annotated[str, _line(300)] | None = None
     text: Annotated[str, _text(4000)] = ''
+    votes: Annotated[list[FileVote], Field(max_length=20)] = Field(default_factory=list)
+
+
+class StakeholderPassOnIn(Strict):
+    """What the owner passes on to the project's sessions while the question
+    stays open: some answers, by id, with a note of their own if they like."""
+
+    answers: Annotated[list[int], Field(min_length=1, max_length=50)]
+    note: Annotated[str, _text(4000)] = ''
 
 
 class StakeholderDecideIn(Strict):
@@ -468,12 +519,38 @@ class Decision(Strict):
     decidedAt: float
 
 
+class PassedWords(Strict):
+    """What one stakeholder said, votes and comments included."""
+
+    person: str
+    text: str
+
+
+class PassedOn(Strict):
+    """Stakeholders' words on a question that is still open, which its owner
+    passed on to the project's sessions. It decides nothing: it is something
+    to read, not an instruction. `note` is the owner's own."""
+
+    id: int
+    question: int
+    title: str
+    words: list[PassedWords]
+    note: str
+    passedAt: float
+
+
 class StakeholderAnswer(Strict):
     id: int
     person: str
     choice: str | None
     text: str
+    votes: list[FileVote]
     answeredAt: float
+
+
+class StakeholderOpened(Strict):
+    person: str
+    openedAt: float
 
 
 class StakeholderQuestion(Strict):
@@ -496,7 +573,10 @@ class StakeholderQuestion(Strict):
     sentAt: float | None
     decidedAt: float | None
     decision: str | None
+    files: ShownFiles | None
     answers: list[StakeholderAnswer]
+    #: Who has opened it, and when first. For its owner; empty for others.
+    opened: list[StakeholderOpened]
     #: Whether the person reading it owns the project.
     mine: bool
 
@@ -648,6 +728,9 @@ class Responses(Strict):
     #: Stakeholder decisions on this session's project that it hasn't said it
     #: has (POST .../decisions/seen). One may come more than once: go by its id.
     decisions: list[Decision] = Field(default_factory=list)
+    #: Stakeholders' words the owner passed on before deciding, likewise
+    #: (POST .../passed-on/seen).
+    passedOn: list[PassedOn] = Field(default_factory=list)
 
 
 class Device(Strict):

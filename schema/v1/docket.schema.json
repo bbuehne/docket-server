@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "db638f84385b3b34",
+  "x-formats": "c2636d4216482269",
   "x-endpoints": [
     {
       "method": "POST",
@@ -218,6 +218,18 @@
     },
     {
       "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/opened",
+      "request": null,
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/stakeholder-questions/{question_id}/pass-on",
+      "request": "#/$defs/StakeholderPassOnIn",
+      "response": "#/$defs/StakeholderQuestion"
+    },
+    {
+      "method": "POST",
       "path": "/v1/stakeholder-questions/{question_id}/send",
       "request": "#/$defs/StakeholderEditIn",
       "response": "#/$defs/StakeholderQuestion"
@@ -269,6 +281,12 @@
       "path": "/v1/targets/{target_id}/mute",
       "request": "#/$defs/MuteIn",
       "response": "#/$defs/Muted"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/targets/{target_id}/passed-on/seen",
+      "request": "#/$defs/PassedOnSeenIn",
+      "response": "#/$defs/PassedOnSeen"
     },
     {
       "method": "GET",
@@ -927,6 +945,46 @@
         "ended"
       ],
       "title": "Ended",
+      "type": "object"
+    },
+    "FileVote": {
+      "additionalProperties": false,
+      "description": "What a stakeholder says of one file, by its place in the list, from 0.\nWhere one file is chosen, the chosen one is `yes` and no other has a vote.",
+      "properties": {
+        "file": {
+          "maximum": 19,
+          "minimum": 0,
+          "title": "File",
+          "type": "integer"
+        },
+        "vote": {
+          "anyOf": [
+            {
+              "enum": [
+                "yes",
+                "no"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vote"
+        },
+        "comment": {
+          "default": "",
+          "maxLength": 2000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Comment",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "title": "FileVote",
       "type": "object"
     },
     "Health": {
@@ -1695,6 +1753,103 @@
       "title": "OutcomeTaken",
       "type": "object"
     },
+    "PassedOn": {
+      "additionalProperties": false,
+      "description": "Stakeholders' words on a question that is still open, which its owner\npassed on to the project's sessions. It decides nothing: it is something\nto read, not an instruction. `note` is the owner's own.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "question": {
+          "title": "Question",
+          "type": "integer"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "words": {
+          "items": {
+            "$ref": "#/$defs/PassedWords"
+          },
+          "title": "Words",
+          "type": "array"
+        },
+        "note": {
+          "title": "Note",
+          "type": "string"
+        },
+        "passedAt": {
+          "title": "Passedat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "question",
+        "title",
+        "words",
+        "note",
+        "passedAt"
+      ],
+      "title": "PassedOn",
+      "type": "object"
+    },
+    "PassedOnSeen": {
+      "additionalProperties": false,
+      "properties": {
+        "seen": {
+          "title": "Seen",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seen"
+      ],
+      "title": "PassedOnSeen",
+      "type": "object"
+    },
+    "PassedOnSeenIn": {
+      "additionalProperties": false,
+      "description": "The words passed on that a session has, by id, as DecisionsSeenIn.",
+      "properties": {
+        "ids": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "ids"
+      ],
+      "title": "PassedOnSeenIn",
+      "type": "object"
+    },
+    "PassedWords": {
+      "additionalProperties": false,
+      "description": "What one stakeholder said, votes and comments included.",
+      "properties": {
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "person",
+        "text"
+      ],
+      "title": "PassedWords",
+      "type": "object"
+    },
     "Problem": {
       "description": "Any refusal. `detail` is words for a person, or, when a message failed\nits checks, the list of what failed.",
       "properties": {
@@ -2443,6 +2598,13 @@
           },
           "title": "Decisions",
           "type": "array"
+        },
+        "passedOn": {
+          "items": {
+            "$ref": "#/$defs/PassedOn"
+          },
+          "title": "Passedon",
+          "type": "array"
         }
       },
       "required": [
@@ -2710,6 +2872,99 @@
       "title": "Shares",
       "type": "object"
     },
+    "ShownFile": {
+      "additionalProperties": false,
+      "description": "A file as a question names it, in the order of its bundle.",
+      "properties": {
+        "label": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Label",
+          "type": "string"
+        },
+        "type": {
+          "maxLength": 100,
+          "pattern": "^[a-z]+/[a-z0-9.+-]+$",
+          "title": "Type",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740992,
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        },
+        "digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "type",
+        "size",
+        "digest"
+      ],
+      "title": "ShownFile",
+      "type": "object"
+    },
+    "ShownFiles": {
+      "additionalProperties": false,
+      "description": "Files, held by Havresac, for a question's stakeholders to look at, and\nwhat is asked about them: a vote for one of them, or yes or no to each;\ncomments; both; or neither.",
+      "properties": {
+        "bundle": {
+          "pattern": "^[a-z0-9]{26,64}$",
+          "title": "Bundle",
+          "type": "string"
+        },
+        "digest": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Digest",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ShownFile"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        },
+        "vote": {
+          "anyOf": [
+            {
+              "enum": [
+                "one",
+                "each"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vote"
+        },
+        "comments": {
+          "default": false,
+          "title": "Comments",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bundle",
+        "digest",
+        "items"
+      ],
+      "title": "ShownFiles",
+      "type": "object"
+    },
     "SignInIn": {
       "additionalProperties": false,
       "description": "A person signing in from a browser with a local password.",
@@ -2877,6 +3132,13 @@
           "title": "Text",
           "type": "string"
         },
+        "votes": {
+          "items": {
+            "$ref": "#/$defs/FileVote"
+          },
+          "title": "Votes",
+          "type": "array"
+        },
         "answeredAt": {
           "title": "Answeredat",
           "type": "number"
@@ -2887,6 +3149,7 @@
         "person",
         "choice",
         "text",
+        "votes",
         "answeredAt"
       ],
       "title": "StakeholderAnswer",
@@ -2894,7 +3157,7 @@
     },
     "StakeholderAnswerIn": {
       "additionalProperties": false,
-      "description": "A stakeholder's answer: one of the options, some words, or both.",
+      "description": "A stakeholder's answer: one of the options, some words, votes and\ncomments on the question's files, or any of these together.",
       "properties": {
         "choice": {
           "anyOf": [
@@ -2917,6 +3180,14 @@
           "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
           "title": "Text",
           "type": "string"
+        },
+        "votes": {
+          "items": {
+            "$ref": "#/$defs/FileVote"
+          },
+          "maxItems": 20,
+          "title": "Votes",
+          "type": "array"
         }
       },
       "title": "StakeholderAnswerIn",
@@ -3054,6 +3325,52 @@
       "title": "StakeholderEditIn",
       "type": "object"
     },
+    "StakeholderOpened": {
+      "additionalProperties": false,
+      "properties": {
+        "person": {
+          "title": "Person",
+          "type": "string"
+        },
+        "openedAt": {
+          "title": "Openedat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "person",
+        "openedAt"
+      ],
+      "title": "StakeholderOpened",
+      "type": "object"
+    },
+    "StakeholderPassOnIn": {
+      "additionalProperties": false,
+      "description": "What the owner passes on to the project's sessions while the question\nstays open: some answers, by id, with a note of their own if they like.",
+      "properties": {
+        "answers": {
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 50,
+          "minItems": 1,
+          "title": "Answers",
+          "type": "array"
+        },
+        "note": {
+          "default": "",
+          "maxLength": 4000,
+          "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "answers"
+      ],
+      "title": "StakeholderPassOnIn",
+      "type": "object"
+    },
     "StakeholderQuestion": {
       "additionalProperties": false,
       "description": "A stakeholder question, as its owner or one of its stakeholders sees\nit. A stakeholder sees the project's name and owner, not its machine or\nroot, and only their own answer.",
@@ -3172,11 +3489,28 @@
           ],
           "title": "Decision"
         },
+        "files": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShownFiles"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "answers": {
           "items": {
             "$ref": "#/$defs/StakeholderAnswer"
           },
           "title": "Answers",
+          "type": "array"
+        },
+        "opened": {
+          "items": {
+            "$ref": "#/$defs/StakeholderOpened"
+          },
+          "title": "Opened",
           "type": "array"
         },
         "mine": {
@@ -3200,7 +3534,9 @@
         "sentAt",
         "decidedAt",
         "decision",
+        "files",
         "answers",
+        "opened",
         "mine"
       ],
       "title": "StakeholderQuestion",
@@ -3260,6 +3596,17 @@
           "maxItems": 50,
           "title": "To",
           "type": "array"
+        },
+        "files": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ShownFiles"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

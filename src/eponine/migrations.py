@@ -301,11 +301,39 @@ def add_issue_lists(db: sqlite3.Connection) -> None:
 )""")
 
 
+def add_demonstrations(db: sqlite3.Connection) -> None:
+    """Stakeholder questions with files to look at and vote on, who opened
+    each, and what its owner passed on before deciding."""
+    db.execute('ALTER TABLE stakeholder_questions ADD COLUMN files TEXT')
+    db.execute("ALTER TABLE stakeholder_answers ADD COLUMN votes TEXT NOT NULL DEFAULT '[]'")
+    db.execute("""CREATE TABLE stakeholder_opened (
+  question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
+  person_id INTEGER NOT NULL REFERENCES people(id),
+  opened_at REAL NOT NULL,
+  PRIMARY KEY (question_id, person_id)
+)""")
+    db.execute("""CREATE TABLE passed_on (
+  id INTEGER PRIMARY KEY,
+  question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
+  words TEXT NOT NULL,
+  note TEXT NOT NULL,
+  passed_at REAL NOT NULL
+)""")
+    db.execute("""CREATE TABLE passed_on_deliveries (
+  target_id TEXT NOT NULL,
+  passed_id INTEGER NOT NULL,
+  offered_at REAL,
+  seen_at REAL,
+  PRIMARY KEY (target_id, passed_id)
+)""")
+
+
 #: Each change, in order: a database's number is how many it has had.
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     as_first_numbered,
     name_browser_keys_as_people_would,
     add_issue_lists,
+    add_demonstrations,
 )
 
 

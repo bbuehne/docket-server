@@ -95,7 +95,7 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         Eponine can't be asked, nothing is deleted: a question may still be
         waiting on it."""
         here = [(row['id'], row['owner']) for row in shelf.here()]
-        shelf.note_uses([bundle for bundle, _ in here], asked.in_use(here))
+        shelf.note_uses([bundle for bundle, _ in here], *asked.in_use(here))
         shelf.tidy()
 
     @contextlib.asynccontextmanager

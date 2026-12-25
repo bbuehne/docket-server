@@ -29,7 +29,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Set
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -383,15 +383,20 @@ class Shelf:
     def files_of(self, bundle: str) -> list[sqlite3.Row]:
         return self._all('SELECT * FROM files WHERE bundle = ? ORDER BY number', (bundle,))
 
-    def note_uses(self, asked: Iterable[str], in_use: set[str]) -> None:
+    def note_uses(self, asked: Iterable[str], in_use: set[str], shown: Set[str] = frozenset()) -> None:
         """What Eponine said of the bundles it was asked about: those waiting
         items point to, and by omission those none does. One that is pointed
-        to again (its session came back) stops counting down."""
+        to again (its session came back) stops counting down. One
+        that others are `shown` is kept no longer than what is shared, however
+        long it is waited on."""
         now = self.now()
         with self._change() as db:
             for bundle in asked:
                 if bundle in in_use:
                     db.execute('UPDATE bundles SET used_at = ?, released_at = NULL WHERE id = ?', (now, bundle))
+                    if bundle in shown:
+                        db.execute('UPDATE bundles SET unanswered_days = MIN(unanswered_days, shared_days)'
+                                   ' WHERE id = ?', (bundle,))
                 else:
                     db.execute('UPDATE bundles SET released_at = ? WHERE id = ? AND used_at IS NOT NULL'
                                ' AND released_at IS NULL', (now, bundle))

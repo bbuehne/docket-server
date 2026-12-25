@@ -2,8 +2,10 @@
 
 A session proposes; its owner sends (or the project's standing approval does);
 stakeholders answer on the page; every answer comes back to the owner, who
-decides; the decision goes to the project's sessions. Nothing a stakeholder
-writes reaches a session unless the owner decides on it."""
+decides; the decision goes to the project's sessions. A question may have files
+to look at and vote on. It stays open, and each answer can be changed, until the
+owner decides it. Nothing a stakeholder writes reaches a session unless the
+owner decides on it or passes it on."""
 
 # No `from __future__ import annotations` here: FastAPI reads these functions'
 # parameter types at run time, and several name things local to `add`.
@@ -16,10 +18,14 @@ from ..callers import is_local, public_base
 from ..discord import is_webhook
 from ..models import (
     StakeholderAnswerIn, StakeholderDecideIn, StakeholderEditIn, StakeholderQuestion, StakeholderQuestionIn,
-    StakeholderQuestions, StakeholderSettings, StakeholderSettingsIn,
+    StakeholderPassOnIn, StakeholderQuestions, StakeholderSettings, StakeholderSettingsIn,
 )
 from ..store import Key, project_of, same_project, Store
 from .server import Server
+
+
+#: An answer's words, comments on its files included.
+LONGEST = 4000
 
 
 def add(app: FastAPI, server: Server) -> None:
@@ -40,7 +46,7 @@ def add(app: FastAPI, server: Server) -> None:
         mine = row['owner_id'] == person_id
         owner = store.person(row['owner_id'])
         answers = [{'id': one['id'], 'person': one['person_name'], 'choice': one['choice'], 'text': one['text'],
-                    'answeredAt': one['answered_at']}
+                    'votes': json.loads(one['votes']), 'answeredAt': one['answered_at']}
                    for one in store.stakeholder_answers(row['id']) if mine or one['person_id'] == person_id]
         addressees = json.loads(row['addressees'])
         return {'id': row['id'], 'project': server.project_name_of(row['root']), 'owner': owner['name'] if owner else '',
@@ -48,7 +54,10 @@ def add(app: FastAPI, server: Server) -> None:
                 'title': row['title'], 'context': row['context'], 'options': json.loads(row['options']),
                 'recommend': row['recommend'], 'to': names_of(addressees) if mine else [],
                 'state': row['state'], 'createdAt': row['created_at'], 'sentAt': row['sent_at'],
-                'decidedAt': row['decided_at'], 'decision': row['decision'], 'answers': answers, 'mine': mine}
+                'decidedAt': row['decided_at'], 'decision': row['decision'], 'answers': answers, 'mine': mine,
+                'files': None if row['files'] is None else json.loads(row['files']),
+                'opened': [{'person': one['person_name'], 'openedAt': one['opened_at']}
+                           for one in store.opened(row['id'])] if mine else []}
 
     def stakeholder_changed(row: Any) -> None:
         """Tells the owner's and the addressees' open clients to read it again."""
@@ -93,6 +102,12 @@ def add(app: FastAPI, server: Server) -> None:
         return (person_id in json.loads(row['addressees'])
                 and person_id in store.stakeholders_of(row['owner_id'], row['machine'], row['root']))
 
+    def wake_sessions(row: Any) -> None:
+        for target in store.targets_of(row['owner_id']):
+            if (target['ended_at'] is None and target['machine'] == row['machine']
+                    and same_project(project_of(target), row['root'])):
+                hub.wake_target(target['id'])
+
     def address_for(owner_id: int, request: Request) -> str:
         """This server's address as people reach it, for a link sent elsewhere.
         A session may call from this machine or its own network, by a name
@@ -135,13 +150,15 @@ def add(app: FastAPI, server: Server) -> None:
         the owner to send it, unless the project has standing approval; with no
         stakeholders yet, it waits as a draft either way."""
         target = server.owned_target(target_id, key)
+        if body.files is not None and server.files is None:
+            raise HTTPException(400, 'this server has no place for files')
         root = project_of(target)
         addressees = resolve_addressees(key.person_id, target['machine'], root, body.to)
         goes = bool(addressees) and not store.approves_each(key.person_id, target['machine'], root)
         question_id = store.add_stakeholder_question(
             key.person_id, target['machine'], root, target_id, title=body.title, context=body.context,
             options=body.options, recommend=body.recommend, addressees=[] if not body.to else addressees,
-            state='out' if goes else 'draft')
+            state='out' if goes else 'draft', files=None if body.files is None else body.files.model_dump())
         row = store.stakeholder_question(question_id)
         if goes:
             store.edit_stakeholder_question(question_id, addressees=addressees)
@@ -192,21 +209,50 @@ def add(app: FastAPI, server: Server) -> None:
     def answer_stakeholder_question(question_id: int, body: StakeholderAnswerIn,
                                     key: Annotated[Key, Depends(answering)],
                                     background: BackgroundTasks) -> dict[str, Any]:
-        """A stakeholder's answer. It goes to the owner, never to a session."""
+        """A stakeholder's answer, which they may change until the question is
+        decided. It goes to the owner, never to a session."""
         row = store.stakeholder_question(question_id)
         if row is None or not is_for(row, key.person_id):
             raise HTTPException(404, 'no such stakeholder question for you')
         if row['state'] != 'out':
             raise HTTPException(409, f'this question is {row["state"]}: it takes no more answers')
-        if body.choice is None and not body.text.strip():
-            raise HTTPException(400, 'an answer needs one of the options or some words')
+        votes = votes_on(row, body)
+        if body.choice is None and not body.text.strip() and not votes:
+            raise HTTPException(400, 'an answer needs one of the options, some words, or a vote')
         if body.choice is not None and body.choice not in json.loads(row['options']):
             raise HTTPException(400, 'that is not one of the options')
-        if not store.answer_stakeholder_question(question_id, key, body.choice, body.text.strip()):
+        if not store.answer_stakeholder_question(question_id, key, body.choice, body.text.strip(), votes):
             raise HTTPException(409, 'this question was decided or withdrawn meanwhile')
         person = store.person(key.person_id)
         tell(background, row['owner_id'], row, f'{person["name"] if person else "A stakeholder"} answered: {row["title"]}',
              'stakeholder-answer')
+        stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.post('/v1/stakeholder-questions/{question_id}/opened', response_model=StakeholderQuestion)
+    def opened_stakeholder_question(question_id: int, key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
+        """A stakeholder has it open before them: its owner sees who has."""
+        row = store.stakeholder_question(question_id)
+        if row is None or not store.sent_to(row, key.person_id):
+            raise HTTPException(404, 'no such stakeholder question for you')
+        if store.note_opened(question_id, key.person_id):
+            stakeholder_changed(row)
+        return question_view(row, key.person_id)
+
+    @app.post('/v1/stakeholder-questions/{question_id}/pass-on', response_model=StakeholderQuestion)
+    def pass_on_stakeholder_answers(question_id: int, body: StakeholderPassOnIn,
+                                    key: Annotated[Key, Depends(managing)]) -> dict[str, Any]:
+        """The owner lets the project's sessions read some answers as they are
+        now. The question stays open."""
+        row = owned_question(question_id, key)
+        if row['state'] != 'out':
+            raise HTTPException(409, f'this question is {row["state"]}: only one that is out has answers to pass on')
+        given = [one for one in store.stakeholder_answers(question_id) if one['id'] in body.answers]
+        words = [{'person': one['person_name'], 'text': words_of(row, one)} for one in given]
+        if (len(given) != len(set(body.answers))
+                or not store.pass_on(question_id, body.answers, words, body.note.strip(), key.person_id)):
+            raise HTTPException(409, 'one of these answers changed meanwhile, or the question was closed: read it again')
+        wake_sessions(row)
         stakeholder_changed(row)
         return question_view(row, key.person_id)
 
@@ -225,16 +271,13 @@ def add(app: FastAPI, server: Server) -> None:
             if given is None:
                 raise HTTPException(404, 'no such answer to this question: it may have been changed since, so read it again')
             if not decision:
-                decision = ': '.join(part for part in (given['choice'], given['text']) if part)
+                decision = words_of(row, given)
         if not decision:
             raise HTTPException(400, 'a decision needs an answer to accept or some words')
         if not store.decide_stakeholder_question(question_id, decision, body.answer, key.person_id):
             raise HTTPException(409, 'this question or that answer changed meanwhile: read it again')
         row = owned_question(question_id, key)
-        for target in store.targets_of(key.person_id):
-            if (target['ended_at'] is None and target['machine'] == row['machine']
-                    and same_project(project_of(target), row['root'])):
-                hub.wake_target(target['id'])
+        wake_sessions(row)
         stakeholder_changed(row)
         return question_view(row, key.person_id)
 
@@ -269,6 +312,55 @@ def add(app: FastAPI, server: Server) -> None:
         if body.approveEach is not None:
             store.set_approves_each(key.person_id, target['machine'], root, body.approveEach)
         return get_stakeholder_settings(target_id, key, request)
+
+
+def votes_on(row: Any, body: StakeholderAnswerIn) -> list[dict[str, Any]]:
+    """An answer's votes and comments, in the files' order, if they are what
+    the question asks for."""
+    files = {'items': []} if row['files'] is None else json.loads(row['files'])
+    said = sorted((one for one in body.votes if one.vote is not None or one.comment.strip()), key=lambda one: one.file)
+    if len({one.file for one in said}) != len(said) or any(one.file >= len(files['items']) for one in said):
+        raise HTTPException(400, 'the votes are not on the files of this question')
+    voted = [one.vote for one in said if one.vote is not None]
+    if voted and files['vote'] is None:
+        raise HTTPException(400, 'this question asks for no vote')
+    if voted and files['vote'] == 'one' and (voted != ['yes'] or body.choice is not None):
+        raise HTTPException(400, 'this question asks for one choice')
+    if any(one.comment.strip() for one in said) and not files['comments']:
+        raise HTTPException(400, 'this question asks for no comments on its files')
+    if sum(len(one.comment.strip()) for one in said) + len(body.text.strip()) > LONGEST:
+        raise HTTPException(400, f'the comments are too long: at most {LONGEST} characters together')
+    return [{'file': one.file, 'vote': one.vote, 'comment': one.comment.strip()} for one in said]
+
+
+def words_of(row: Any, answer: Any) -> str:
+    """An answer as words, for a session: the choice, a line for each file
+    said anything of, and what was written about all of it."""
+    votes = json.loads(answer['votes'])
+    if not votes:
+        return ': '.join(part for part in (answer['choice'], answer['text']) if part)
+    files = json.loads(row['files'])
+    labels = [one['label'] for one in files['items']]
+    named = [f'{label} (file {at + 1})' if labels.count(label) > 1 else label for at, label in enumerate(labels)]
+    lines = [f"Chose: {answer['choice']}"] if answer['choice'] else []
+    if files['vote'] == 'one':
+        lines += [f"Chose: {named[one['file']]}" for one in votes if one['vote']]
+        lines += [f"About {named[one['file']]}: {one['comment']}" for one in votes if one['comment']]
+    elif files['vote'] == 'each':
+        said = {one['file']: one for one in votes}
+        for at, name in enumerate(named):
+            one = said.get(at, {'vote': None, 'comment': ''})
+            lines.append(f"{name}: {one['vote'] or 'no vote'}" + (f". {one['comment']}" if one['comment'] else ''))
+    else:
+        lines += [f"About {named[one['file']]}: {one['comment']}" for one in votes]
+    if answer['text']:
+        lines.append(f"About all of them: {answer['text']}")
+    return '\n'.join(lines)
+
+
+def passed_view(row: Any) -> dict[str, Any]:
+    return {'id': row['id'], 'question': row['question_id'], 'title': row['title'], 'words': json.loads(row['words']),
+            'note': row['note'], 'passedAt': row['passed_at']}
 
 
 def decision_view(store: Store, row: Any) -> dict[str, Any]:

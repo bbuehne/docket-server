@@ -607,6 +607,12 @@ class Store:
                     'SELECT person_id FROM team_members WHERE team_id = ?', (share['team_id'],)))
         return sorted(people - {owner_id})
 
+    def sent_to(self, row: sqlite3.Row, person_id: int) -> bool:
+        """Whether a stakeholder question went out to someone who still is a
+        stakeholder of its project, and hasn't been withdrawn."""
+        return (row['state'] in ('out', 'decided') and person_id in json.loads(row['addressees'])
+                and person_id in self.stakeholders_of(row['owner_id'], row['machine'], row['root']))
+
     def approves_each(self, owner_id: int, machine: str, root: str) -> bool:
         """Whether the project's stakeholder questions wait for its owner to
         send them (the default), or go out at once under standing approval."""
@@ -642,13 +648,14 @@ class Store:
 
     def add_stakeholder_question(self, owner_id: int, machine: str, root: str, target_id: str | None, *,
                                  title: str, context: str, options: list[str], recommend: str | None,
-                                 addressees: list[int], state: str) -> int:
+                                 addressees: list[int], state: str, files: dict[str, Any] | None = None) -> int:
         now = self.now()
         cursor = self._run(
             'INSERT INTO stakeholder_questions (owner_id, machine, root, target_id, title, context, options, recommend,'
-            ' addressees, state, created_at, sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            ' addressees, state, created_at, sent_at, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (owner_id, machine, self.project_root_of(owner_id, machine, root), target_id, title, context,
-             json.dumps(options), recommend, json.dumps(addressees), state, now, now if state == 'out' else None))
+             json.dumps(options), recommend, json.dumps(addressees), state, now, now if state == 'out' else None,
+             None if files is None else json.dumps(files, ensure_ascii=False)))
         question_id = int(cursor.lastrowid or 0)
         self.audit('stakeholder.ask', person_id=owner_id, target_id=target_id,
                    detail={'question': question_id, 'state': state, 'addressees': addressees})
@@ -680,17 +687,18 @@ class Store:
             self.audit('stakeholder.withdraw', person_id=by, detail={'question': question_id})
         return changed > 0
 
-    def answer_stakeholder_question(self, question_id: int, key: Key, choice: str | None, text: str) -> int:
+    def answer_stakeholder_question(self, question_id: int, key: Key, choice: str | None, text: str,
+                                    votes: list[dict[str, Any]]) -> int:
         """A stakeholder's answer, or 0 when the question takes no more. A second
         one from them replaces the first, under a new id: the owner accepts an
         answer by its id, so never one that changed after they read it."""
         given = self._run(
-                  'INSERT INTO stakeholder_answers (question_id, person_id, key_id, choice, text, answered_at)'
-                  " SELECT id, ?, ?, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
+                  'INSERT INTO stakeholder_answers (question_id, person_id, key_id, choice, text, votes, answered_at)'
+                  " SELECT id, ?, ?, ?, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
                   ' ON CONFLICT (question_id, person_id) DO UPDATE SET'
                   ' id = (SELECT MAX(id) + 1 FROM stakeholder_answers), key_id = excluded.key_id, choice = excluded.choice, text = excluded.text,'
-                  ' answered_at = excluded.answered_at',
-                  (key.person_id, key.id, choice, text, self.now(), question_id)).rowcount
+                  ' votes = excluded.votes, answered_at = excluded.answered_at',
+                  (key.person_id, key.id, choice, text, json.dumps(votes, ensure_ascii=False), self.now(), question_id)).rowcount
         if not given:
             return 0
         row = self._one('SELECT id FROM stakeholder_answers WHERE question_id = ? AND person_id = ?',
@@ -701,6 +709,71 @@ class Store:
     def stakeholder_answers(self, question_id: int) -> list[sqlite3.Row]:
         return self._all('SELECT a.*, p.name AS person_name FROM stakeholder_answers a JOIN people p ON p.id = a.person_id'
                          ' WHERE a.question_id = ? ORDER BY a.answered_at', (question_id,))
+
+    def note_opened(self, question_id: int, person_id: int) -> bool:
+        """A stakeholder opened a question. True the first time."""
+        return self._run('INSERT OR IGNORE INTO stakeholder_opened (question_id, person_id, opened_at) VALUES (?, ?, ?)',
+                         (question_id, person_id, self.now())).rowcount > 0
+
+    def opened(self, question_id: int) -> list[sqlite3.Row]:
+        return self._all('SELECT o.opened_at, p.name AS person_name FROM stakeholder_opened o JOIN people p'
+                         ' ON p.id = o.person_id WHERE o.question_id = ? ORDER BY o.opened_at', (question_id,))
+
+    def pass_on(self, question_id: int, answer_ids: Iterable[int], words: list[dict[str, str]], note: str, by: int) -> bool:
+        """Keeps what the owner passes on, as it reads now: an answer may be
+        changed later. False when the question is no longer open, or an answer
+        has changed since `words` were made from it."""
+        ids = sorted(set(answer_ids))
+        marks = ', '.join('?' * len(ids))
+        passed = self._run(
+            'INSERT INTO passed_on (question_id, words, note, passed_at)'
+            " SELECT id, ?, ?, ? FROM stakeholder_questions WHERE id = ? AND state = 'out'"
+            f' AND (SELECT COUNT(*) FROM stakeholder_answers WHERE question_id = ? AND id IN ({marks})) = ?',
+            (json.dumps(words, ensure_ascii=False), note, self.now(), question_id, question_id, *ids, len(ids))).rowcount
+        if passed:
+            self.audit('stakeholder.pass_on', person_id=by, detail={'question': question_id, 'answers': ids})
+        return passed > 0
+
+    def passed_on_of(self, owner_id: int, machine: str, root: str, limit: int = 50) -> list[sqlite3.Row]:
+        """What was passed on to a project's sessions, oldest first: the latest
+        `limit`. Not what belongs to a question that was withdrawn."""
+        rows = [row for row in self._all(
+            'SELECT p.*, q.title, q.root FROM passed_on p JOIN stakeholder_questions q ON q.id = p.question_id'
+            " WHERE q.owner_id = ? AND q.machine = ? AND q.state != 'withdrawn' ORDER BY p.id DESC", (owner_id, machine))
+            if same_project(row['root'], root)]
+        return list(reversed(rows[:limit]))
+
+    def take_passed_on(self, target: sqlite3.Row, reoffer_after: float) -> list[sqlite3.Row]:
+        """What was passed on that this session hasn't said it has, as
+        take_decisions."""
+        now = self.now()
+        settled = {row['passed_id'] for row in self._all(
+            'SELECT passed_id FROM passed_on_deliveries WHERE target_id = ? AND (seen_at IS NOT NULL OR offered_at > ?)',
+            (target['id'], now - reoffer_after))}
+        due = [row for row in self.passed_on_of(target['person_id'], target['machine'], project_of(target))
+               if row['id'] not in settled]
+        for row in due:
+            self._run('INSERT INTO passed_on_deliveries (target_id, passed_id, offered_at) VALUES (?, ?, ?)'
+                      ' ON CONFLICT (target_id, passed_id) DO UPDATE SET offered_at = excluded.offered_at',
+                      (target['id'], row['id'], now))
+        return due
+
+    def passed_on_seen(self, target: sqlite3.Row, passed_ids: Iterable[int]) -> int:
+        now = self.now()
+        theirs = {row['id'] for row in self.passed_on_of(target['person_id'], target['machine'], project_of(target))}
+        named = theirs & set(passed_ids)
+        for passed_id in named:
+            self._run('INSERT INTO passed_on_deliveries (target_id, passed_id, offered_at, seen_at) VALUES (?, ?, ?, ?)'
+                      ' ON CONFLICT (target_id, passed_id) DO UPDATE SET seen_at = excluded.seen_at',
+                      (target['id'], passed_id, now, now))
+        return len(named)
+
+    def bundles_shown(self) -> set[tuple[str, int]]:
+        """The bundles of files that stakeholder questions not yet closed
+        point to, each with whose question it is."""
+        return {(str(row[0]), int(row[1])) for row in self._all(
+            "SELECT json_extract(files, '$.bundle'), owner_id FROM stakeholder_questions"
+            " WHERE files IS NOT NULL AND state IN ('draft', 'out')")}
 
     def decide_stakeholder_question(self, question_id: int, decision: str, from_answer: int | None, by: int) -> bool:
         """The owner's decision, in their words or a stakeholder's. Only a
@@ -1240,7 +1313,7 @@ class Store:
                                       (target['id'], 'pending', 'delivered', 'review'))
                 if open_left is None:
                     removed += self._run('DELETE FROM targets WHERE id = ?', (target['id'],)).rowcount
-        for table in ('decision_deliveries', 'push_notified'):
+        for table in ('decision_deliveries', 'passed_on_deliveries', 'push_notified'):
             removed += self._run(f'DELETE FROM {table} WHERE target_id NOT IN (SELECT id FROM targets)').rowcount
         removed += self._run('DELETE FROM audit WHERE at < ?', (now - self._longest_retention() * 86400,)).rowcount
         removed += self._run('DELETE FROM device_codes WHERE expires_at < ?', (now - 86400,)).rowcount

@@ -10,11 +10,12 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query
 from ..models import (
     API, Connected, ConnectIn, DecisionsSeen, DecisionsSeenIn, Devices, Ended, OutcomeIn, OutcomeTaken, QueueIn,
     QueueTaken, Responses,
+    PassedOnSeen, PassedOnSeenIn,
 )
 from ..push import level_of
 from ..store import Key, project_of
 from .server import Server
-from .stakeholders import decision_view
+from .stakeholders import decision_view, passed_view
 
 #: The longest a target's request is held. Cloudflare ends a request after
 #: about 100 seconds, so a target asks again well before that.
@@ -98,17 +99,20 @@ def add(app: FastAPI, server: Server) -> None:
         with hub.listening(target_id) as woken:
             waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
             decided = store.take_decisions(target, REDELIVER_AFTER)
-            if not waiting and not decided and wait > 0:
+            passed = store.take_passed_on(target, REDELIVER_AFTER)
+            if not waiting and not decided and not passed and wait > 0:
                 await woken(wait)
                 if not store.key_works(key.id):
                     # Revoked while it waited: what came since is not for it.
                     raise HTTPException(401, 'unknown, revoked or expired key')
                 waiting = store.take_for_delivery(target_id, REDELIVER_AFTER)
                 decided = store.take_decisions(target, REDELIVER_AFTER)
+                passed = store.take_passed_on(target, REDELIVER_AFTER)
         for response in waiting:
             server.announce_response(key.person_id, response['id'])
         return {'responses': waiting, 'devicesAt': store.devices_at(key.person_id),
-                'decisions': [decision_view(store, row) for row in decided]}
+                'decisions': [decision_view(store, row) for row in decided],
+                'passedOn': [passed_view(row) for row in passed]}
 
     @app.post('/v1/targets/{target_id}/responses/{response_id}/outcome', response_model=OutcomeTaken)
     def report_outcome(target_id: str, response_id: str, body: OutcomeIn,
@@ -138,6 +142,11 @@ def add(app: FastAPI, server: Server) -> None:
     def decisions_seen(target_id: str, body: DecisionsSeenIn, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
         """A session has these decisions: don't offer them to it again."""
         return {'seen': store.decisions_seen(server.owned_target(target_id, key), body.ids)}
+
+    @app.post('/v1/targets/{target_id}/passed-on/seen', response_model=PassedOnSeen)
+    def passed_on_seen(target_id: str, body: PassedOnSeenIn, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:
+        """A session has these words: don't offer them to it again."""
+        return {'seen': store.passed_on_seen(server.owned_target(target_id, key), body.ids)}
 
     @app.post('/v1/targets/{target_id}/end', response_model=Ended)
     def end(target_id: str, key: Annotated[Key, Depends(as_target)]) -> dict[str, Any]:

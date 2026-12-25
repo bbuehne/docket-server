@@ -45,10 +45,11 @@ BundleId = Annotated[str, Field(pattern=r'^[a-z0-9]{26,64}$')]
 
 
 class TicketIn(Strict):
-    """Which item's files to open."""
+    """Which item's files to open, or which stakeholder question's."""
 
-    target: Annotated[str, Field(max_length=64)]
-    item: Annotated[str, Field(max_length=64)]
+    target: Annotated[str, Field(max_length=64)] = ''
+    item: Annotated[str, Field(max_length=64)] = ''
+    question: Annotated[int, Field(ge=1, le=2 ** 62)] | None = None
 
 
 class CheckIn(Strict):
@@ -70,6 +71,15 @@ def bundle_of(item: dict[str, Any]) -> str | None:
     return bundle if isinstance(bundle, str) else None
 
 
+def question_shown(store: Store, question_id: int, person_id: int) -> Any:
+    """A stakeholder question whose files this person may open: their own, or
+    one sent to them that hasn't been withdrawn. Closing it doesn't end that."""
+    row = store.stakeholder_question(question_id)
+    if row is None or row['files'] is None:
+        return None
+    return row if row['owner_id'] == person_id or store.sent_to(row, person_id) else None
+
+
 # -- tickets: signed here, and checked here -----------------------------------------
 
 
@@ -79,12 +89,12 @@ def _signature(store: Store, body: str) -> str:
 
 
 def make_ticket(store: Store, kind: str, owner: int, key: Key | None = None, bundle: str = '',
-                target: str = '') -> dict[str, Any]:
+                target: str = '', question: int | None = None) -> dict[str, Any]:
     """Opens files for a while: `view` one bundle, `manage` all of a person's,
     `server` for Eponine's own calls. It names the key it was given to, so
     signing out ends it."""
     expires_at = store.now() + TICKET_FOR
-    said = {'kind': kind, 'owner': owner, 'bundle': bundle, 'target': target, 'expiresAt': expires_at,
+    said = {'kind': kind, 'owner': owner, 'bundle': bundle, 'target': target, 'question': question, 'expiresAt': expires_at,
             'key': None if key is None else key.id, 'person': None if key is None else key.person_id}
     body = base64.urlsafe_b64encode(json.dumps(said, separators=(',', ':')).encode('ascii')).decode('ascii').rstrip('=')
     return {'ticket': f'{body}.{_signature(store, body)}', 'expiresAt': expires_at}
@@ -101,7 +111,10 @@ def read_ticket(store: Store, ticket: str) -> dict[str, Any] | None:
         return None
     if said['key'] is not None and not store.key_works(said['key']):
         return None
-    if said['kind'] == 'view':
+    if said['kind'] == 'view' and said.get('question') is not None:
+        if question_shown(store, said['question'], said['person']) is None:
+            return None
+    elif said['kind'] == 'view':
         target = store.target(said['target'])
         if target is None or store.access_to(target, said['person']) is None:
             return None
@@ -133,6 +146,13 @@ def add(app: FastAPI, server: Server) -> None:
     def ticket(body: TicketIn, key: Annotated[Key, Depends(server.seeing)]) -> dict[str, Any]:
         """Opens the files of one item, for someone who may see it."""
         where = address()
+        if body.question is not None:
+            row = question_shown(store, body.question, key.person_id)
+            if row is None:
+                raise HTTPException(404, 'no such question for you, or it has no files')
+            # As below: the question's owner, whatever bundle it names.
+            shown = json.loads(row['files'])['bundle']
+            return {**make_ticket(store, 'view', row['owner_id'], key, shown, question=row['id']), 'address': where}
         target, _ = server.visible_target(body.target, key)
         item = store.item(body.target, body.item)
         bundle = None if item is None else bundle_of(item)
@@ -154,12 +174,16 @@ def add(app: FastAPI, server: Server) -> None:
     @app.post('/v1/files/in-use', include_in_schema=False)
     def in_use(body: InUseIn, request: Request) -> dict[str, Any]:
         """For Havresac: which of these bundles an item of a session still
-        running points to. It needs no key: a bundle's id is a long random
+        running points to, or a stakeholder question not yet closed. The
+        latter are `shown` too: people other than their owner see them, so
+        they are kept no longer than what is shared. It needs no key: a bundle's id is a long random
         value, and all this says of one is whether something waits on it."""
         address()
         server.knock(request)
-        waiting = store.bundles_waiting()
-        return {'inUse': [one.bundle for one in body.bundles if (one.bundle, one.owner) in waiting]}
+        waiting, shown = store.bundles_waiting(), store.bundles_shown()
+        asked = [(one.bundle, one.owner) for one in body.bundles]
+        return {'inUse': [one[0] for one in asked if one in waiting or one in shown],
+                'shown': [one[0] for one in asked if one in shown]}
 
     @app.get('/docket/files', include_in_schema=False)
     def everything_stored(request: Request) -> RedirectResponse:
