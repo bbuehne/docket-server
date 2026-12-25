@@ -861,7 +861,9 @@ class LeftVote(Strict):
     """A person's vote on a question whose session ended without taking it,
     for the next session of the same project on the same computer. `response`
     is as that session would have got it: a signature covers that session's
-    id (`target`), not this one's. `item` is the question as it stands."""
+    id (`target`), not this one's. `item` is the question as it stands. To
+    refuse it, or hold it until a device is trusted, report the response's
+    outcome under that session's id; left/seen settles it."""
 
     session: str
     item: Item

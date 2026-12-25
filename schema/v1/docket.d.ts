@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "1e15206a3ee3da82"
+export declare const FORMATS: "4bf2177cf851fa47"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -428,7 +428,9 @@ export interface LeftSeenIn {
  * A person's vote on a question whose session ended without taking it,
  * for the next session of the same project on the same computer. `response`
  * is as that session would have got it: a signature covers that session's
- * id (`target`), not this one's. `item` is the question as it stands.
+ * id (`target`), not this one's. `item` is the question as it stands. To
+ * refuse it, or hold it until a device is trusted, report the response's
+ * outcome under that session's id; left/seen settles it.
  */
 export interface LeftVote {
   session: string

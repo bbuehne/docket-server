@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "1e15206a3ee3da82",
+  "x-formats": "4bf2177cf851fa47",
   "x-endpoints": [
     {
       "method": "POST",
@@ -1632,7 +1632,7 @@
     },
     "LeftVote": {
       "additionalProperties": false,
-      "description": "A person's vote on a question whose session ended without taking it,\nfor the next session of the same project on the same computer. `response`\nis as that session would have got it: a signature covers that session's\nid (`target`), not this one's. `item` is the question as it stands.",
+      "description": "A person's vote on a question whose session ended without taking it,\nfor the next session of the same project on the same computer. `response`\nis as that session would have got it: a signature covers that session's\nid (`target`), not this one's. `item` is the question as it stands. To\nrefuse it, or hold it until a device is trusted, report the response's\noutcome under that session's id; left/seen settles it.",
       "properties": {
         "session": {
           "title": "Session",

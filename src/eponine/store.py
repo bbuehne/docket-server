@@ -1166,8 +1166,11 @@ class Store:
 
     def offer_again(self, target_id: str) -> list[str]:
         """What a target held when it last ran, it may have lost: it is offered
-        again, still saying what it waits for. Returns which responses those are."""
+        again, still saying what it waits for. Returns which responses those are.
+        A vote left for another session that it held is free to be offered too."""
         with self._lock:
+            self._db.execute('UPDATE responses SET left_to = NULL, left_at = NULL'
+                             ' WHERE left_to = ? AND waiting IS NOT NULL AND state IN (?, ?)', (target_id, *OPEN_STATES))
             return [row['id'] for row in self._db.execute(
                 'UPDATE responses SET state = ?, delivered_at = NULL'
                 ' WHERE target_id = ? AND state = ? AND waiting IS NOT NULL RETURNING id',
@@ -1296,7 +1299,7 @@ class Store:
         # Found and taken in one step: one that is withdrawn, replaced or
         # settled at this moment is either taken or not, never both.
         rows = self._all(
-            'UPDATE responses SET state = ?, delivered_at = ? WHERE target_id = ? AND (state = ? OR'
+            'UPDATE responses SET state = ?, delivered_at = ?, left_to = NULL WHERE target_id = ? AND (state = ? OR'
             ' (state = ? AND waiting IS NULL AND delivered_at < ?)) AND (left_at IS NULL OR left_at < ?)'
             ' RETURNING *, rowid AS nth',
             # Not one that another session of the project is being told of now.
@@ -1308,7 +1311,8 @@ class Store:
         """Votes left for a session of the same project, on the same computer,
         that ended without taking them. One is offered to one session at a
         time, and stays open until that one says it has it (left_seen): the
-        session it was for may still come back and take it first."""
+        session it was for may still come back and take it first. One that the
+        session holds (`waiting`) stays with it for as long as it runs."""
         now = self.now()
         due = []
         for row in self._all(
@@ -1317,13 +1321,16 @@ class Store:
                 ' WHERE t.person_id = ? AND t.tool = ? AND t.machine = ? AND t.id != ? AND t.ended_at < ?'
                 " AND r.action = 'answer' AND (r.state = 'pending' OR (r.state = 'delivered' AND r.delivered_at < ?))"
                 ' AND (r.left_at IS NULL OR r.left_at < ?)'
+                ' AND (r.waiting IS NULL OR r.left_to IS NULL OR NOT EXISTS'
+                ' (SELECT 1 FROM targets h WHERE h.id = r.left_to AND h.ended_at IS NULL))'
                 " AND (json_extract(i.body, '$.content.files.vote') IS NOT NULL"
                 " OR json_extract(i.body, '$.content.files.comments') = 1) ORDER BY r.received_at LIMIT 50",
                 (target['person_id'], target['tool'], target['machine'], target['id'], now - RESUMES_WITHIN,
                  now - reoffer_after, now - reoffer_after)):
             if not same_project(project_of(row), project_of(target)):
                 continue
-            if not self._run('UPDATE responses SET left_to = ?, left_at = ? WHERE id = ? AND state IN (?, ?)'
+            # Whether this one holds it too is for it to say.
+            if not self._run('UPDATE responses SET left_to = ?, left_at = ?, waiting = NULL WHERE id = ? AND state IN (?, ?)'
                              ' AND (left_at IS NULL OR left_at < ?)',
                              (target['id'], now, row['id'], *OPEN_STATES, now - reoffer_after)).rowcount:
                 continue

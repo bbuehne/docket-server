@@ -49,6 +49,10 @@ class Left:
     def seen(self, target: str, *ids: str) -> int:
         return self.http.post(f'/v1/targets/{target}/left/seen', headers=self.session, json={'ids': list(ids)}).json()['seen']
 
+    def outcome(self, vote: dict[str, Any], **said: Any) -> str:
+        return self.http.post(f"/v1/targets/{self.first}/responses/{vote['id']}/outcome", headers=self.session,
+                              json=said).json()['state']
+
     def pass_time(self, seconds: float) -> None:
         self.world.at[0] += seconds + 1
 
@@ -104,6 +108,49 @@ def test_a_session_that_never_says_it_has_it_loses_nothing(left: Left) -> None:
     assert left.told(left.first)['responses'] == []
     left.pass_time(REDELIVER_AFTER)
     assert [one['id'] for one in left.told(left.first)['responses']] == [vote['id']]
+
+
+def test_a_session_can_refuse_one(left: Left) -> None:
+    left.end()
+    vote = left.vote()
+    left.pass_time(RESUMES_WITHIN)
+    second = left.connect('second')
+    assert len(left.told(second)['left']) == 1
+    assert left.outcome(vote, accepted=False, reason='not signed') == 'review'
+    [held] = left.http.get('/v1/review', headers=left.owner).json()['responses']
+    assert held['id'] == vote['id'] and held['reason'] == 'not signed'
+    left.pass_time(REDELIVER_AFTER)
+    assert left.told(second)['left'] == [] and left.seen(second, vote['id']) == 0
+
+
+def test_one_held_for_trust_stays_with_its_session_while_that_runs(left: Left) -> None:
+    left.end()
+    vote = left.vote()
+    left.pass_time(RESUMES_WITHIN)
+    second, third = left.connect('second'), left.connect('third')
+    assert len(left.told(second)['left']) == 1
+    left.outcome(vote, accepted=False, waiting='trust')
+    left.pass_time(REDELIVER_AFTER)
+    assert left.told(second)['left'] == left.told(third)['left'] == []
+    # It started again, and may have lost it.
+    left.connect('second')
+    assert [one['response']['id'] for one in left.told(second)['left']] == [vote['id']]
+    left.outcome(vote, accepted=False, waiting='trust')
+    left.http.post(f'/v1/targets/{second}/end', headers=left.session).raise_for_status()
+    left.pass_time(REDELIVER_AFTER)
+    assert len(left.told(third)['left']) == 1
+    assert left.seen(second, vote['id']) == 0 and left.seen(third, vote['id']) == 1
+
+
+def test_one_held_for_trust_can_be_settled_once_trusted(left: Left) -> None:
+    left.end()
+    vote = left.vote()
+    left.pass_time(RESUMES_WITHIN)
+    second = left.connect('second')
+    left.told(second)
+    left.outcome(vote, accepted=False, waiting='trust')
+    left.pass_time(10 * REDELIVER_AFTER)
+    assert left.seen(second, vote['id']) == 1
 
 
 @pytest.mark.parametrize('other', [{'machine': 'laptop'}, {'root': 'elsewhere'}, {'tool': 'another'}])
