@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "8c5ca275b74de328"
+export declare const FORMATS: "e2b410528eac8203"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -429,11 +429,18 @@ export interface ListedIssue {
   state: string
 }
 
-/** A page the tool made to show the files in: the bundle's last file. */
+/**
+ * A page the tool made to show the files in: the bundle's last file. Or,
+ * with `template`, one its person kept before, which is in no bundle.
+ */
 export interface MadePage {
   size: number
   /** @pattern ^[0-9a-f]{64}$ */
   digest: string
+  /** @pattern ^[0-9a-f]{32}$ */
+  template?: string | null
+  /** @pattern ^[0-9a-f]{32}$ */
+  changes?: string | null
 }
 
 /** Who a key acts for, and what it may do. */

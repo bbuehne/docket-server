@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "8c5ca275b74de328",
+  "x-formats": "e2b410528eac8203",
   "x-endpoints": [
     {
       "method": "POST",
@@ -1598,7 +1598,7 @@
     },
     "MadePage": {
       "additionalProperties": false,
-      "description": "A page the tool made to show the files in: the bundle's last file.",
+      "description": "A page the tool made to show the files in: the bundle's last file. Or,\nwith `template`, one its person kept before, which is in no bundle.",
       "properties": {
         "size": {
           "maximum": 9007199254740992,
@@ -1610,6 +1610,32 @@
           "pattern": "^[0-9a-f]{64}$",
           "title": "Digest",
           "type": "string"
+        },
+        "template": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template"
+        },
+        "changes": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Changes"
         }
       },
       "required": [

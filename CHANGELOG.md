@@ -16,6 +16,9 @@ version running, and `formats`, which changes whenever a message does.
 - A tool can make a page of its own to show files in. It needs a second address
   for Havresac (`EPONINE_PAGES_URL`), where such pages run shut off from
   everything else. Without one they are not taken. See `docs/havresac.md`.
+- Such a page can be kept as a template, for tools to use again. A tool can
+  propose a new version; it is used once the owner accepts it, and the ones before
+  can be gone back to.
 - Stakeholder questions can have files to look at, vote on and comment on. A
   question stays open until its owner decides it, and until then each person can
   come back and change their answer. The owner sees who has opened it and what

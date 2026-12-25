@@ -102,7 +102,8 @@ def test_docket_talks_to_the_server_only_through_calls_any_client_has(tmp_path) 
     from eponine.schema import endpoints
 
     # The calls for files are described in docs/havresac.md, not the schema.
-    known = [re.sub(r'\{[^}]+\}', '*', one['path']) for one in endpoints()] + ['/v1/files', '/v1/files/tickets', '/v1/view']
+    known = [re.sub(r'\{[^}]+\}', '*', one['path']) for one in endpoints()] + [
+        '/v1/files', '/v1/files/tickets', '/v1/files/templates', '/v1/view']
     for name in SCRIPTS:
         if not name.startswith('docket/'):
             continue

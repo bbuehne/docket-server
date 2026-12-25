@@ -238,6 +238,26 @@ open windows, submit forms or go to another address. Some browsers may leave sma
 ways out, so put nothing secret in one. It may be loaded again at any time, so
 don't rely on what was done in it.
 
+**Templates: pages kept to be used again.** Under a new page, its owner can press
+**Keep as a template** and give it a name. Look for one that fits before you make a page:
+
+```
+GET /v1/templates   ->   {"templates": [{"id": "...", "name": "Colours on a room", "about": "Trying a colour ...",
+                                         "size": 48211, "digest": "...", "changedAt": 1766620800}]}
+```
+
+- **To use one,** name it in `files`, and put no page in the bundle:
+  `"page": {"template": "{id}", "size": 48211, "digest": "..."}`. At least one of the
+  `items` must be a file. The question goes on showing that version, also after
+  a newer one takes its place.
+- **To change one,** read it with `GET /v1/templates/{id}/page`, and send the new
+  version as the page of a question, as in step 7, with `"changes": "{id}"` beside its
+  size and digest. It takes the place of the old one when its owner presses **Use
+  this version from now on**.
+
+The owner names, changes back and deletes templates under Files. The last ten versions of
+each are kept. They count towards a person's space, and never go by themselves.
+
 **8. Show files to a project's stakeholders.** Propose a stakeholder question with
 the same `files` object, as a field of its own:
 

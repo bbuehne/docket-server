@@ -97,6 +97,25 @@ MIGRATIONS = (
     );
     CREATE TABLE notes (name TEXT PRIMARY KEY, value TEXT NOT NULL);
     """,
+    """
+    CREATE TABLE templates (
+      id TEXT PRIMARY KEY,
+      owner INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      about TEXT NOT NULL,
+      made_at REAL NOT NULL,
+      version INTEGER NOT NULL
+    );
+    CREATE INDEX templates_of_owner ON templates (owner);
+    CREATE TABLE versions (
+      template TEXT NOT NULL REFERENCES templates (id) ON DELETE CASCADE,
+      number INTEGER NOT NULL,
+      size INTEGER NOT NULL,
+      digest TEXT NOT NULL,
+      made_at REAL NOT NULL,
+      PRIMARY KEY (template, number)
+    );
+    """,
 )
 
 
@@ -208,6 +227,8 @@ class Shelf:
     def _room_for(self, db: sqlite3.Connection, owner: int, total: int) -> None:
         held = db.execute("SELECT COALESCE(SUM(size), 0) FROM files JOIN bundles ON bundles.id = files.bundle"
                           " WHERE owner = ? AND files.state IN ('waiting', 'ready')", (owner,)).fetchone()[0]
+        held += db.execute('SELECT COALESCE(SUM(size), 0) FROM versions JOIN templates ON templates.id = versions.template'
+                           ' WHERE owner = ?', (owner,)).fetchone()[0]
         if held + total > self.settings.person_bytes:
             raise Refused(507, 'no_space', 'your files would take more than the '
                                            f'{self.settings.sizes.total_per_person_gb} GB each person has here')

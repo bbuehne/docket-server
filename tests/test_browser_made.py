@@ -184,3 +184,63 @@ def test_what_was_done_in_it_outlasts_news_on_the_docket(both: Both, page: Any) 
     ask(both, script, title='Which colour now?', is_there=True, vote='one', comments=True)
     expect(tab.get_by_text('Which colour now?').first).to_be_visible()
     expect(inside.locator('#out')).to_have_text('Turned 1')
+
+
+def test_a_page_is_kept_used_again_and_changed(both: Both, page: Any, tmp_path: Any) -> None:  # noqa: F811
+    script = "addEventListener('message', event => { out.textContent = '%s ' + event.data.files.length; });"
+    ask(both, script % 'First', with_picture=True, vote='one')
+    tab = reviewed(both, page)
+    tab.get_by_text('Keep as a template').click()
+    tab.get_by_label('Name of the template').fill('Colours <b>on a room</b>')
+    tab.get_by_label('What it is for').fill('Trying colours')
+    tab.screenshot(path=str(tmp_path / 'keep.png'), full_page=True)
+    tab.get_by_role('button', name='Keep', exact=True).click()
+    tab.get_by_text('Kept as the template "Colours <b>on a room</b>"').wait_for()
+    with httpx2.Client(base_url=both.files, headers=both.key) as http_:
+        [kept] = http_.get('/v1/templates').json()['templates']
+    tab.close()
+
+    # Used on another question: no page of its own among the files.
+    data = picture(180, 83, 9)
+    one = described('Hall', 'image/png', data)
+    bundle = 'n' * 32
+    upload(both, bundle, [(one, data)])
+    items = [{name: one[name] for name in ('label', 'type', 'size', 'digest')}, {'label': 'Rust'}]
+
+    def asked(files: dict[str, Any]) -> None:
+        with httpx2.Client(base_url=both.url, headers=both.key) as http_:
+            target = http_.post('/v1/targets', json={'tool': 'cc-docket', 'session': 's1', 'name': 'rooms', 'cwd': 'c',
+                                                     'root': 'r', 'machine': 'm'}).json()['target']
+            http_.put(f'/v1/targets/{target}/items', json={'items': [
+                {'id': 'q2', 'kind': 'question', 'title': 'And the hall?', 'status': 'open', 'meta': {},
+                 'content': {'options': [], 'files': {'digest': 'sha256-4mib', 'items': items, 'vote': 'one', **files}}}]}).raise_for_status()
+
+    asked({'bundle': bundle, 'page': {'template': kept['id'], 'size': kept['size'], 'digest': kept['digest']}})
+    page.get_by_text('And the hall?').click()
+    tab = opened(page, 'Open the page')
+    expect(tab.frame_locator('.made iframe').locator('#out')).to_have_text('First 2')
+    expect(tab.locator('.file img')).to_have_count(0)
+    assert tab.get_by_text('Keep as a template').count() == 0
+    tab.close()
+
+    # A new version is used once it is accepted.
+    new = (START + script % 'Second' + END).encode()
+    upload(both, 'o' * 32, [(one, data), (described('Page', 'text/html', new), new)])
+    asked({'bundle': 'o' * 32, 'page': {'changes': kept['id'], 'size': len(new), 'digest': described('Page', 'text/html', new)['digest']}})
+    tab = opened(page, 'Open the page')
+    expect(tab.frame_locator('.made iframe').locator('#out')).to_have_text('Second 2')
+    tab.get_by_role('button', name='Use this version from now on').click()
+    tab.get_by_text('Kept as the template').wait_for()
+    tab.close()
+
+    with page.context.expect_page() as made:
+        page.get_by_role('link', name='See, keep or delete stored files').click()
+    stored = made.value
+    stored.get_by_text('In use: version 2').wait_for()
+    stored.screenshot(path=str(tmp_path / 'stored.png'))
+    expect(stored.get_by_label('Name', exact=True)).to_have_value('Colours <b>on a room</b>')
+    stored.get_by_role('button', name='Use version 1').click()
+    stored.get_by_text('In use: version 1').wait_for()
+    stored.on('dialog', lambda dialog: dialog.accept())
+    stored.get_by_role('button', name='Delete the template').click()
+    expect(stored.locator('#templates')).to_be_hidden()

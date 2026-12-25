@@ -213,7 +213,7 @@ export function drawItem(target, item) {
   if (isElsewhere) {
     parts.push(el('p', { class: 'text', text: ownPageWords(item, isOpen).why }));
   } else if (isAlone && filesOf(item).length) {
-    parts.push(drawReviewed(target, item, form && form.beside));
+    parts.push(drawReviewed({ id: target.id, isMine: !target.access || target.access === 'owner' }, item, form && form.beside));
   } else parts.push(drawFiles(target, item, form && form.beside));
   if ((voteOf(item) || isElsewhere) && !isAlone) {
     parts.push(el('div', { class: 'row' }, reviewLink(key, isElsewhere ? ownPageWords(item, isOpen).open : 'Open on its own page',

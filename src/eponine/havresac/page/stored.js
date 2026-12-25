@@ -66,6 +66,8 @@ async function call(method, path, body) {
   const said = await answer.json().catch(() => ({}));
   if (answer.status === 401 || answer.status === 403) {
     $('list').replaceChildren();
+    $('template-list').replaceChildren();
+    $('templates').hidden = true;
     $('used').textContent = '';
     throw new Error('This page has been open too long, or was not opened from your docket. Open it again from Files there.');
   }
@@ -114,14 +116,37 @@ function draw(one, longerDays, noticeDays) {
   return card;
 }
 
+function drawTemplate(one) {
+  const path = `/v1/stored/templates/${one.id}`;
+  const name = el('input', { type: 'text', maxlength: 80, 'aria-label': 'Name', value: one.name });
+  const about = el('input', { type: 'text', maxlength: 500, 'aria-label': 'What it is for', value: one.about, placeholder: 'What it is for' });
+  const now = one.versions.find(version => version.number === one.version);
+  const card = el('article', {}, [
+    el('div', { class: 'row' }, [name, about, el('button', { type: 'button', text: 'Save', onclick: () => {
+      if (name.value.trim()) change(card, 'POST', path, { name: name.value.trim(), about: about.value.trim() });
+    } })]),
+    el('p', { class: 'muted', text: `In use: version ${one.version}, kept ${day(now.madeAt)}, ${size(now.size)}` }),
+    el('div', { class: 'row' }, [
+      ...one.versions.filter(version => version !== now).map(version => el('button', { type: 'button',
+        text: `Use version ${version.number} (${day(version.madeAt)})`, onclick: () => change(card, 'POST', path, { version: version.number }) })),
+      el('button', { type: 'button', class: 'delete', text: 'Delete the template', onclick: () => {
+        if (window.confirm(`Delete the template "${one.name}", with all its versions? This can't be undone. Questions that use it lose their page.`)) change(card, 'DELETE', path);
+      } }),
+    ]),
+  ]);
+  return card;
+}
+
 async function load() {
   problem('');
   try {
     if (!ticket) throw new Error('Open this page from Files, at the bottom of your docket.');
     const all = await call('GET', '/v1/stored');
-    $('used').textContent = all.bundles.length
+    $('used').textContent = all.bundles.length || all.templates.length
       ? `${size(all.usedBytes)} of ${size(all.totalBytes)} used. Deleting here removes the files for everyone.`
       : 'Nothing is stored.';
+    $('templates').hidden = all.templates.length === 0;
+    $('template-list').replaceChildren(...all.templates.map(drawTemplate));
     $('list').replaceChildren(...all.bundles.map(one => draw(one, all.longerDays, all.noticeDays)));
   } catch (error) {
     if ($('used').textContent === 'Fetching…') $('used').textContent = '';

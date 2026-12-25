@@ -50,6 +50,32 @@ class KeepIn(Strict):
     notice: bool | None = None
 
 
+TemplateName = Annotated[str, Field(pattern=LINE_PATTERN, min_length=1, max_length=80)]
+TemplateAbout = Annotated[str, Field(pattern=LINE_PATTERN, max_length=500)]
+TemplateId = Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')]
+
+
+class TemplateIn(Strict):
+    """From Eponine, on its owner's word: a page that came with a question is
+    kept as a template, or as the new version of `template`."""
+
+    owner: Annotated[int, Field(ge=1, le=2 ** 62)]
+    bundle: Annotated[str, Field(pattern=r'^[a-z0-9]{26,64}$')]
+    number: Annotated[int, Field(ge=0, lt=MAX_FILES)]
+    digest: Sha256
+    name: TemplateName = 'Template'
+    about: TemplateAbout = ''
+    template: TemplateId | None = None
+
+
+class TemplateEditIn(Strict):
+    """What its owner changes of a template; what is left out stays."""
+
+    name: TemplateName | None = None
+    about: TemplateAbout | None = None
+    version: Annotated[int, Field(ge=1)] | None = None
+
+
 class ToldIn(Strict):
     id: Annotated[str, Field(pattern=r'^[a-z0-9]{26,64}$')]
     goesAt: float | None = None

@@ -26,7 +26,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import Field
 
-from ..models import Strict
+from ..models import LINE_PATTERN, Strict
 from ..push import Pusher
 from ..store import Key, Store
 from .server import Server
@@ -50,6 +50,14 @@ class TicketIn(Strict):
     target: Annotated[str, Field(max_length=64)] = ''
     item: Annotated[str, Field(max_length=64)] = ''
     question: Annotated[int, Field(ge=1, le=2 ** 62)] | None = None
+
+
+class KeepPageIn(TicketIn):
+    """Keeps the page that came with an item or a question as a template,
+    under this name; or, if it was made as one, as the new version of it."""
+
+    name: Annotated[str, Field(pattern=LINE_PATTERN, min_length=1, max_length=80)] | None = None
+    about: Annotated[str, Field(pattern=LINE_PATTERN, max_length=500)] = ''
 
 
 class CheckIn(Strict):
@@ -164,6 +172,45 @@ def add(app: FastAPI, server: Server) -> None:
         return {**make_ticket(store, 'view', target['person_id'], key, bundle, body.target), 'address': where,
                 'pages': server.files.pages if server.files else None}
 
+    @app.get('/v1/files/templates', include_in_schema=False)
+    def templates(key: Annotated[Key, Depends(server.managing)]) -> dict[str, Any]:
+        """The pages this person kept."""
+        address()
+        assert server.files is not None
+        return server.files.call(store, 'GET', f'/v1/state/templates?owner={key.person_id}')
+
+    @app.post('/v1/files/templates', include_in_schema=False)
+    def keep_page(body: KeepPageIn, key: Annotated[Key, Depends(server.managing)]) -> dict[str, Any]:
+        """The owner keeps a page their tool made. Which page it is, is read
+        from the item as it is here, not taken from the caller."""
+        address()
+        assert server.files is not None
+        files: Any = None
+        if body.question is not None:
+            row = store.stakeholder_question(body.question)
+            if row is not None and row['owner_id'] == key.person_id and row['files'] is not None:
+                files = json.loads(row['files'])
+        else:
+            target = store.target(body.target)
+            item = store.item(body.target, body.item) if target is not None and target['person_id'] == key.person_id else None
+            files = None if item is None else (item.get('content') or {}).get('files')
+        page = files.get('page') if isinstance(files, dict) else None
+        items = files.get('items') if isinstance(files, dict) else None
+        if not isinstance(page, dict) or not isinstance(items, list) or page.get('template'):
+            raise HTTPException(404, 'no such item of yours, or it has no new page')
+        said: dict[str, Any] = {'owner': key.person_id, 'bundle': files.get('bundle'), 'digest': page.get('digest'),
+                                'number': sum(1 for one in items if isinstance(one, dict) and one.get('digest'))}
+        if body.name is not None:
+            said |= {'name': body.name.strip() or 'Template', 'about': body.about.strip()}
+        elif page.get('changes'):
+            said['template'] = page['changes']
+        else:
+            raise HTTPException(400, 'a template needs a name')
+        kept = server.files.call(store, 'POST', '/v1/state/templates', said)
+        store.audit('files.template', person_id=key.person_id, key_id=key.id,
+                    detail={'template': kept['id'], 'digest': kept['digest']})
+        return kept
+
     @app.post('/v1/files/tickets/check', include_in_schema=False)
     def check(body: CheckIn) -> dict[str, Any]:
         """For Havresac. It needs no key: the ticket is what is being asked about."""
@@ -217,6 +264,22 @@ class Files:
 
     def close(self) -> None:
         self.http.close()
+
+    def call(self, store: Store, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        """Asks Havresac for something on a person's behalf, and passes on
+        what it says when it won't."""
+        bearer = {'Authorization': f"Bearer {make_ticket(store, 'server', 0)['ticket']}"}
+        try:
+            answer = self.http.request(method, path, headers=bearer, json=body)
+            said = answer.json()
+        except (httpx2.HTTPError, ValueError) as error:
+            log.warning('Havresac could not be asked: %s', error)
+            raise HTTPException(503, 'the file service can\'t be asked just now: try again') from None
+        if answer.status_code in (400, 404, 409, 415, 422, 507):
+            raise HTTPException(answer.status_code, str(said.get('detail')))
+        if answer.status_code != 200:
+            raise HTTPException(503, 'the file service can\'t be asked just now: try again')
+        return said
 
     def pass_on(self, store: Store, push: Pusher) -> None:
         """Once an hour: tells people what Havresac wants them told, and the

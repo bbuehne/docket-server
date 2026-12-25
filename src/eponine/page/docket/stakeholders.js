@@ -63,6 +63,7 @@ export function drawStakeholderAlone(id) {
 
 // A question drawn as any other with files is: the same page, votes and players.
 const HERE = { id: 's' };
+const MINE = { id: 's', isMine: true };
 export const asItem = question => ({ id: String(question.id), kind: 'question', title: question.title, opensWith: { question: question.id },
   content: { context: question.context, options: question.options, files: question.files || undefined }, meta: { recommend: question.recommend } });
 
@@ -86,7 +87,7 @@ function drawTheFiles(question, beside, isOpen) {
   if (!question.files) return [];
   const item = asItem(question);
   const key = `s/${question.id}`;
-  if (isReviewing(key)) return [drawReviewed(HERE, item, beside)];
+  if (isReviewing(key)) return [drawReviewed(question.mine ? MINE : HERE, item, beside)];
   const isElsewhere = hasOwnPage(item);
   const count = filesOf(item).length;
   const link = reviewLink(key, !isElsewhere ? 'Open on its own page' : isOpen ? ownPageWords(item, true).open

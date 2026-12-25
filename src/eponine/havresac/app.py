@@ -30,8 +30,9 @@ from ..callers import address_of
 from . import digest, types
 from .config import Settings
 from .issuer import Caller, Issuer, Ticket, Unreachable
-from .messages import MAX_FILES, BundleIn, KeepIn, ToldIn
+from .messages import MAX_FILES, BundleIn, KeepIn, TemplateEditIn, TemplateIn, ToldIn
 from .shelf import BUNDLE_ID, FOR_GOOD, Refused, Shelf, gone_from_here
+from .templates import Templates, tool_view
 
 log = logging.getLogger(__name__)
 
@@ -95,6 +96,7 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
                now: Callable[[], float] = time.time, behind_proxy: bool = False, cloudflare: bool = False,
                shelf: Shelf | None = None) -> FastAPI:
     shelf = shelf or Shelf(folder, settings, now=now)
+    kept = Templates(shelf)
     asked = issuer or Issuer(settings.server.eponine)
     limits = Limits()
 
@@ -304,6 +306,17 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
             log.exception('bundle %s could not be deleted', bundle)
             raise Refused(503, 'try_later', 'a file could not be deleted just now: try again') from None
 
+    @app.get('/v1/templates')
+    def templates(caller: Annotated[Caller, Depends(as_tool)]) -> dict[str, Any]:
+        """The pages this tool's person kept, for it to use again."""
+        return {'templates': [tool_view(row) for row in kept.of(caller.person)]}
+
+    @app.get('/v1/templates/{template}/page')
+    def template_page(template: str, caller: Annotated[Caller, Depends(as_tool)]) -> Response:
+        """What it is made of, for a tool to make a new version from. Never as a page."""
+        return FileResponse(kept.page(template, caller.person), media_type='text/plain; charset=utf-8',
+                            headers={**FILE_HEADERS, 'Content-Security-Policy': FILE_POLICY})
+
     @app.get('/v1/view')
     def view(request: Request, authorization: Annotated[str | None, Header()] = None) -> JSONResponse:
         """The bundle a ticket opens, for a page elsewhere to show."""
@@ -348,6 +361,14 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         file, path = shelf.file(bundle, number), shelf.path(bundle, number)
         if file['state'] != 'ready' or file['type'] != types.PAGE or not path.is_file():
             raise gone_from_here()
+        return as_page(path)
+
+    @app.get('/made/template/{template}/{digest_of}')
+    def send_template(template: str, digest_of: str, request: Request, t: Annotated[str, Query()] = '') -> Response:
+        """A page its owner kept, for a question that names it by its digest."""
+        return as_page(kept.page(template, ticket_of(request, t, 'view').owner, digest_of))
+
+    def as_page(path: Path) -> Response:
         return FileResponse(path, media_type='text/html; charset=utf-8', headers={
             **FILE_HEADERS, 'Content-Security-Policy': MADE_POLICY.format(files=settings.server.address)})
 
@@ -364,8 +385,12 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
     def stored(owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
         rows = shelf.here(owner.owner)
         views = [bundle_view(row, for_owner=True) for row in rows]
-        return {'bundles': views, 'usedBytes': sum(file['size'] for one in views for file in one['files']
-                                                   if file['state'] in ('ready', 'waiting')),
+        made = [{**tool_view(row), 'version': row['version'], 'versions': [
+            {'number': one['number'], 'madeAt': one['made_at'], 'size': one['size']} for one in kept.versions(row['id'])]}
+            for row in kept.of(owner.owner)]
+        return {'bundles': views, 'templates': made,
+                'usedBytes': sum(file['size'] for one in views for file in one['files'] if file['state'] in ('ready', 'waiting'))
+                + sum(one['size'] for template in made for one in template['versions']),
                 'totalBytes': settings.person_bytes, 'longerDays': list(settings.keep.longer_choices_days),
                 'noticeDays': settings.keep.notice_days}
 
@@ -380,6 +405,16 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
     def delete_now(bundle: str, owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
         shelf.owned(bundle, owner.owner)
         _remove(bundle, 'deleted')
+        return {'gone': True}
+
+    @app.post('/v1/stored/templates/{template}')
+    def change_template(template: str, body: TemplateEditIn, owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
+        kept.change(template, owner.owner, body.name, body.about, body.version)
+        return tool_view(kept.owned(template, owner.owner))
+
+    @app.delete('/v1/stored/templates/{template}')
+    def delete_template(template: str, owner: Annotated[Ticket, Depends(as_owner)]) -> dict[str, Any]:
+        kept.remove(template, owner.owner)
         return {'gone': True}
 
     @app.get('/')
@@ -413,6 +448,17 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
         """Whether cleaning up goes well, and whom to tell of what: Eponine
         knows people's devices, Havresac doesn't."""
         return {'tidiedAt': shelf.tidied_at(), 'notices': shelf.notices()}
+
+    @app.get('/v1/state/templates')
+    def templates_of(owner: int, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:
+        return {'templates': [tool_view(row) for row in kept.of(owner)]}
+
+    @app.post('/v1/state/templates')
+    def keep_template(body: TemplateIn, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:
+        """Its owner keeps a page, on Eponine's word that they are its owner."""
+        if settings.server.pages is None:
+            raise Refused(415, 'type_not_accepted', 'pages are not accepted here')
+        return tool_view(kept.keep(body.owner, body.bundle, body.number, body.digest, body.name, body.about, body.template))
 
     @app.post('/v1/state/told')
     def told(body: ToldIn, _: Annotated[Ticket, Depends(as_eponine)]) -> dict[str, Any]:

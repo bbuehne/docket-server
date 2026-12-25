@@ -157,7 +157,9 @@ def add(app: FastAPI, server: Server) -> None:
         root = project_of(target)
         addressees = resolve_addressees(key.person_id, target['machine'], root, body.to)
         goes = bool(addressees) and not store.approves_each(key.person_id, target['machine'], root)
-        if body.files is not None and body.files.page is not None and store.shows_new_pages(key.person_id, target['machine'], root):
+        # One their owner kept before has been looked at. (Only those are served as one.)
+        is_new = body.files is not None and body.files.page is not None and body.files.page.template is None
+        if is_new and store.shows_new_pages(key.person_id, target['machine'], root):
             goes = False
         question_id = store.add_stakeholder_question(
             key.person_id, target['machine'], root, target_id, title=body.title, context=body.context,

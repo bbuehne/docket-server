@@ -340,10 +340,14 @@ class ShownFile(Strict):
 
 
 class MadePage(Strict):
-    """A page the tool made to show the files in: the bundle's last file."""
+    """A page the tool made to show the files in: the bundle's last file. Or,
+    with `template`, one its person kept before, which is in no bundle."""
 
     size: Annotated[int, Field(ge=1, le=2 ** 53)]
     digest: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+    template: Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')] | None = None
+    #: The template this page is proposed as a new version of. Its owner decides.
+    changes: Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')] | None = None
 
 
 class ShownFiles(Strict):
@@ -367,6 +371,8 @@ class ShownFiles(Strict):
             has = {one.type is not None, one.size is not None, one.digest is not None}
             if len(has) > 1 or (has == {False} and self.page is None):
                 raise ValueError(f'{one.label} needs its type, size and digest')
+        if self.page is not None and self.page.template is not None and all(one.digest is None for one in self.items):
+            raise ValueError('with a template, at least one of the items is a file')
         return self
 
 

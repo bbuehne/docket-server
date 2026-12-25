@@ -4,7 +4,7 @@
 
 import { call, Refused, session } from '../shared/api.js';
 import { $, asText, clock, el, fill } from '../shared/dom.js';
-import { frameOf, madePageOf, toldOf } from './made.js';
+import { frameOf, keeping, madePageOf, toldOf } from './made.js';
 
 // "target/item/bundle" -> { node, load }: kept across renders, so a recording
 // goes on playing while the queue around it is drawn again.
@@ -125,7 +125,7 @@ function makeEntry(target, item, asked, bundle, isReading) {
       loadedAt = Date.now();
       if (made && !(frame && frame.isWhole)) frame = drawMade(view.files[pageNumber], pass);
       const rows = asked.map((one, number) => (numbers[number] === null ? row(one, number) : drawOne(one, number, view.files[numbers[number]], pass)));
-      const states = [...numbers, made ? pageNumber : null].filter(number => number !== null).map(number => view.files[number] || {});
+      const states = [...numbers, made && !made.template ? pageNumber : null].filter(number => number !== null).map(number => view.files[number] || {});
       isSettled = states.every(file => file.state !== 'waiting' && file.why !== 'unfinished');
       say(rows, null);
       if (states.some(file => file.state === 'waiting')) lookAgain();
@@ -146,13 +146,20 @@ function makeEntry(target, item, asked, bundle, isReading) {
   function drawMade(file, pass) {
     const note = (kind, text) => el('div', { class: 'made' }, el('p', { class: kind, text }));
     if (!pass.pages) return note('note warn', 'Claude made a page for this, but this server has no place to show it from.');
-    if (!file) return note('note bad', "The page Claude made for this is missing.");
-    if (file.digest !== made.digest || file.type !== 'text/html') return note('note bad', 'This is not the page the question was asked with, so it is not shown.');
-    if (file.state === 'waiting') return note('muted', 'The page Claude made is still on its way…');
-    if (file.state !== 'ready') return note('muted', 'The page Claude made is no longer here.');
-    const where = `${pass.pages}/made/${encodeURIComponent(bundle)}/${pageNumber}?t=${encodeURIComponent(pass.ticket)}`;
+    const isKept = typeof made.template === 'string';
+    if (!isKept && !file) return note('note bad', "The page Claude made for this is missing.");
+    if (!isKept && (file.digest !== made.digest || file.type !== 'text/html')) return note('note bad', 'This is not the page the question was asked with, so it is not shown.');
+    if (!isKept && file.state === 'waiting') return note('muted', 'The page Claude made is still on its way…');
+    if (!isKept && file.state !== 'ready') return note('muted', 'The page Claude made is no longer here.');
+    const which = isKept ? `template/${encodeURIComponent(made.template)}/${encodeURIComponent(made.digest)}` : `${encodeURIComponent(bundle)}/${pageNumber}`;
+    const where = `${pass.pages}/made/${which}?t=${encodeURIComponent(pass.ticket)}`;
     const drawn = frameOf(where, toldOf(asked, number => (numbers[number] === null ? null : addressOf(number, pass))), pointAt);
     drawn.isWhole = true;
+    // To be used again: its owner's to say, and only of one that is new.
+    if (isKept || !target.isMine) return drawn;
+    const both = el('div', {}, [drawn, keeping(item.opensWith || { target: target.id, item: item.id }, made)]);
+    both.isWhole = true;
+    return both;
     return drawn;
   }
 
