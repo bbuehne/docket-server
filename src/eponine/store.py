@@ -762,7 +762,7 @@ class Store:
         """What was passed on to a project's sessions, oldest first: the latest
         `limit`. Not what belongs to a question that was withdrawn."""
         rows = [row for row in self._all(
-            'SELECT p.*, q.title, q.root FROM passed_on p JOIN stakeholder_questions q ON q.id = p.question_id'
+            'SELECT p.*, q.title, q.root, q.state FROM passed_on p JOIN stakeholder_questions q ON q.id = p.question_id'
             " WHERE q.owner_id = ? AND q.machine = ? AND q.state != 'withdrawn' ORDER BY p.id DESC", (owner_id, machine))
             if same_project(row['root'], root)]
         return list(reversed(rows[:limit]))
@@ -1060,6 +1060,7 @@ class Store:
                        repo_root: str | None, machine: str, project: str | None = None) -> str:
         target_id = target_id_of(key.person_id, tool, session_id)
         now = self.now()
+        is_new = self.target(target_id) is None
         self._run(
             'INSERT INTO targets (id, person_id, tool, session_id, name, cwd, root, repo_root, machine, project,'
             ' key_id, connected_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -1072,6 +1073,13 @@ class Store:
         )
         self.audit('target.connect', person_id=key.person_id, key_id=key.id, target_id=target_id,
                    detail={'tool': tool, 'name': name, 'machine': machine})
+        if is_new:
+            # Of a question decided before it began, a session needs the
+            # decision only, not what was passed on on the way to it.
+            target = self.target(target_id)
+            assert target is not None
+            self.passed_on_seen(target, [row['id'] for row in self.passed_on_of(key.person_id, machine, project_of(target))
+                                         if row['state'] == 'decided'])
         return target_id
 
     def offer_again(self, target_id: str) -> list[str]:

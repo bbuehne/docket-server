@@ -13,6 +13,11 @@ version running, and `formats`, which changes whenever a message does.
 - A draft of a stakeholder question says who it would go to, or that its project
   has no stakeholders yet, and one can be added right there.
 
+### Fixed
+
+- A new session was offered the answers an owner had passed on also for questions
+  decided long before. It now gets the decision only.
+
 ## 0.5.0 (2026-12-24)
 
 ### Added

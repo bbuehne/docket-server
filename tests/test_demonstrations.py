@@ -166,6 +166,21 @@ def test_words_passed_on_reach_every_session_and_the_vote_stays_open(demo: Demo)
     assert demo.told()['passedOn'] == [] and demo.told()['decisions'] == []
 
 
+def test_what_was_passed_on_before_a_decision_is_not_offered_to_sessions_that_begin_later(demo: Demo) -> None:
+    closed, still_out = demo.out('Red', vote='each'), demo.out('Blue', vote='each')
+    for question in (closed, still_out):
+        demo.vote(demo.dana, question, (0, 'yes', ''))
+        [answer] = demo.seen_by(demo.owner, question)['answers']
+        demo.call(demo.owner, question, 'pass-on', {'answers': [answer['id']], 'note': 'Go on'}).raise_for_status()
+    [answer] = demo.seen_by(demo.owner, closed)['answers']
+    demo.call(demo.owner, closed, 'decide', {'answer': answer['id']}).raise_for_status()
+    later = demo.connect('later')
+    assert [one['question'] for one in demo.told(later)['passedOn']] == [still_out]
+    # One that was there, and away all the while, gets the owner's words all the same.
+    demo.connect('s')
+    assert [one['question'] for one in demo.told()['passedOn']] == [closed, still_out]
+
+
 def test_an_answer_changed_since_the_owner_read_it_is_not_passed_on(demo: Demo) -> None:
     question = demo.out('Red', vote='each')
     demo.vote(demo.dana, question, (0, 'yes', ''))
