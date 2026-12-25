@@ -6,6 +6,7 @@
 import { session } from '../shared/api.js';
 import { asText, el } from '../shared/dom.js';
 import { filesOf } from './files.js';
+import { madePageOf } from './made.js';
 import { keyOf, state } from './state.js';
 
 // With more files than this, voting has a page of its own.
@@ -25,13 +26,17 @@ export function voteOf(item) {
   return vote || comments ? { vote, comments } : null;
 }
 
-export const hasOwnPage = item => Boolean(voteOf(item)) && filesOf(item).length > INSIDE;
+// Nor does a page the tool made fit inside a question.
+export const hasOwnPage = item => Boolean(madePageOf(item)) || (Boolean(voteOf(item)) && filesOf(item).length > INSIDE);
 
 const KINDS = { image: 'pictures', audio: 'recordings', video: 'videos', application: 'documents' };
 
 // Why the files aren't in the list, and what the button that leads to them says.
 export function ownPageWords(item, isOpen) {
-  const { vote, comments } = voteOf(item);
+  const { vote, comments } = voteOf(item) || {};
+  if (madePageOf(item)) {
+    return { why: 'Claude made a page for this. It opens on its own.', open: `Open the page${isOpen && vote ? ' to vote' : ''}` };
+  }
   const kinds = new Set(filesOf(item).map(one => KINDS[asText(one.type).split('/')[0]] || 'files'));
   const files = `${filesOf(item).length} ${kinds.size === 1 ? [...kinds][0] : 'files'}`;
   const ways = [{ one: 'choose one', each: 'say yes or no to each' }[vote], comments ? 'comment on each' : null].filter(Boolean);

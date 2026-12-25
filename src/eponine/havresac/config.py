@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator, ValidationError
 
 from ..settings import origin
 
@@ -38,6 +38,15 @@ class ServerPart(Part):
     address: Address
     #: Where Havresac reaches Eponine.
     eponine: Address = 'http://127.0.0.1:7390'
+    #: Where pages that tools made are shown from, if they are taken: another
+    #: name for this same service, which then serves nothing but those pages.
+    pages: Address | None = None
+
+    @model_validator(mode='after')
+    def _apart(self) -> ServerPart:
+        if self.pages is not None and self.pages.partition('://')[2] == self.address.partition('://')[2]:
+            raise ValueError('pages must be another address than address: a page there runs scripts a tool wrote')
+        return self
 
 
 class Sizes(Part):

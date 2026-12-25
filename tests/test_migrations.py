@@ -29,6 +29,7 @@ def before_demonstrations(db: sqlite3.Connection) -> None:
         db.execute(f'DROP TABLE {table}')
     db.execute('ALTER TABLE stakeholder_questions DROP COLUMN files')
     db.execute('ALTER TABLE stakeholder_answers DROP COLUMN votes')
+    db.execute('ALTER TABLE project_settings DROP COLUMN show_new_pages')
 
 
 def shape(path: Path) -> dict[str, set]:

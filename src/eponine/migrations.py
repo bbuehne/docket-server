@@ -306,6 +306,7 @@ def add_demonstrations(db: sqlite3.Connection) -> None:
     each, and what its owner passed on before deciding."""
     db.execute('ALTER TABLE stakeholder_questions ADD COLUMN files TEXT')
     db.execute("ALTER TABLE stakeholder_answers ADD COLUMN votes TEXT NOT NULL DEFAULT '[]'")
+    db.execute('ALTER TABLE project_settings ADD COLUMN show_new_pages INTEGER NOT NULL DEFAULT 0')
     db.execute("""CREATE TABLE stakeholder_opened (
   question_id INTEGER NOT NULL REFERENCES stakeholder_questions(id) ON DELETE CASCADE,
   person_id INTEGER NOT NULL REFERENCES people(id),

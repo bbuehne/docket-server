@@ -241,7 +241,10 @@ class Shelf:
         if one['size'] > self.settings.file_bytes:
             raise Refused(413, 'too_large', f"{one['label']} is larger than the {self.settings.sizes.attached_file_mb} MB "
                                             'a file may be here')
-        if one['type'] not in types.endings(list(self.settings.types.attached)).values():
+        is_page = one['type'] == types.PAGE and self.settings.server.pages is not None
+        if is_page and one['size'] > types.PAGE_BYTES:
+            raise Refused(413, 'too_large', f"{one['label']} is larger than the {types.PAGE_BYTES // 2 ** 20} MB a page may be here")
+        if not is_page and one['type'] not in types.endings(list(self.settings.types.attached)).values():
             raise Refused(415, 'type_not_accepted', f"{one['label']} is {one['type']}, which is not accepted here")
         if len(one['pieces']) != digest.pieces_of(one['size']) or digest.of_pieces(one['pieces']) != one['digest']:
             raise Refused(422, 'digest_mismatch', f"the pieces listed for {one['label']} don't make up its digest")

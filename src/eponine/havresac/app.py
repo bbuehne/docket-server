@@ -13,7 +13,7 @@ import json
 import logging
 import time
 from collections import defaultdict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from importlib import resources
 from importlib.metadata import version
 from pathlib import Path
@@ -55,6 +55,12 @@ FILE_POLICY = "default-src 'none'; frame-ancestors 'none'; sandbox"
 #: Without `sandbox` for a PDF: browsers' own readers don't open under it. And
 #: any page may frame one, as any may show a picture: it takes a ticket.
 PDF_POLICY = "default-src 'none'"
+#: On a page a tool made: it runs in a frame of its own with no name, so it
+#: has no sign-in, storage or page of ours within reach. It loads nothing but
+#: the files it was made for and sends nothing anywhere. {files}: where those are.
+MADE_POLICY = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+               "img-src data: blob: {files}; media-src data: blob: {files}; font-src data:; connect-src 'none'; "
+               "form-action 'none'; base-uri 'none'; webrtc 'block'")
 PAGE_HEADERS = {
     'Content-Security-Policy': ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
                                 "img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; "
@@ -129,6 +135,15 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
     app.state.shelf = shelf
     app.state.tend = tend
     app.add_middleware(BodyCap, limit=digest.PIECE + 1024)
+    pages_host = None if settings.server.pages is None else settings.server.pages.partition('://')[2]
+
+    @app.middleware('http')
+    async def apart(request: Request, go_on: Callable[[Request], Awaitable[Response]]) -> Response:
+        """Tools' pages are at their own address and nowhere else, and nothing else is there."""
+        is_there = pages_host is not None and request.headers.get('host', '').lower() == pages_host
+        if is_there != request.url.path.startswith('/made/'):
+            return nothing_here()
+        return await go_on(request)
 
     @app.exception_handler(Refused)
     def refused(request: Request, error: Refused) -> Response:
@@ -244,6 +259,8 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
             'digest': digest.METHOD,
             'pieceBytes': digest.PIECE,
             'types': types.endings(list(settings.types.attached)),
+            # A page of a tool's own to show them in; null: not taken here.
+            'page': None if settings.server.pages is None else {'type': types.PAGE, 'bytes': types.PAGE_BYTES},
         }, headers=OPEN)
 
     @app.put('/v1/bundles/{bundle}')
@@ -314,13 +331,25 @@ def create_app(folder: str | Path, settings: Settings, issuer: Issuer | None = N
             raise gone_from_here()
         file = shelf.file(bundle, number)
         path = shelf.path(bundle, number)
-        if file['state'] != 'ready' or not path.is_file():
+        if file['state'] != 'ready' or file['type'] == types.PAGE or not path.is_file():
             raise gone_from_here()
         how = 'attachment' if save else 'inline'
         policy = PDF_POLICY if file['type'] == 'application/pdf' else FILE_POLICY
         return FileResponse(path, media_type=file['type'], headers={
             **FILE_HEADERS, 'Content-Security-Policy': policy,
             'Content-Disposition': f"{how}; filename*=UTF-8''{quote(file_name(file), safe='')}"})
+
+    @app.get('/made/{bundle}/{number}')
+    def send_page(bundle: str, number: int, request: Request, t: Annotated[str, Query()] = '') -> Response:
+        """A page a tool made, for the review page to frame."""
+        ticket = ticket_of(request, t, 'view')
+        if ticket.bundle != bundle or seen(bundle)['owner'] != ticket.owner:
+            raise gone_from_here()
+        file, path = shelf.file(bundle, number), shelf.path(bundle, number)
+        if file['state'] != 'ready' or file['type'] != types.PAGE or not path.is_file():
+            raise gone_from_here()
+        return FileResponse(path, media_type='text/html; charset=utf-8', headers={
+            **FILE_HEADERS, 'Content-Security-Policy': MADE_POLICY.format(files=settings.server.address)})
 
     def file_name(file: Any) -> str:
         """What a saved copy is called: the last part of the name it came

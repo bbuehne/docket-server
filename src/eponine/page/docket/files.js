@@ -4,6 +4,7 @@
 
 import { call, Refused, session } from '../shared/api.js';
 import { $, asText, clock, el, fill } from '../shared/dom.js';
+import { frameOf, madePageOf, toldOf } from './made.js';
 
 // "target/item/bundle" -> { node, load }: kept across renders, so a recording
 // goes on playing while the queue around it is drawn again.
@@ -79,6 +80,11 @@ const canRead = () => navigator.pdfViewerEnabled === true && !matchMedia('(point
 function makeEntry(target, item, asked, bundle, isReading) {
   const node = el('section', { class: 'files', 'aria-label': 'Files' });
   const players = asked.map(() => null);
+  const made = madePageOf(item);
+  let frame = null;         // kept: what someone did in it isn't undone by a fresh look
+  // What is only in the tool's page has no file: the bundle's are counted without it.
+  const numbers = asked.map((one, at) => (one.digest ? asked.slice(0, at).filter(other => other.digest).length : null));
+  const pageNumber = asked.filter(one => one.digest).length;
   const unders = asked.map(() => el('div', {}));
   let isLoading = false;
   let isSettled = false;    // nothing more can come: what never finished still may, if its sender tries again
@@ -89,14 +95,14 @@ function makeEntry(target, item, asked, bundle, isReading) {
   const hideOthers = () => node.querySelectorAll('.file').forEach((one, number) => { one.hidden = shownOnly !== null && shownOnly !== number; });
 
   function say(rows, problem) {
-    fill(node, ...rows, problem ? el('div', { class: 'row' }, [
+    fill(node, ...(made ? [frame, el('div', { class: 'choices' }, rows)] : rows), problem ? el('div', { class: 'row' }, [
       el('span', { class: 'muted', text: problem }),
       el('button', { type: 'button', class: 'quiet', text: 'Look again', 'data-focus': `${target.id}/${item.id}/files/again`, onclick: load }),
     ]) : null);
     hideOthers();
   }
 
-  const plain = words => asked.map((one, number) => row(one, number, el('p', { class: 'muted', text: words })));
+  const plain = words => asked.map((one, number) => row(one, number, numbers[number] === null ? null : el('p', { class: 'muted', text: words })));
 
   async function load() {
     if (isLoading) return;
@@ -117,8 +123,9 @@ function makeEntry(target, item, asked, bundle, isReading) {
       if (!answer.ok) throw new Error(`${answer.status}`);
       const view = await answer.json();
       loadedAt = Date.now();
-      const rows = asked.map((one, number) => drawOne(one, number, view.files[number], pass));
-      const states = asked.map((one, number) => view.files[number] || {});
+      if (made && !(frame && frame.isWhole)) frame = drawMade(view.files[pageNumber], pass);
+      const rows = asked.map((one, number) => (numbers[number] === null ? row(one, number) : drawOne(one, number, view.files[numbers[number]], pass)));
+      const states = [...numbers, made ? pageNumber : null].filter(number => number !== null).map(number => view.files[number] || {});
       isSettled = states.every(file => file.state !== 'waiting' && file.why !== 'unfinished');
       say(rows, null);
       if (states.some(file => file.state === 'waiting')) lookAgain();
@@ -134,6 +141,29 @@ function makeEntry(target, item, asked, bundle, isReading) {
     timer = setTimeout(() => { timer = null; if (node.isConnected) load(); }, LOOK_AGAIN);
   }
 
+  const addressOf = (number, pass) => `${pass.address}/f/${encodeURIComponent(bundle)}/${numbers[number]}?t=${encodeURIComponent(pass.ticket)}`;
+
+  function drawMade(file, pass) {
+    const note = (kind, text) => el('div', { class: 'made' }, el('p', { class: kind, text }));
+    if (!pass.pages) return note('note warn', 'Claude made a page for this, but this server has no place to show it from.');
+    if (!file) return note('note bad', "The page Claude made for this is missing.");
+    if (file.digest !== made.digest || file.type !== 'text/html') return note('note bad', 'This is not the page the question was asked with, so it is not shown.');
+    if (file.state === 'waiting') return note('muted', 'The page Claude made is still on its way…');
+    if (file.state !== 'ready') return note('muted', 'The page Claude made is no longer here.');
+    const where = `${pass.pages}/made/${encodeURIComponent(bundle)}/${pageNumber}?t=${encodeURIComponent(pass.ticket)}`;
+    const drawn = frameOf(where, toldOf(asked, number => (numbers[number] === null ? null : addressOf(number, pass))), pointAt);
+    drawn.isWhole = true;
+    return drawn;
+  }
+
+  // Marked, and in sight: choosing it is for the person to do.
+  function pointAt(number) {
+    const rows = [...node.querySelectorAll('.file')];
+    if (!rows[number]) return;
+    rows.forEach((one, at) => one.classList.toggle('pointed', at === number));
+    rows[number].scrollIntoView({ block: 'nearest' });
+  }
+
   function drawOne(one, number, file, pass) {
     if (!file) return row(one, number, el('p', { class: 'note bad', text: 'This file is missing.' }));
     // What was asked is what was signed for: a file that isn't it is not shown.
@@ -141,9 +171,10 @@ function makeEntry(target, item, asked, bundle, isReading) {
     if (file.state === 'waiting') return row(one, number, el('p', { class: 'muted', text: 'Still on its way…' }));
     if (file.state === 'gone') return row(one, number, el('p', { class: 'muted', text: `Deleted ${clock(file.changedAt)}.` }));
     if (file.state !== 'ready') return row(one, number, el('p', { class: 'note warn', text: file.why === 'unfinished' ? 'It never finished arriving.' : 'It was refused: it is not the kind of file it was said to be.' }));
-    const where = `${pass.address}/f/${encodeURIComponent(bundle)}/${number}?t=${encodeURIComponent(pass.ticket)}`;
+    const where = addressOf(number, pass);
     const save = el('a', { class: 'save', target: '_blank', rel: 'noopener noreferrer', text: 'Save', 'aria-label': `Save ${asText(one.label)}`, href: `${where}&save=1` });
-    return row(one, number, viewer(one, number, file, where), save);
+    // In the tool's page it is shown already.
+    return row(one, number, made ? null : viewer(one, number, file, where), save);
   }
 
   function viewer(one, number, file, where) {

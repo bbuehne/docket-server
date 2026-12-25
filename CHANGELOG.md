@@ -6,6 +6,17 @@ calls under `/v1/` keep working for existing clients throughout: a field may be
 added, never removed or given another meaning. `GET /v1/health` gives the
 version running, and `formats`, which changes whenever a message does.
 
+## Unreleased
+
+### Added
+
+- A question's files open on a review page in a tab of its own, laid out as
+  the tool asks (`layout`) or by what they are: a gallery, a comparison,
+  recordings to listen to, documents to read.
+- A tool can make a page of its own to show files in. It needs a second address
+  for Havresac (`EPONINE_PAGES_URL`), where such pages run shut off from
+  everything else. Without one they are not taken. See `docs/havresac.md`.
+
 ## 0.4.0 (2026-12-24)
 
 ### Added

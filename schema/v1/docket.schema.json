@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "49f1513f7f9cc9e4",
+  "x-formats": "d8d73b1696929012",
   "x-endpoints": [
     {
       "method": "POST",
@@ -1596,6 +1596,29 @@
       "title": "ListedIssue",
       "type": "object"
     },
+    "MadePage": {
+      "additionalProperties": false,
+      "description": "A page the tool made to show the files in: the bundle's last file.",
+      "properties": {
+        "size": {
+          "maximum": 9007199254740992,
+          "minimum": 1,
+          "title": "Size",
+          "type": "integer"
+        },
+        "digest": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "size",
+        "digest"
+      ],
+      "title": "MadePage",
+      "type": "object"
+    },
     "Me": {
       "additionalProperties": false,
       "description": "Who a key acts for, and what it may do.",
@@ -2884,28 +2907,49 @@
           "type": "string"
         },
         "type": {
-          "maxLength": 100,
-          "pattern": "^[a-z]+/[a-z0-9.+-]+$",
-          "title": "Type",
-          "type": "string"
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "pattern": "^[a-z]+/[a-z0-9.+-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
         },
         "size": {
-          "maximum": 9007199254740992,
-          "minimum": 1,
-          "title": "Size",
-          "type": "integer"
+          "anyOf": [
+            {
+              "maximum": 9007199254740992,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size"
         },
         "digest": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Digest",
-          "type": "string"
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Digest"
         }
       },
       "required": [
-        "label",
-        "type",
-        "size",
-        "digest"
+        "label"
       ],
       "title": "ShownFile",
       "type": "object"
@@ -2973,6 +3017,17 @@
           ],
           "default": null,
           "title": "Layout"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MadePage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -3657,6 +3712,10 @@
           "title": "Approveeach",
           "type": "boolean"
         },
+        "showNewPages": {
+          "title": "Shownewpages",
+          "type": "boolean"
+        },
         "stakeholders": {
           "items": {
             "type": "string"
@@ -3679,6 +3738,7 @@
       },
       "required": [
         "approveEach",
+        "showNewPages",
         "stakeholders"
       ],
       "title": "StakeholderSettings",
@@ -3686,7 +3746,7 @@
     },
     "StakeholderSettingsIn": {
       "additionalProperties": false,
-      "description": "Whether a project's stakeholder questions wait for its owner to send\neach (`approveEach`, the default) or go out at once; and the Discord\nchannel webhook its notices go to (`discordWebhook`; empty to remove).\nWhat is left out stays.",
+      "description": "Whether a project's stakeholder questions wait for its owner to send\neach (`approveEach`, the default) or go out at once; whether, going out at\nonce, one with a page its tool made still waits for the owner to look at\nthat page (`showNewPages`, off by default); and the Discord\nchannel webhook its notices go to (`discordWebhook`; empty to remove).\nWhat is left out stays.",
       "properties": {
         "approveEach": {
           "anyOf": [
@@ -3699,6 +3759,18 @@
           ],
           "default": null,
           "title": "Approveeach"
+        },
+        "showNewPages": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shownewpages"
         },
         "discordWebhook": {
           "anyOf": [

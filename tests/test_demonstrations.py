@@ -258,3 +258,20 @@ def test_naming_someone_elses_files_shows_nothing_of_them(demo: Demo) -> None:
     assert said['owner'] == demo.world.people['sam'], 'the one who asks, never the one who has them'
     held = demo.http.post('/v1/files/in-use', json={'bundles': [{'bundle': theirs, 'owner': demo.world.people['robin']}]})
     assert held.json() == {'inUse': [], 'shown': []}
+
+
+def test_a_new_custom_page_waits_for_the_owner_only_if_they_said_so(demo: Demo) -> None:
+    settings = f'/v1/targets/{demo.target}/stakeholder-settings'
+    custom = {**demo.files('Red'), 'page': {'size': 10, 'digest': 'b' * 64}}
+    demo.http.put(settings, headers=demo.owner, json={'approveEach': False})
+    assert demo.propose(custom).json()['state'] == 'out', "the project's switch covers these too"
+    assert demo.http.put(settings, headers=demo.owner, json={'showNewPages': True}).json()['showNewPages'] is True
+    assert demo.propose(custom).json()['state'] == 'draft'
+    assert demo.propose(demo.files('Red')).json()['state'] == 'out', 'nothing but a new page waits'
+
+
+def test_what_has_no_file_needs_a_page_to_be_in(demo: Demo) -> None:
+    loose = {**demo.files('Red'), 'items': [{'label': 'Rust'}]}
+    assert demo.propose(loose).status_code == 422
+    assert demo.propose({**loose, 'page': {'size': 10, 'digest': 'b' * 64}}).status_code == 200
+    assert demo.propose({**demo.files('Red'), 'items': [{'label': 'Rust', 'size': 3}]}).status_code == 422

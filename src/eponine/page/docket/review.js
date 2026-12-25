@@ -3,8 +3,9 @@
 // question's `content.files`), or goes by what they are. The votes, the comments
 // and Send are the same in each.
 
-import { asText, el } from '../shared/dom.js';
+import { asText, el, fill } from '../shared/dom.js';
 import { filesOf } from './files.js';
+import { madePageOf } from './made.js';
 import { state } from './state.js';
 
 // `gallery`: side by side. `compare`: the same, or one at a time in one place.
@@ -13,6 +14,7 @@ const LAYOUTS = ['gallery', 'compare', 'listen', 'read'];
 const familyOf = one => asText(one.type).split('/')[0];
 
 function layoutOf(item) {
+  if (madePageOf(item)) return 'made';
   const asked = ((item.content || {}).files || {}).layout;
   if (LAYOUTS.includes(asked)) return asked;
   const families = filesOf(item).map(familyOf);
@@ -53,6 +55,28 @@ export function drawSwitch(key, item, again) {
       filesOf(item).map((one, number) => press(`file/${number}`, asText(one.label) || `File ${number + 1}`, only === number,
         () => { look.at = number; }))),
   ]);
+}
+
+// Where the files are on the page that is open. It stays where it is while the
+// card around it is drawn again: a frame that is moved starts over.
+let place = { key: null, node: null };
+
+export function placeFor(key) {
+  if (place.key !== key) place = { key, node: el('div', { class: 'reviewed' }) };
+  return place.node;
+}
+
+// What a card being drawn holds until aroundPlace() puts the place in.
+export const standIn = node => (node.isConnected ? el('div', { 'data-stand-in': true }) : node);
+
+// The card as drawn again, put around the place that is on the page already.
+export function aroundPlace(card) {
+  const gap = card.querySelector(':scope > [data-stand-in]');
+  if (!gap) return card;
+  const there = place.node.parentNode;
+  there.className = card.className;
+  fill(there, ...[...card.childNodes].map(child => (child === gap ? place.node : child)));
+  return there;
 }
 
 // An installed app has no tabs, and what it opens outside may not be signed in.

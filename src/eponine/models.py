@@ -22,7 +22,7 @@ import datetime
 import sys
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 API = 1
 
@@ -332,7 +332,16 @@ class ShownFile(Strict):
     """A file as a question names it, in the order of its bundle."""
 
     label: Annotated[str, _line(200, min_length=1)]
-    type: Annotated[str, Field(pattern=r'^[a-z]+/[a-z0-9.+-]+$', max_length=100)]
+    #: These three together, or none: something to vote on that is only in the
+    #: tool's own `page`, and no file.
+    type: Annotated[str, Field(pattern=r'^[a-z]+/[a-z0-9.+-]+$', max_length=100)] | None = None
+    size: Annotated[int, Field(ge=1, le=2 ** 53)] | None = None
+    digest: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = None
+
+
+class MadePage(Strict):
+    """A page the tool made to show the files in: the bundle's last file."""
+
     size: Annotated[int, Field(ge=1, le=2 ** 53)]
     digest: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
 
@@ -349,6 +358,16 @@ class ShownFiles(Strict):
     comments: bool = False
     #: How the review page lays them out; null: by what they are.
     layout: Literal['gallery', 'compare', 'listen', 'read'] | None = None
+    #: Instead of a layout: the tool's own page.
+    page: MadePage | None = None
+
+    @model_validator(mode='after')
+    def _whole(self) -> ShownFiles:
+        for one in self.items:
+            has = {one.type is not None, one.size is not None, one.digest is not None}
+            if len(has) > 1 or (has == {False} and self.page is None):
+                raise ValueError(f'{one.label} needs its type, size and digest')
+        return self
 
 
 class FileVote(Strict):
@@ -409,11 +428,14 @@ class StakeholderDecideIn(Strict):
 
 class StakeholderSettingsIn(Strict):
     """Whether a project's stakeholder questions wait for its owner to send
-    each (`approveEach`, the default) or go out at once; and the Discord
+    each (`approveEach`, the default) or go out at once; whether, going out at
+    once, one with a page its tool made still waits for the owner to look at
+    that page (`showNewPages`, off by default); and the Discord
     channel webhook its notices go to (`discordWebhook`; empty to remove).
     What is left out stays."""
 
     approveEach: bool | None = None
+    showNewPages: bool | None = None
     discordWebhook: Annotated[str, Field(max_length=300, pattern=r'^(https://[^\s]+)?$')] | None = None
 
 
@@ -589,6 +611,7 @@ class StakeholderQuestions(Strict):
 
 class StakeholderSettings(Strict):
     approveEach: bool
+    showNewPages: bool
     #: The project's stakeholders, by name.
     stakeholders: list[str]
     #: Whether a Discord channel is told when a question goes out. The

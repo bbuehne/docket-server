@@ -55,6 +55,7 @@ class Both:
     eponine: Any
     havresac: Any
     key: dict[str, str]
+    pages: str = ''
 
 
 def run(app: Any, port: int) -> tuple[uvicorn.Server, threading.Thread]:
@@ -72,8 +73,9 @@ def run(app: Any, port: int) -> tuple[uvicorn.Server, threading.Thread]:
 def both(tmp_path: Path) -> Iterator[Both]:
     ports = free_port(), free_port()
     url, files = (f'http://127.0.0.1:{port}' for port in ports)
-    settings = parse(f'[server]\naddress = "{files}"\neponine = "{url}"\n[sizes]\nleave_free_gb = 0\n')
-    server = eponine_app(tmp_path / 'e.sqlite3', files=Files(files))
+    pages = f'http://localhost:{ports[1]}'   # The same service by another name.
+    settings = parse(f'[server]\naddress = "{files}"\neponine = "{url}"\npages = "{pages}"\n[sizes]\nleave_free_gb = 0\n')
+    server = eponine_app(tmp_path / 'e.sqlite3', files=Files(files, pages=pages))
     service = create_app(tmp_path / 'kept', settings)
     running = [run(server, ports[0]), run(service, ports[1])]
     store = server.state.store
@@ -81,7 +83,7 @@ def both(tmp_path: Path) -> Iterator[Both]:
     store.set_password(barry, PASSWORD)
     secret = secrets.token_urlsafe(16)
     store.add_key(barry, 'voices', 'session', set(), secret)
-    yield Both(url, files, server, service, {'Authorization': f'Bearer {secret}'})
+    yield Both(url, files, server, service, {'Authorization': f'Bearer {secret}'}, pages)
     for one, thread in reversed(running):
         one.should_exit = True
         thread.join(timeout=5)

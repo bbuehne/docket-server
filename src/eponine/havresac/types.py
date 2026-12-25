@@ -1,6 +1,8 @@
 """Which files are taken, told by what is in them and not only by their name.
 
-Nothing here can run a script in a browser: no HTML, no SVG, no XML.
+Nothing among the files can run a script in a browser: no HTML, no SVG, no XML.
+The one exception is a tool's own page about a bundle's files (`PAGE`): taken
+only where there is an address for such pages, and served only there.
 """
 
 from __future__ import annotations
@@ -13,6 +15,9 @@ FAMILIES: dict[str, dict[str, str]] = {
     'pdf': {'pdf': 'application/pdf'},
     'video': {'mp4': 'video/mp4', 'm4v': 'video/mp4', 'webm': 'video/webm', 'mov': 'video/quicktime'},
 }
+#: A page a tool made to show a bundle's files in, and the largest one taken.
+PAGE = 'text/html'
+PAGE_BYTES = 5 * 1024 * 1024
 #: How much of a file `looks_like` needs to see.
 HEAD = 64
 
@@ -46,6 +51,8 @@ def looks_like(kind: str, head: bytes) -> bool:
             return head[:6] in (b'GIF87a', b'GIF89a')
         case 'image/webp':
             return head[:4] == b'RIFF' and head[8:12] == b'WEBP'
+        case 'text/html':
+            return head.lstrip()[:14].lower() == b'<!doctype html'
         case 'application/pdf':
             return head[:5] == b'%PDF-'
     return False

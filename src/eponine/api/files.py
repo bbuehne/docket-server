@@ -152,7 +152,8 @@ def add(app: FastAPI, server: Server) -> None:
                 raise HTTPException(404, 'no such question for you, or it has no files')
             # As below: the question's owner, whatever bundle it names.
             shown = json.loads(row['files'])['bundle']
-            return {**make_ticket(store, 'view', row['owner_id'], key, shown, question=row['id']), 'address': where}
+            return {**make_ticket(store, 'view', row['owner_id'], key, shown, question=row['id']), 'address': where,
+                    'pages': server.files.pages if server.files else None}
         target, _ = server.visible_target(body.target, key)
         item = store.item(body.target, body.item)
         bundle = None if item is None else bundle_of(item)
@@ -160,7 +161,8 @@ def add(app: FastAPI, server: Server) -> None:
             raise HTTPException(404, 'no such item, or it has no files')
         # The owner is the session's, never taken from the item: naming
         # someone else's bundle in one's own item opens nothing.
-        return {**make_ticket(store, 'view', target['person_id'], key, bundle, body.target), 'address': where}
+        return {**make_ticket(store, 'view', target['person_id'], key, bundle, body.target), 'address': where,
+                'pages': server.files.pages if server.files else None}
 
     @app.post('/v1/files/tickets/check', include_in_schema=False)
     def check(body: CheckIn) -> dict[str, Any]:
@@ -205,10 +207,12 @@ def add(app: FastAPI, server: Server) -> None:
 
 class Files:
     """The Havresac this server works with: `address` as browsers reach it,
-    `inner` as this server does."""
+    `inner` as this server does; `pages`: where it shows pages tools made."""
 
-    def __init__(self, address: str, inner: str | None = None, transport: httpx2.BaseTransport | None = None) -> None:
+    def __init__(self, address: str, inner: str | None = None, transport: httpx2.BaseTransport | None = None,
+                 pages: str | None = None) -> None:
         self.address = address.rstrip('/')
+        self.pages = pages.rstrip('/') if pages else None
         self.http = httpx2.Client(base_url=(inner or address).rstrip('/'), timeout=10.0, transport=transport)
 
     def close(self) -> None:

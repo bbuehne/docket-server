@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "49f1513f7f9cc9e4"
+export declare const FORMATS: "d8d73b1696929012"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -429,6 +429,13 @@ export interface ListedIssue {
   state: string
 }
 
+/** A page the tool made to show the files in: the bundle's last file. */
+export interface MadePage {
+  size: number
+  /** @pattern ^[0-9a-f]{64}$ */
+  digest: string
+}
+
 /** Who a key acts for, and what it may do. */
 export interface Me {
   person: string
@@ -765,10 +772,10 @@ export interface ShownFile {
    * @maxLength 100
    * @pattern ^[a-z]+/[a-z0-9.+-]+$
    */
-  type: string
-  size: number
+  type?: string | null
+  size?: number | null
   /** @pattern ^[0-9a-f]{64}$ */
-  digest: string
+  digest?: string | null
 }
 
 /**
@@ -790,6 +797,7 @@ export interface ShownFiles {
   vote?: "one" | "each" | null
   comments?: boolean
   layout?: "gallery" | "compare" | "listen" | "read" | null
+  page?: MadePage | null
 }
 
 /** A person signing in from a browser with a local password. */
@@ -1014,6 +1022,7 @@ export interface StakeholderQuestions {
 
 export interface StakeholderSettings {
   approveEach: boolean
+  showNewPages: boolean
   stakeholders: Array<string>
   discord?: boolean
   unmentioned?: Array<string>
@@ -1021,12 +1030,15 @@ export interface StakeholderSettings {
 
 /**
  * Whether a project's stakeholder questions wait for its owner to send
- * each (`approveEach`, the default) or go out at once; and the Discord
+ * each (`approveEach`, the default) or go out at once; whether, going out at
+ * once, one with a page its tool made still waits for the owner to look at
+ * that page (`showNewPages`, off by default); and the Discord
  * channel webhook its notices go to (`discordWebhook`; empty to remove).
  * What is left out stays.
  */
 export interface StakeholderSettingsIn {
   approveEach?: boolean | null
+  showNewPages?: boolean | null
   /**
    * @maxLength 300
    * @pattern ^(https://[^\s]+)?$

@@ -49,6 +49,18 @@ and is named in the message.
 | --- | --- |
 | `EPONINE_FILES_URL` | Havresac's address as browsers reach it. Unset: no files. |
 | `EPONINE_FILES_INNER` | Its address as this server reaches it, when that is different. |
+| `EPONINE_PAGES_URL` | Havresac's second address, for pages that tools make. Unset: such pages aren't shown. |
+
+**Pages that tools make** (step 7 below) are taken only if you give them an
+address of their own, such as `pages.example.com`:
+
+1. Lead it to the same service as the first, by the same tunnel or proxy, which
+   must pass the `Host` header on as it came.
+2. Put `pages = "https://pages.example.com"` under `[server]` in the settings file.
+3. Set `EPONINE_PAGES_URL` to it, and start both again.
+
+It must not be the address of Eponine or of the files. Nothing but these pages is
+served there.
 
 Behind a Cloudflare Tunnel, set `HAVRESAC_CLOUDFLARE=1` too, so that failed
 attempts are counted for each caller and not for the tunnel. Cloudflare's terms
@@ -194,7 +206,39 @@ A person can also answer in words alone, from a tool or an app that shows no
 votes. So read the text as an answer, not only as votes, and say in the
 question's own words what you want: "Say yes or no to each, and why."
 
-**7. Show files to a project's stakeholders.** Propose a stakeholder question with
+**7. Make a page of your own, if no layout does.** One HTML file, at most 5 MB,
+that shows the files the way the question needs: a colour tried on a room, say.
+`/v1/limits` has `page` when this service takes one, and `null` when not. Then:
+
+- Put it in the bundle as its **last** file, with the type `text/html`. It must
+  begin with `<!doctype html>`.
+- Name it in `files`, beside `items` and not in it:
+  `"page": {"size": 48211, "digest": "..."}`.
+- Something to vote on that is only in your page needs no file. Give it a `label`
+  alone: `"items": [{"label": "Rust"}, {"label": "Teal"}]`. Items that have files
+  come in the order of the bundle, as before.
+
+The review page shows it in a frame, marked as made by Claude. The votes,
+comments and Send are beside it, and are not the page's to use. The answer has the
+form it always has.
+
+Your page is sent one message when it has loaded, and may send one kind back:
+
+```
+addEventListener('message', event => {
+  if (event.source !== parent || event.data.type !== 'docket:show') return;
+  // event.data.files: [{label, type, url}, ...], as in items; url is null without a file
+});
+parent.postMessage({type: 'docket:point', number: 1}, '*');   // marks the second one; chooses nothing
+```
+
+The files open in `<img>`, `<audio>` and `<video>`. Put scripts, styles and fonts in the page itself:
+it can load nothing else, and send nothing anywhere. It has no storage, and can't
+open windows, submit forms or go to another address. Some browsers may leave small
+ways out, so put nothing secret in one. It may be loaded again at any time, so
+don't rely on what was done in it.
+
+**8. Show files to a project's stakeholders.** Propose a stakeholder question with
 the same `files` object, as a field of its own:
 
 ```

@@ -7,7 +7,7 @@ import { countWords, filesOf } from './files.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
-import { nameTab } from './review.js';
+import { aroundPlace, nameTab } from './review.js';
 import { openVoting, voteOf } from './votes.js';
 
 // A card is rebuilt only when what it shows changed, so a box being typed in
@@ -74,7 +74,7 @@ function card(target, item, from = null) {
   ]);
   const kept = state.cards.get(key);
   if (kept && kept.signature === signature) return kept.node;
-  const node = drawItem(target, item);
+  const node = aroundPlace(drawItem(target, item));
   state.cards.set(key, { signature, node });
   return node;
 }

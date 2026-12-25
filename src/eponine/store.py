@@ -622,6 +622,23 @@ class Store:
                 return bool(row['approve_each'])
         return True
 
+    def shows_new_pages(self, owner_id: int, machine: str, root: str) -> bool:
+        """Whether a question with a page its tool made waits for the owner to
+        look at it, also under standing approval."""
+        for row in self._all('SELECT root, show_new_pages FROM project_settings WHERE owner_id = ? AND machine = ?',
+                             (owner_id, machine)):
+            if same_project(row['root'], root):
+                return bool(row['show_new_pages'])
+        return False
+
+    def set_shows_new_pages(self, owner_id: int, machine: str, root: str, shows: bool) -> None:
+        root = self.project_root_of(owner_id, machine, root)
+        self._run('INSERT INTO project_settings (owner_id, machine, root, show_new_pages) VALUES (?, ?, ?, ?)'
+                  ' ON CONFLICT (owner_id, machine, root) DO UPDATE SET show_new_pages = excluded.show_new_pages',
+                  (owner_id, machine, root, int(shows)))
+        self.audit('stakeholder.settings', person_id=owner_id, detail={'machine': machine, 'root': root,
+                                                                       'show_new_pages': shows})
+
     def discord_webhook(self, owner_id: int, machine: str, root: str) -> str | None:
         """The channel webhook a project's stakeholder notices go to, if any."""
         for row in self._all('SELECT root, discord_webhook FROM project_settings WHERE owner_id = ? AND machine = ?',

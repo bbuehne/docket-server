@@ -102,16 +102,16 @@ def page_bytes(name: str) -> bytes:
     return text.encode('utf-8')
 
 
-def with_files(address: str | None) -> dict[str, str]:
+def with_files(address: str | None, pages: str | None = None) -> dict[str, str]:
     """The pages' headers, letting them also show files Havresac holds: only
     pictures, recordings, documents in a frame and what it says of them, never
-    a script of its."""
+    a script of its. What tools' own pages may do is said on them."""
     if address is None:
         return PAGE_HEADERS
     policy = PAGE_HEADERS['Content-Security-Policy']
     for what in ('connect-src', 'img-src'):
         policy = policy.replace(f"{what} 'self'", f"{what} 'self' {address}")
-    return {**PAGE_HEADERS, 'Content-Security-Policy': f'{policy}; media-src {address}; frame-src {address}'}
+    return {**PAGE_HEADERS, 'Content-Security-Policy': f'{policy}; media-src {address}; frame-src {' '.join(filter(None, (address, pages)))}'}
 
 
 def page_file(name: str, version: str | None = None, headers: dict[str, str] = PAGE_HEADERS) -> Response:
@@ -128,7 +128,7 @@ def add(app: FastAPI, server: Server) -> None:
 
     @app.get('/docket', include_in_schema=False)
     def docket_page() -> Response:
-        return page_file('docket/index.html', headers=with_files(server.files.address if server.files else None))
+        return page_file('docket/index.html', headers=with_files(*((server.files.address, server.files.pages) if server.files else (None,))))
 
     @app.get('/docket/connect', include_in_schema=False)
     @app.get('/docket/keys', include_in_schema=False)

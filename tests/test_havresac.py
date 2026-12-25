@@ -684,3 +684,44 @@ def test_havresac_uses_nothing_of_eponines_data() -> None:
             if isinstance(node, ast.ImportFrom) and node.level == 2:
                 named = {node.module} if node.module else {one.name for one in node.names}
                 assert named <= {'bodycap', 'callers', 'models', 'settings', 'is_free', 'is_loopback'}, file.name
+
+
+PAGE = b'<!DOCTYPE html><p>Hello</p>'
+PAGES = 'https://pages.example.com'
+
+
+def test_a_tools_page_is_taken_only_where_there_is_an_address_for_it(world: World) -> None:
+    key = world.key('sam')
+    assert announce(world, key, new_id(), described(PAGE, 'text/html')).json()['code'] == 'type_not_accepted'
+    assert world.havresac.get('/v1/limits').json()['page'] is None
+    with pytest.raises(BadSettings, match='another address'):
+        parse(SETTINGS.replace('[sizes]', f'pages = "{ADDRESS}"\n[sizes]'))
+
+
+def test_a_tools_page_and_everything_else_are_never_at_one_address(world: World, tmp_path: Path) -> None:
+    settings = parse(SETTINGS.replace('[sizes]', f'pages = "{PAGES}"\n[sizes]'))
+    world.shelf.settings = settings
+    app = create_app(tmp_path / 'kept', settings, Issuer('http://eponine', transport=world.to_eponine), now=lambda: world.at[0], shelf=world.shelf)
+    files, pages = TestClient(app, base_url=ADDRESS), TestClient(app, base_url=PAGES)
+    world.havresac = files
+    key, page = world.key('sam'), world.key('sam', 'client')
+    bundle = new_id()
+    announce(world, key, bundle, described(PNG), described(PAGE, 'text/html', 'Page')).raise_for_status()
+    send(world, key, bundle, PNG)
+    send(world, key, bundle, PAGE, 1)
+    given = world.ticket(page, world.ask(key, bundle)).json()['ticket']
+
+    served = pages.get(f'/made/{bundle}/1', params={'t': given})
+    policy = served.headers['content-security-policy']
+    assert served.content == PAGE and served.headers['content-type'] == 'text/html; charset=utf-8'
+    assert policy.startswith("sandbox allow-scripts; default-src 'none'") and "connect-src 'none'" in policy
+    assert 'allow-same-origin' not in policy
+    assert files.get(f'/made/{bundle}/1', params={'t': given}).status_code == 404
+    assert files.get(f'/f/{bundle}/1', params={'t': given}).status_code == 404, 'nor as a file'
+    assert pages.get(f'/made/{bundle}/0', params={'t': given}).status_code == 404, 'a picture is no page'
+    assert pages.get(f'/made/{bundle}/1', params={'t': 'x.y'}).status_code == 401
+    for path in ('/', '/stored', '/v1/limits', '/v1/health', f'/f/{bundle}/0?t={given}'):
+        assert pages.get(path).status_code == 404, path
+    not_one = announce(world, key, new_id(), described(b'hello there', 'text/html'))
+    assert not_one.status_code == 200
+    assert send(world, key, not_one.json()['id'], b'hello there').json()['code'] == 'type_not_accepted'

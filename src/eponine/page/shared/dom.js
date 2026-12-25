@@ -23,9 +23,14 @@ export function el(tag, props, children) {
 }
 
 // Replaces what a node holds, leaving out what isn't there: the browser's own
-// replaceChildren would write a missing one as the word "null".
+// replaceChildren would write a missing one as the word "null". What was there
+// already isn't taken out and put back, unless the order changed: a frame that
+// is moved starts over, and what someone did in it is lost.
 export function fill(node, ...children) {
-  node.replaceChildren(...children.filter(child => child !== null && child !== undefined && child !== false));
+  const wanted = children.filter(child => child !== null && child !== undefined && child !== false)
+    .map(child => (child instanceof Node ? child : document.createTextNode(String(child))));
+  for (const child of [...node.childNodes]) if (!wanted.includes(child)) child.remove();
+  wanted.forEach((child, at) => { if (node.childNodes[at] !== child) node.insertBefore(child, node.childNodes[at] || null); });
 }
 
 export const $ = id => document.getElementById(id);

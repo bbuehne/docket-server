@@ -93,7 +93,7 @@ function draw(one, longerDays, noticeDays) {
     el('p', { class: 'muted', text: from }),
     el('ul', {}, one.files.map(file => {
       const words = `${file.label || 'A file'}, ${size(file.size)}${STATES[file.state] || ''}`;
-      return el('li', {}, file.state === 'ready'
+      return el('li', {}, file.state === 'ready' && file.type !== 'text/html'
         ? el('a', { href: `/f/${one.id}/${file.number}?t=${encodeURIComponent(ticket)}`, target: '_blank', rel: 'noopener noreferrer', text: words })
         : el('span', { text: words }));
     })),

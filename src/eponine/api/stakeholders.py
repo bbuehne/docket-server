@@ -155,6 +155,8 @@ def add(app: FastAPI, server: Server) -> None:
         root = project_of(target)
         addressees = resolve_addressees(key.person_id, target['machine'], root, body.to)
         goes = bool(addressees) and not store.approves_each(key.person_id, target['machine'], root)
+        if body.files is not None and body.files.page is not None and store.shows_new_pages(key.person_id, target['machine'], root):
+            goes = False
         question_id = store.add_stakeholder_question(
             key.person_id, target['machine'], root, target_id, title=body.title, context=body.context,
             options=body.options, recommend=body.recommend, addressees=[] if not body.to else addressees,
@@ -292,6 +294,7 @@ def add(app: FastAPI, server: Server) -> None:
         stakeholders = store.stakeholders_of(key.person_id, target['machine'], root)
         people = [store.person(one) for one in stakeholders]
         return {'approveEach': store.approves_each(key.person_id, target['machine'], root),
+                'showNewPages': store.shows_new_pages(key.person_id, target['machine'], root),
                 'stakeholders': names_of(stakeholders),
                 'discord': store.discord_webhook(key.person_id, target['machine'], root) is not None,
                 'unmentioned': [person['name'] for person in people if person and not person['discord_id']]}
@@ -311,6 +314,8 @@ def add(app: FastAPI, server: Server) -> None:
             store.set_discord_webhook(key.person_id, target['machine'], root, webhook or None)
         if body.approveEach is not None:
             store.set_approves_each(key.person_id, target['machine'], root, body.approveEach)
+        if body.showNewPages is not None:
+            store.set_shows_new_pages(key.person_id, target['machine'], root, body.showNewPages)
         return get_stakeholder_settings(target_id, key, request)
 
 

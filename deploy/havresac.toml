@@ -5,6 +5,7 @@
 [server]
 address = "https://files.example.com"    # as browsers reach it
 eponine = "http://127.0.0.1:7390"        # as Havresac reaches Eponine; in compose, http://eponine:7390
+# pages = "https://pages.example.com"    # another address leading here, for pages tools make: docs/havresac.md
 
 [sizes]
 attached_file_mb = 200        # the largest file

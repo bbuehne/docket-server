@@ -537,8 +537,9 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
     try:
         address = env('FILES_URL') and origin(env('FILES_URL'))
         inner = env('FILES_INNER') and origin(env('FILES_INNER'))
+        pages = env('PAGES_URL') and origin(env('PAGES_URL'))
     except ValueError as error:
-        print(f'EPONINE_FILES_URL or EPONINE_FILES_INNER {error}, and is not.', file=sys.stderr)
+        print(f'EPONINE_FILES_URL, EPONINE_FILES_INNER or EPONINE_PAGES_URL {error}, and is not.', file=sys.stderr)
         return 1
 
     import uvicorn
@@ -551,7 +552,7 @@ def serve_command(args: argparse.Namespace, db: Path) -> int:
 
     pusher = Pusher(_Store(':memory:'), apns=apple or None)
     uvicorn.run(create_app(db, access=gate or None, behind_proxy=behind_proxy, oidc=provider or None, pusher=pusher,
-                           backups=env('BACKUPS') or None, files=Files(address, inner or None) if address else None,
+                           backups=env('BACKUPS') or None, files=Files(address, inner or None, pages=pages or None) if address else None,
                            cloudflare=bool(args.cloudflare) or env('CLOUDFLARE') in ('1', 'true', 'yes')),
                 timeout_graceful_shutdown=STOP_WITHIN, host=args.host, port=port,
                 ssl_certfile=args.tls_cert, ssl_keyfile=args.tls_key, log_level='info')

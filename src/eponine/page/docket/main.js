@@ -2,7 +2,7 @@
 // any other: it reads and answers through the server's /v1 calls alone.
 
 import { connected } from '../shared/api.js';
-import { $, keepPlace, tick } from '../shared/dom.js';
+import { $, fill, keepPlace, tick } from '../shared/dom.js';
 import { startPage } from '../shared/signin.js';
 import { forgetFiles, offerFiles } from './files.js';
 import { clearMovedOn, drawFilters } from './filters.js';
@@ -41,7 +41,7 @@ function draw() {
   // On a vote's own page the rest is put away, not drawn a second time.
   document.querySelector('main').classList.toggle('alone', Boolean(view.vote));
   $('voting').hidden = !view.vote;
-  $('voting').replaceChildren(...(view.vote ? drawVoting() : []));
+  fill($('voting'), ...(view.vote ? drawVoting() : []));
   if (!view.vote) nameTab(null);
   $('sessions').replaceChildren(...(view.vote ? [] : view.order === 'project' ? shown.map(drawProject)
     : view.order === 'urgent' ? drawUrgent(shown) : drawNewest(shown)));

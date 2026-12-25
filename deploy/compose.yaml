@@ -37,6 +37,7 @@ services:
       # Where files go, when Havresac runs too.
       EPONINE_FILES_URL: ${EPONINE_FILES_URL:-}
       EPONINE_FILES_INNER: ${EPONINE_FILES_INNER:-}
+      EPONINE_PAGES_URL: ${EPONINE_PAGES_URL:-}
 
   # Files with questions, only with COMPOSE_PROFILES=files: docs/havresac.md.
   havresac:

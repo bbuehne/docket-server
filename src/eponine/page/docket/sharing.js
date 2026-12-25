@@ -102,22 +102,33 @@ async function fillSharing(box, project) {
   ]);
   const approval = el('label', { class: 'check' }, [el('input', { type: 'checkbox', 'aria-label': 'Standing approval' }),
     ' Send this project\'s stakeholder questions without asking me first']);
+  const looking = el('label', { class: 'check' }, [el('input', { type: 'checkbox', 'aria-label': 'Show me new custom pages first' }),
+    ' But show me each new custom page first (a page Claude made itself)']);
   const session = project.sessions && project.sessions[0];
   const discord = el('div', { class: 'discord' });
   if (session) {
     const path = `/v1/targets/${encodeURIComponent(session.id)}/stakeholder-settings`;
     const box2 = approval.querySelector('input');
+    const box3 = looking.querySelector('input');
+    // Without standing approval everything waits, so there is nothing to except.
+    const fit = () => { looking.hidden = !box2.checked; };
     call('GET', path, undefined, true).then(settings => {
       box2.checked = !settings.approveEach;
+      box3.checked = settings.showNewPages;
+      fit();
       drawDiscord(discord, path, settings, error);
-    }).catch(() => { approval.hidden = true; });
-    box2.addEventListener('change', () => call('PUT', path, { approveEach: !box2.checked }).catch(failure => {
+    }).catch(() => { approval.hidden = true; looking.hidden = true; });
+    const keeps = (box, body) => box.addEventListener('change', () => { fit(); call('PUT', path, body()).catch(failure => {
       error.textContent = asText(failure.message);
-      box2.checked = !box2.checked;
-    }));
+      box.checked = !box.checked;
+      fit();
+    }); });
+    fit();
+    keeps(box2, () => ({ approveEach: !box2.checked }));
+    keeps(box3, () => ({ showNewPages: box3.checked }));
   }
   fill(box,
-    el('h3', { text: 'Shared with' }), list, form, error, session ? approval : null, session ? discord : null,
+    el('h3', { text: 'Shared with' }), list, form, error, session ? approval : null, session ? looking : null, session ? discord : null,
     el('p', { class: 'hint', text: 'They see this project\'s questions and tasks, not your machine or folders. An answer from them is a prompt to your Claude: it waits for your OK unless you let it straight through.' }),
   );
 }
