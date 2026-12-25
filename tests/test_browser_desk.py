@@ -257,6 +257,18 @@ def test_a_phone_shows_one_question_at_a_time(page, live: Live) -> None:  # noqa
     assert sorted(given(live, target)) == [('q1', ['Tabs'], ''), ('q2', ['Tabs'], '')]
 
 
+def test_each_shape_of_page_has_its_letters_from_this_server(page, live: Live) -> None:  # noqa: F811
+    asked: list[str] = []
+    page.on('request', lambda one: asked.append(one.url))
+    enter(page, live)
+    loaded = "async () => { await document.fonts.ready; return [...document.fonts].filter(one => one.status === 'loaded').map(one => one.family.replaceAll('\"', '')); }"
+    assert page.evaluate(loaded) == ['Hanken Grotesk']
+    page.set_viewport_size(PHONE)
+    page.locator('body[data-size="phone"]').wait_for()
+    page.wait_for_function("() => [...document.fonts].some(one => one.family.includes('Bricolage') && one.status === 'loaded')")
+    assert all(one.startswith(live.url) for one in asked), asked
+
+
 def test_a_phone_says_when_it_shows_only_some(page, live: Live) -> None:  # noqa: F811
     queue(live, question('q1', 'A question'), {**question('t1', 'A task'), 'kind': 'task', 'content': {}})
     page.set_viewport_size(PHONE)

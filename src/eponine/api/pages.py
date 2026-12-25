@@ -23,6 +23,7 @@ PAGE_TYPES = {
     '.css': 'text/css; charset=utf-8',
     '.webmanifest': 'application/manifest+json; charset=utf-8',
     '.svg': 'image/svg+xml',
+    '.ttf': 'font/ttf',
 }
 
 #: The page runs only its own script and talks only to this server. No inline
@@ -30,7 +31,7 @@ PAGE_TYPES = {
 #: through as markup still could not run or leave.
 PAGE_HEADERS = {
     'Content-Security-Policy': (
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; "
         "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
@@ -51,8 +52,9 @@ def page_files() -> dict[str, bytes]:
                 look(entry, f'{under}{entry.name}/')
             elif PurePosixPath(entry.name).suffix in PAGE_TYPES:
                 # The same bytes, so the same addresses, whatever line
-                # endings a checkout gave it.
-                found[under + entry.name] = entry.read_bytes().replace(b'\r\n', b'\n')
+                # endings a checkout gave a file of text.
+                there = entry.read_bytes()
+                found[under + entry.name] = there if entry.name.endswith('.ttf') else there.replace(b'\r\n', b'\n')
 
     look(resources.files('eponine').joinpath('page'), '')
     return found
@@ -71,12 +73,19 @@ def page_imports(name: str) -> list[str]:
 
 @functools.cache
 def page_bytes(name: str) -> bytes:
-    """A file as it is served. Every script and stylesheet is named with a
-    fingerprint of its contents, and a script's contents name what it imports
-    the same way: so a change anywhere gives new addresses all the way up, no
+    """A file as it is served. Every script, stylesheet and font is named with
+    a fingerprint of its contents, and what a script imports, or a stylesheet
+    points to, is named in it the same way: so a change anywhere gives new addresses all the way up, no
     cache can mix two versions, and each address can be kept for good."""
+    if name.endswith('.ttf'):
+        return page_files()[name]
     text = page_files()[name].decode('utf-8')
-    if name.endswith('.js'):
+    if name.endswith('.css'):
+        def pointed(found: re.Match[str]) -> str:
+            return f"url('{found[1]}?v={page_stamp(posixpath.normpath(posixpath.join(posixpath.dirname(name), found[1])))}')"
+
+        text = re.sub(r"url\('(\.[^']+)'\)", pointed, text)
+    elif name.endswith('.js'):
         def stamped(found: re.Match[str]) -> str:
             path = posixpath.normpath(posixpath.join(posixpath.dirname(name), found[2]))
             return f"{found[1]}{found[2]}?v={page_stamp(path)}';"

@@ -34,6 +34,7 @@ version running, and `formats`, which changes whenever a message does.
   sections by what waiting costs, and Claude's own pick is marked among the
   options with its reason. Theme, order, notifications, stored files, keys and
   signing out are under Settings. Nothing changes for sessions or other clients.
+  Its two typefaces are served with it, under the SIL Open Font License.
 
 ### Fixed
 

@@ -4,6 +4,7 @@ turning an item's text into markup, and kept apart from each other."""
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import httpx2
 from fastapi.testclient import TestClient
@@ -64,6 +65,20 @@ def test_the_page_scripts_never_build_markup_from_text() -> None:
         page = page_bytes(name).decode('utf-8')
         assert not re.search(r'\son[a-z]+\s*=', page)
         assert '<script>' not in page and '<style' not in page and '<!--' not in page
+
+
+def test_a_font_is_served_whole_with_its_licence_kept_beside_it(tmp_path) -> None:
+    import eponine
+
+    fonts = Path(eponine.__file__).parent / 'page' / 'shared' / 'fonts'
+    found = sorted(fonts.glob('*.ttf'))
+    assert [one.stem for one in found] == ['bricolage-grotesque', 'hanken-grotesk']
+    with TestClient(create_app(tmp_path / 'docket.sqlite3')) as http:
+        assert "font-src 'self'" in http.get('/docket').headers['content-security-policy']
+        for one in found:
+            served = http.get(f'/docket/shared/fonts/{one.name}')
+            assert served.headers['content-type'] == 'font/ttf' and served.content == one.read_bytes()
+            assert 'SIL Open Font License' in (fonts / f'{one.stem}-OFL.txt').read_text(encoding='utf-8')
 
 
 def test_docket_and_eponines_own_pages_are_kept_apart() -> None:
@@ -136,7 +151,9 @@ def test_each_file_is_named_by_its_contents_and_kept_for_good(tmp_path) -> None:
             assert http.get(f'{path}?v=000000000000').headers['cache-control'] == 'no-cache'
             # What a script imports is named the same way.
             found = re.findall(r"^import [^;]*?'([^']+)';", served.text, re.MULTILINE) if path.endswith('.js') else []
+            # So is what a stylesheet points to.
+            found += re.findall(r"url\('([^']+)'\)", served.text) if path.endswith('.css') else []
             for one in found:
                 assert '?v=' in one, f'{address}: {one}'
                 waiting.append(str(httpx2.URL('http://x' + path).join(one)).removeprefix('http://x'))
-        assert len(seen) == len(SCRIPTS) - 1 + 3, 'every script but the service worker, and three stylesheets'
+        assert len(seen) == len(SCRIPTS) - 1 + 3 + 2, 'every script but the service worker, three stylesheets and two fonts'

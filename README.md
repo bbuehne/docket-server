@@ -116,7 +116,9 @@ The server serves two, and nothing they need comes from anywhere else:
 
 Their files are in `src/eponine/page/`: `docket/`, `account/`, and `shared/`
 for what both use (signing in, talking to the server, the look). Neither uses
-the other's; a test holds them to it. There is no build step.
+the other's; a test holds them to it. There is no build step. The two
+typefaces in `shared/fonts/`, Hanken Grotesk and Bricolage Grotesque, are
+under the SIL Open Font License, kept beside them.
 
 ## The docket page
 
