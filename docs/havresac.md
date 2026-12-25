@@ -180,7 +180,8 @@ same label are told apart as `Same (file 2)`, counted from 1. A comment may
 run over several lines. The text is at most 4,000 characters.
 
 A person can also answer in words alone, from a tool or an app that shows no
-votes. So read the text as an answer, not only as votes.
+votes. So read the text as an answer, not only as votes, and say in the
+question's own words what you want: "Say yes or no to each, and why."
 
 | Call | What it does |
 | --- | --- |
