@@ -14,6 +14,7 @@ let page = {
   opened: () => {},          // shows it, signed in
   closed: () => {},          // clears everything of the person's from it
   knowsWho: () => {},        // the person's name is known now
+  left: () => {},            // they signed out themselves: nothing unsent is kept either
   cannotLoad: 'This key cannot be used here.',
   signInFirst: '',           // said with the sign-in form when nobody is signed in
 };
@@ -184,6 +185,7 @@ async function signInWithAccess() {
 }
 
 async function leave() {
+  page.left();
   // This browser's notifications go with them: the next to use it may be
   // someone else. A push service that is slow to answer isn't waited for.
   await Promise.race([endPush(), new Promise(resolve => setTimeout(resolve, 3000))]);

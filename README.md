@@ -135,6 +135,8 @@ it shows: Eponine only carries it.
   **By urgency** puts what blocks a session first, and **By project** keeps
   each project's together. A group always stays together. The browser
   remembers the choice.
+- **Votes.** A question can ask for a vote on its files, a comment on each, or
+  both. Nothing goes until **Send**; until then it is kept in that browser.
 - **Links and Copy.** A web address in an item is a link, shown in full. A
   command or path in backticks has a **Copy** button.
 - **Filters.** A slim strip stays pinned while scrolling: search, and All,

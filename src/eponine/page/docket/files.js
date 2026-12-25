@@ -45,7 +45,8 @@ function sizeWords(bytes) {
   return `${Number((bytes / GB).toFixed(1))} GB`;
 }
 
-export function drawFiles(target, item) {
+// `beside`, if given, is what goes under each file: its vote and comment.
+export function drawFiles(target, item, beside = null) {
   const asked = filesOf(item);
   if (!asked.length) return null;
   const bundle = asText(item.content.files.bundle);
@@ -59,6 +60,7 @@ export function drawFiles(target, item) {
       if (one !== entry && !one.node.isConnected) shown.delete(name);
     }
   }
+  entry.put(beside);
   entry.wake();
   return entry.node;
 }
@@ -66,6 +68,7 @@ export function drawFiles(target, item) {
 function makeEntry(target, item, asked, bundle) {
   const node = el('section', { class: 'files', 'aria-label': 'Files' });
   const players = asked.map(() => null);
+  const unders = asked.map(() => el('div', {}));
   let isLoading = false;
   let isSettled = false;    // nothing more can come: what never finished still may, if its sender tries again
   let timer = null;
@@ -78,7 +81,7 @@ function makeEntry(target, item, asked, bundle) {
     ]) : null);
   }
 
-  const plain = words => asked.map(one => row(one, el('p', { class: 'muted', text: words })));
+  const plain = words => asked.map((one, number) => row(one, number, el('p', { class: 'muted', text: words })));
 
   async function load() {
     if (isLoading) return;
@@ -117,15 +120,15 @@ function makeEntry(target, item, asked, bundle) {
   }
 
   function drawOne(one, number, file, pass) {
-    if (!file) return row(one, el('p', { class: 'note bad', text: 'This file is missing.' }));
+    if (!file) return row(one, number, el('p', { class: 'note bad', text: 'This file is missing.' }));
     // What was asked is what was signed for: a file that isn't it is not shown.
-    if (file.digest !== one.digest) return row(one, el('p', { class: 'note bad', text: 'This is not the file the question was asked with, so it is not shown.' }));
-    if (file.state === 'waiting') return row(one, el('p', { class: 'muted', text: 'Still on its way…' }));
-    if (file.state === 'gone') return row(one, el('p', { class: 'muted', text: `Deleted ${clock(file.changedAt)}.` }));
-    if (file.state !== 'ready') return row(one, el('p', { class: 'note warn', text: file.why === 'unfinished' ? 'It never finished arriving.' : 'It was refused: it is not the kind of file it was said to be.' }));
+    if (file.digest !== one.digest) return row(one, number, el('p', { class: 'note bad', text: 'This is not the file the question was asked with, so it is not shown.' }));
+    if (file.state === 'waiting') return row(one, number, el('p', { class: 'muted', text: 'Still on its way…' }));
+    if (file.state === 'gone') return row(one, number, el('p', { class: 'muted', text: `Deleted ${clock(file.changedAt)}.` }));
+    if (file.state !== 'ready') return row(one, number, el('p', { class: 'note warn', text: file.why === 'unfinished' ? 'It never finished arriving.' : 'It was refused: it is not the kind of file it was said to be.' }));
     const where = `${pass.address}/f/${encodeURIComponent(bundle)}/${number}?t=${encodeURIComponent(pass.ticket)}`;
     const save = el('a', { class: 'save', target: '_blank', rel: 'noopener noreferrer', text: 'Save', 'aria-label': `Save ${asText(one.label)}`, href: `${where}&save=1` });
-    return row(one, viewer(one, number, file, where), save);
+    return row(one, number, viewer(one, number, file, where), save);
   }
 
   function viewer(one, number, file, where) {
@@ -156,12 +159,16 @@ function makeEntry(target, item, asked, bundle) {
     return el('a', { target: '_blank', rel: 'noopener noreferrer', 'data-focus': focus, text: 'Open', 'aria-label': `Open ${label}`, href: where });
   }
 
-  const row = (one, ...what) => el('div', { class: 'file' }, [
+  const row = (one, number, ...what) => el('div', { class: 'file' }, [
     el('p', { class: 'file-name' }, [el('span', { text: asText(one.label) || 'A file' }), el('span', { class: 'muted', text: sizeWords(one.size) })]),
-    ...what,
+    ...what, unders[number],
   ]);
 
   say(plain('Fetching…'), null);
   // Looked at again when it comes back on screen with something still to come.
-  return { node, wake: () => { if (!isSettled && !timer && !isLoading && !node.isConnected) load(); } };
+  const put = beside => unders.forEach((under, number) => {
+    const node = beside && beside(number);
+    if (under.firstChild !== (node || null)) fill(under, node);
+  });
+  return { node, put, wake: () => { if (!isSettled && !timer && !isLoading && !node.isConnected) load(); } };
 }

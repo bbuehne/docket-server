@@ -7,6 +7,7 @@ import { countWords, filesOf } from './files.js';
 import { drawItem, resolve, respond, said } from './items.js';
 import { colorOf, isDeferred, isMovedOn, projectOf, projectPill, showProject } from './projects.js';
 import { keyOf, render, state, unsettled } from './state.js';
+import { openVoting, voteOf } from './votes.js';
 
 // A card is rebuilt only when what it shows changed, so a box being typed in
 // keeps its focus while other items come and go.
@@ -42,6 +43,8 @@ function compactRow(target, item, from = null) {
   if (meta.ifUnanswered === 'blocked') marks.push(el('span', { class: 'chip blocked', text: 'blocked' }));
   const files = filesOf(item).length;
   if (files) marks.push(el('span', { class: 'chip', text: countWords(files) }));
+  const asks = voteOf(item);
+  if (asks) marks.push(el('span', { class: 'chip', text: asks.vote ? 'vote' : 'comment' }));
   if (isMovedOn(item)) marks.push(el('span', { class: 'chip', text: 'moved on' }));
   if (isDeferred(item)) marks.push(el('span', { class: 'chip', text: 'set aside' }));
   const waiting = state.latest.get(key);
@@ -65,7 +68,7 @@ function card(target, item, from = null) {
   if (!isOpen(key)) return compactRow(target, item, from);
   const draft = state.drafts.get(key);
   const signature = JSON.stringify([
-    item, target.endedAt || null, state.view.project, state.view.openAll, colorOf(projectOf(target).key), state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
+    item, target.endedAt || null, state.view.project, state.view.openAll, state.view.vote === key, colorOf(projectOf(target).key), state.latest.get(key) || null, state.busy.has(key), state.errors.get(key) || null,
     draft ? draft.picks : [],
   ]);
   const kept = state.cards.get(key);
@@ -198,6 +201,20 @@ export function shownWords(shown, all) {
   const words = (n, one) => (n ? `${n} ${one}${n === 1 ? '' : 's'}` : null);
   return [[words(items.length - tasks, 'question'), words(tasks, 'task')].filter(Boolean).join(', '),
     total > items.length ? `${total - items.length} hidden by filters` : null].filter(Boolean).join(' · ');
+}
+
+// One question's files, to vote and comment on, with nothing else around them.
+export function drawVoting() {
+  const [session, id] = state.view.vote.split('/');
+  const target = state.targets.get(session);
+  const item = target && (target.items || []).find(one => one.id === id);
+  if (item) state.opened.add(state.view.vote);
+  return [
+    el('button', { type: 'button', class: 'quiet', text: '‹ Back to the docket', 'data-focus': 'voting/back',
+      onclick: () => { openVoting(null); render(); if (item) focusCard(keyOf(session, id)); } }),
+    ...(item ? [projectPill(projectOf(target)), card(target, item)]
+      : [el('p', { class: 'empty', text: 'This has been answered, or is no longer waiting.' })]),
+  ];
 }
 
 export function drawHeld(response) {

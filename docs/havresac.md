@@ -149,6 +149,39 @@ compares each digest with the file it is given, and doesn't show one that
 differs. The item needn't wait for the upload: the page says the files
 are on their way, and shows them when they arrive.
 
+**6. Ask for votes or comments, if you want them.** Add either or both to the
+same `files` object of a question (not a task):
+
+- `"vote": "one"` to choose one file, or `"vote": "each"` for yes or no to each;
+- `"comments": true` for a comment box beside each file.
+
+```
+"content": {"options": ["Voice 1", "Voice 2", "Neither"],
+            "files": {"bundle": "...", "digest": "...", "vote": "one", "comments": true, "items": [...]}}
+```
+
+With `one`, list the files' labels in the question's `options` too. A device that
+doesn't know about votes then still offers the choice. An option that is no
+file's label, such as "Neither", is offered below the files.
+
+Up to three files are voted on inside the question, more on a page of their own:
+`/docket#i/{target}/{item}` leads to the right one. It all comes back as
+one ordinary answer, signed like any other:
+
+| Asked for | `choices` | `text` |
+| --- | --- | --- |
+| `one` | The file's label, or the other option | `About Voice 1: Too bright` for each comment |
+| `each` | Empty | A line for each file: `Map: no. Labels too small`, `Shop: no vote` |
+
+What was written about all of them comes last, after `About all of them:`. If
+the choice isn't one of the `options`, the text starts with `Chose:` and
+says which. If nothing was chosen it starts with `Chose none of them.` Two files with the
+same label are told apart as `Same (file 2)`, counted from 1. A comment may
+run over several lines. The text is at most 4,000 characters.
+
+A person can also answer in words alone, from a tool or an app that shows no
+votes. So read the text as an answer, not only as votes.
+
 | Call | What it does |
 | --- | --- |
 | `GET /v1/bundles/{id}` | The bundle as it stands, also after its files have gone (for 30 days) |

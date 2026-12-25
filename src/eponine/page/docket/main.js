@@ -7,12 +7,13 @@ import { startPage } from '../shared/signin.js';
 import { forgetFiles, offerFiles } from './files.js';
 import { clearMovedOn, drawFilters } from './filters.js';
 import { openLinked, showLinked } from './links.js';
-import { drawHeld, drawNewest, drawProject, drawUrgent, shownWords } from './list.js';
+import { drawHeld, drawNewest, drawProject, drawUrgent, drawVoting, shownWords } from './list.js';
 import { listen, loadAll, lookAgain } from './live.js';
 import { changeNotifyText, showNotify, toggleNotify } from './notifications.js';
 import { assignColors, groupByProject, loadView, passes, projectOf, readProjectFromAddress, saveView, showProject } from './projects.js';
 import { drawStakeholder } from './stakeholders.js';
 import { drawWith, forget, keyOf, render, state } from './state.js';
+import { dropVotes, hideVotes, readVoteFromAddress, recallVotes } from './votes.js';
 
 function draw() {
   if (!connected()) return;
@@ -36,7 +37,11 @@ function draw() {
     .map(target => ({ target, items: target.items.filter(item => passes(target, item)) }))
     .filter(one => one.items.length > 0) }))
     .filter(project => project.sessions.length > 0);
-  $('sessions').replaceChildren(...(view.order === 'project' ? shown.map(drawProject)
+  // On a vote's own page the rest is put away, not drawn a second time.
+  document.querySelector('main').classList.toggle('alone', Boolean(view.vote));
+  $('voting').hidden = !view.vote;
+  $('voting').replaceChildren(...(view.vote ? drawVoting() : []));
+  $('sessions').replaceChildren(...(view.vote ? [] : view.order === 'project' ? shown.map(drawProject)
     : view.order === 'urgent' ? drawUrgent(shown) : drawNewest(shown)));
   $('shown').textContent = shownWords(shown, projects.filter(inView));
   $('order').hidden = shown.length === 0;
@@ -54,9 +59,11 @@ function draw() {
 function closed() {
   forget();
   forgetFiles();
+  hideVotes();
+  document.querySelector('main').classList.remove('alone');
   $('search').value = '';
-  for (const id of ['sessions', 'review-list', 'stakeholder-list', 'project-head', 'project-chips']) $(id).replaceChildren();
-  for (const id of ['review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty', 'notify', 'order']) $(id).hidden = true;
+  for (const id of ['voting', 'sessions', 'review-list', 'stakeholder-list', 'project-head', 'project-chips']) $(id).replaceChildren();
+  for (const id of ['voting', 'review', 'stakeholder', 'filters', 'project-head', 'no-match', 'empty', 'notify', 'order']) $(id).hidden = true;
 }
 
 function controls() {
@@ -103,8 +110,9 @@ function controls() {
 // What the address asks for: one project, or what a notification was about.
 function addresses() {
   readProjectFromAddress();
+  readVoteFromAddress();
   openLinked(location.hash);
-  window.addEventListener('popstate', () => { readProjectFromAddress(); render(); });
+  window.addEventListener('popstate', () => { readProjectFromAddress(); readVoteFromAddress(); render(); });
   window.addEventListener('hashchange', () => { openLinked(location.hash); render(); });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', event => {
@@ -137,6 +145,7 @@ startPage({
   load: loadAll,
   opened: () => listen(),
   closed,
-  knowsWho: () => { render(); showNotify(); offerFiles(); },
+  left: () => dropVotes(),
+  knowsWho: () => { recallVotes(); render(); showNotify(); offerFiles(); },
   cannotLoad: 'This key cannot see a docket. Use a client key with the see scope (and answer, to answer).',
 });

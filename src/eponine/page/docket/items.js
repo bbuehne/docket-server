@@ -2,10 +2,11 @@
 
 import { call, session } from '../shared/api.js';
 import { agoNode, asText, el } from '../shared/dom.js';
-import { drawFiles } from './files.js';
+import { countWords, drawFiles, filesOf } from './files.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
+import { hasOwnPage, openVoting, sentVotes, voteOf, votingForm } from './votes.js';
 import { linked, written } from './words.js';
 
 export const optionLabel = option => asText(option && typeof option === 'object' ? (option.label ?? option.text ?? '') : option);
@@ -39,7 +40,7 @@ export function said(response) {
 
 export async function respond(target, item, action, extra) {
   const key = keyOf(target.id, item.id);
-  if (state.busy.has(key)) return;
+  if (state.busy.has(key)) return false;
   const draft = state.drafts.get(key);
   const sent = draft ? draft.text : '';
   state.busy.add(key);
@@ -60,8 +61,10 @@ export async function respond(target, item, action, extra) {
       if (draft && draft.text !== sent) draft.picks = [];
       else state.drafts.delete(key);
     }
+    return true;
   } catch (error) {
     state.errors.set(key, error.message);
+    return false;
   } finally {
     state.busy.delete(key);
     render();
@@ -92,6 +95,15 @@ function answer(target, item, choices, text) {
   const { ok, extra } = confirmCorrection(item);
   if (!ok) return;
   respond(target, item, 'answer', { choices, text, ...extra });
+}
+
+// Votes and comments go together, once: what was written stays until they have gone.
+async function sendVotes(target, item, votes) {
+  const { ok, extra } = confirmCorrection(item);
+  if (ok && await respond(target, item, 'answer', { ...votes, ...extra })) {
+    sentVotes(keyOf(target.id, item.id));
+    render();
+  }
 }
 
 export async function resolve(response, decision) {
@@ -171,7 +183,7 @@ export function drawItem(target, item) {
   const parts = [
     // Folds the card back to its one-line row. Only the view changes: it
     // sends nothing and the item stays exactly as it is.
-    state.view.openAll ? null : el('button', {
+    state.view.openAll || state.view.vote === key ? null : el('button', {
       type: 'button', class: 'quiet collapse-item', 'aria-expanded': 'true',
       'aria-label': 'Collapse to one line (nothing is sent)', title: 'Show as one line again. Nothing is sent.',
       text: '▴ Collapse',
@@ -187,7 +199,20 @@ export function drawItem(target, item) {
     chips.length ? el('div', { class: 'chips' }, chips) : null,
   ];
   if (content.context) parts.push(...written(content.context));
-  parts.push(drawFiles(target, item));
+  // Votes: beside the files, here or on their own page, or a way to that page.
+  const isAlone = state.view.vote === key;
+  const isElsewhere = hasOwnPage(item) && !isAlone;
+  const isOpen = target.access !== 'see' && !unsettled(state.latest.get(key));
+  const form = voteOf(item) && !isElsewhere ? votingForm(target, item) : null;
+  if (form) form.show(isOpen, busy, votes => sendVotes(target, item, votes));
+  if (isElsewhere) {
+    parts.push(el('p', { class: 'muted', text: `${countWords(filesOf(item).length)}: ${filesOf(item).map(one => asText(one.label)).join(', ')}` }));
+  } else parts.push(drawFiles(target, item, form && form.beside));
+  if (voteOf(item) && !isAlone) {
+    parts.push(el('div', { class: 'row' }, el('button', { type: 'button', class: isElsewhere && isOpen ? '' : 'quiet', 'data-focus': named('page'),
+      text: !isElsewhere ? 'Open on its own page' : isOpen ? 'Open to vote' : 'Open the files',
+      onclick: () => { openVoting(key); render(); } })));
+  }
   if (assumed) {
     parts.push(el('p', { class: 'note warn', text: `Claude moved on${meta.assumption ? `, going with: ${asText(meta.assumption)}` : '.'}` }));
   }
@@ -243,7 +268,10 @@ export function drawItem(target, item) {
   text.value = draft.text;
   text.dataset.focus = `${key}/text`;
 
-  if (item.kind === 'question') {
+  if (form) parts.push(form.end);
+  else if (isElsewhere) {
+    // Answered on its own page.
+  } else if (item.kind === 'question') {
     const options = (Array.isArray(content.options) ? content.options : []).map(optionLabel).filter(Boolean);
     const isMulti = content.isMulti === true;
     const recommended = asText(meta.recommend);

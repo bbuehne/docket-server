@@ -122,6 +122,16 @@ button.option.recommended::after { content: "  · Claude's pick"; color: var(--m
 .segmented button + button { border-left: 1px solid var(--line); }
 .segmented button[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
 
+/* A vote's own page: only it. */
+main.alone > :not(#voting) { display: none; }
+.voting > button { display: block; margin: 0.6rem 0; }
+.vote .row { display: flex; gap: 0.4rem; margin: 0.4rem 0; }
+.vote .pick { flex: 1 1 0; text-align: center; }
+.vote textarea, .vote-end textarea { min-height: 2.4rem; }
+.vote-end { border-top: 1px solid var(--line); margin-top: 0.6rem; padding-top: 0.6rem; }
+.send-votes { width: 100%; text-align: center; }
+.item p { overflow-wrap: anywhere; }
+
 .order { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; align-items: center; justify-content: space-between; margin: 0.5rem 0; }
 .order .segmented { flex: 0 0 auto; }
 .order .segmented button { padding: 0.2rem 0.7rem; font-size: 0.85rem; }

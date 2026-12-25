@@ -1,0 +1,246 @@
+// Voting and commenting on the files a question came with: choosing one of
+// them, or yes or no for each, and a comment beside each. All of it goes as one
+// answer to the question, signed like any other: what was chosen as its
+// choice, the rest as its words. Until then it is kept in this browser.
+
+import { session } from '../shared/api.js';
+import { asText, el } from '../shared/dom.js';
+import { filesOf } from './files.js';
+import { keyOf, state } from './state.js';
+
+// With more files than this, voting has a page of its own.
+const INSIDE = 3;
+// The longest answer a session takes.
+const LONGEST = 4000;
+const STORE = 'docket.votes';
+const KEPT_FOR = 30 * 86400000;
+
+// How a question asks for votes, in its `content.files`: `vote` is `one` or
+// `each`, and `comments` is true for a comment box beside each file.
+export function voteOf(item) {
+  const files = (item.content || {}).files;
+  if (item.kind !== 'question' || !filesOf(item).length) return null;
+  const vote = ['one', 'each'].includes(files.vote) ? files.vote : null;
+  const comments = files.comments === true;
+  return vote || comments ? { vote, comments } : null;
+}
+
+export const hasOwnPage = item => Boolean(voteOf(item)) && filesOf(item).length > INSIDE;
+
+const optionsOf = item => (Array.isArray(item.content.options) ? item.content.options : [])
+  .map(one => asText(one && typeof one === 'object' ? (one.label ?? one.text) : one)).filter(Boolean);
+
+// -- what has been voted and written, and not sent -------------------------------
+
+const drafts = new Map();   // "target/item" -> { asked, chosen, votes, comments, overall, at }
+const forms = new Map();    // "target/item" -> the controls, kept across renders
+
+function save() {
+  try {
+    if (session.me) localStorage.setItem(STORE, JSON.stringify({ who: session.me, drafts: [...drafts] }));
+  } catch {
+    // Kept for this visit only.
+  }
+}
+
+// Read once it is known who is signed in: someone else's are not theirs to see.
+export function recallVotes() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(STORE) || 'null');
+    if (!kept) return;
+    if (kept.who !== session.me) {
+      localStorage.removeItem(STORE);
+      return;
+    }
+    for (const [key, draft] of kept.drafts) {
+      if (!drafts.has(key) && draft.at > Date.now() - KEPT_FOR) {
+        drafts.set(key, draft);
+        forms.delete(key);
+        state.cards.delete(key);   // drawn without it, a moment ago
+      }
+    }
+  } catch {
+    // None, then.
+  }
+}
+
+// Out of sight when nobody is signed in. What wasn't sent is there again when
+// the same person is, as after a lost connection.
+export function hideVotes() {
+  drafts.clear();
+  forms.clear();
+}
+
+export function dropVotes() {
+  hideVotes();
+  try {
+    localStorage.removeItem(STORE);
+  } catch {
+    // Nothing was kept then.
+  }
+}
+
+export function sentVotes(key) {
+  drafts.delete(key);
+  forms.delete(key);
+  save();
+}
+
+// -- the answer they make ------------------------------------------------------------
+
+function answerOf(item, draft) {
+  const { vote } = voteOf(item);
+  const labels = filesOf(item).map((one, number) => asText(one.label) || `File ${number + 1}`);
+  const named = number => (labels.indexOf(labels[number]) === labels.lastIndexOf(labels[number]) ? labels[number]
+    : `${labels[number]} (file ${number + 1})`);
+  const lines = [];
+  let choices = [];
+  if (vote === 'one') {
+    const { chosen } = draft;
+    const label = typeof chosen === 'number' ? named(chosen) : chosen;
+    // A choice must be one the question offers; else it is said in words.
+    if (label && optionsOf(item).includes(label)) choices = [label];
+    else lines.push(label ? `Chose: ${label}` : 'Chose none of them.');
+  }
+  labels.forEach((_, number) => {
+    const comment = asText(draft.comments[number]).trim();
+    const voted = { yes: 'yes', no: 'no' }[draft.votes[number]] || 'no vote';
+    if (vote === 'each') lines.push(`${named(number)}: ${voted}${comment ? `. ${comment}` : ''}`);
+    else if (comment) lines.push(`About ${named(number)}: ${comment}`);
+  });
+  const overall = draft.overall.trim();
+  if (overall) lines.push(vote || lines.length ? `About all of them: ${overall}` : overall);
+  return { choices, text: lines.join('\n') };
+}
+
+const commentCount = draft => Object.values(draft.comments).filter(one => one.trim()).length;
+const isEmpty = draft => draft.chosen === null && !Object.keys(draft.votes).length && !commentCount(draft) && !draft.overall.trim();
+
+function summary(item, draft) {
+  const { vote } = voteOf(item);
+  const files = filesOf(item);
+  const comments = commentCount(draft);
+  const said = [];
+  if (vote === 'one') {
+    said.push(draft.chosen === null ? 'Nothing chosen yet'
+      : `You chose ${typeof draft.chosen === 'number' ? asText(files[draft.chosen].label) : draft.chosen}`);
+  } else if (vote === 'each') {
+    const count = which => Object.values(draft.votes).filter(one => one === which).length;
+    const [yes, no] = [count('yes'), count('no')];
+    said.push(`${yes} yes`, `${no} no`);
+    if (yes + no < files.length) said.push(`${files.length - yes - no} without a vote`);
+  }
+  if (comments) said.push(`${comments} comment${comments === 1 ? '' : 's'}`);
+  return `${said.join(', ')}${said.length ? '. ' : ''}Nothing is sent until you press Send.`;
+}
+
+// -- the controls ------------------------------------------------------------------------
+
+function makeForm(key, item, asked) {
+  let draft = drafts.get(key);
+  if (!draft || draft.asked !== asked) draft = { asked, chosen: null, votes: {}, comments: {}, overall: '', at: 0 };
+  const { vote, comments } = voteOf(item);
+  const files = filesOf(item);
+  const options = optionsOf(item);
+  const labels = files.map(one => asText(one.label));
+  const pick = asText((item.meta || {}).recommend);
+  const refreshers = [];
+  let isBusy = false;
+  let send = () => {};
+
+  const changed = () => {
+    draft.at = Date.now();
+    if (isEmpty(draft)) drafts.delete(key);
+    else drafts.set(key, draft);
+    save();
+    refresh();
+  };
+  const refresh = () => refreshers.forEach(one => one());
+
+  // A button that is on or off, by what the draft says.
+  function toggle(words, name, isOn, press) {
+    const button = el('button', { type: 'button', 'data-focus': `${key}/${name}`, onclick: () => { press(); changed(); } });
+    refreshers.push(() => {
+      const on = isOn();
+      button.className = `pick${on ? '' : ' quiet'}`;
+      button.setAttribute('aria-pressed', String(on));
+      button.disabled = isBusy;
+      button.textContent = words(on);
+    });
+    return button;
+  }
+
+  function box(name, label, placeholder, read, write) {
+    const area = el('textarea', { rows: 1, placeholder, 'aria-label': label, 'data-focus': `${key}/${name}`,
+      oninput: event => { write(event.target.value); changed(); } });
+    area.value = read();
+    refreshers.push(() => { area.disabled = isBusy; });
+    return area;
+  }
+
+  const beside = files.map((_, number) => el('div', { class: 'vote' }, [
+    vote === 'one' ? el('div', { class: 'row' }, toggle(
+      on => (on ? '✓ Chosen' : `Choose this one${labels[number] && labels[number] === pick ? ' (Claude\'s pick)' : ''}`),
+      `choose/${number}`, () => draft.chosen === number, () => { draft.chosen = draft.chosen === number ? null : number; })) : null,
+    vote === 'each' ? el('div', { class: 'row' }, ['yes', 'no'].map(which => toggle(
+      () => (which === 'yes' ? 'Yes' : 'No'), `${which}/${number}`, () => draft.votes[number] === which,
+      () => { if (draft.votes[number] === which) delete draft.votes[number]; else draft.votes[number] = which; }))) : null,
+    comments ? box(`comment/${number}`, `Comment on ${labels[number]}`, 'Comment (optional)',
+      () => draft.comments[number] || '', text => { draft.comments[number] = text; }) : null,
+  ]));
+
+  // What the question offers besides its files: "None of these", say.
+  const others = vote === 'one' ? options.filter(one => !labels.includes(one)) : [];
+  const words = el('p', { class: 'muted', role: 'status' });
+  const button = el('button', { type: 'button', class: 'send-votes', text: 'Send to Claude', 'data-focus': `${key}/send`,
+    onclick: () => send(answerOf(item, draft)) });
+  refreshers.push(() => {
+    const over = answerOf(item, draft).text.length - LONGEST;
+    words.textContent = over > 0 ? `Too long to send, by ${over} character${over === 1 ? '' : 's'}.` : summary(item, draft);
+    button.disabled = isBusy || over > 0 || isEmpty(draft);
+  });
+  const end = el('div', { class: 'vote-end' }, [
+    others.length ? el('div', { class: 'row' }, others.map((one, index) => toggle(on => (on ? `✓ ${one}` : one), `other/${index}`,
+      () => draft.chosen === one, () => { draft.chosen = draft.chosen === one ? null : one; }))) : null,
+    box('overall', 'About all of them', 'Anything about all of them (optional)', () => draft.overall, text => { draft.overall = text; }),
+    words, button,
+  ]);
+
+  return { asked, end, beside: number => beside[number],
+    // `isOpen`: whether it can be voted on now, rather than only looked at.
+    show(isOpen, busy, sending) {
+      isBusy = busy;
+      send = sending;
+      for (const node of beside) node.hidden = !isOpen;
+      refresh();
+    } };
+}
+
+export function votingForm(target, item) {
+  const key = keyOf(target.id, item.id);
+  // Asked anew, a vote on what was asked before is let go.
+  const asked = JSON.stringify([item.title, item.content]);
+  let form = forms.get(key);
+  if (!form || form.asked !== asked) {
+    form = makeForm(key, item, asked);
+    forms.set(key, form);
+  }
+  return form;
+}
+
+// -- its own page, which is an address: /docket?vote=<session>/<item> -----------------------
+
+export function openVoting(key, isFromLink = false) {
+  state.view.vote = key;
+  const address = new URL(location.href);
+  if (key) address.searchParams.set('vote', key);
+  else address.searchParams.delete('vote');
+  // Coming from a link, Back leads to where the link was, not to the link again.
+  history[isFromLink ? 'replaceState' : 'pushState'](null, '', address.pathname + address.search);
+  window.scrollTo(0, 0);
+}
+
+export function readVoteFromAddress() {
+  const given = new URLSearchParams(location.search).get('vote');
+  state.view.vote = given && /^[\w-]+\/[\w:.-]+$/.test(given) ? given : null;
+}
