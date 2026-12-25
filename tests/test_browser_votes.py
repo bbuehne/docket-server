@@ -73,9 +73,10 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     target, _ = ask(both, ['Title', 'Map', 'Inventory', 'Shop'], pictures=True, title='Which screens?', vote='each', comments=True)
     sign_in(page, both)
     page.locator('.item-row').click()
-    expect(page.get_by_text('4 files: Title, Map, Inventory, Shop')).to_be_visible()
+    expect(page.get_by_text('The 4 pictures are on a page of their own, to keep this list short. '
+                            'There you can say yes or no to each and comment on each.')).to_be_visible()
     assert page.locator('.files').count() == 0
-    page.get_by_role('button', name='Open to vote').click()
+    page.get_by_role('button', name='Open the 4 pictures to vote').click()
     page.wait_for_url(re.compile(r'\?vote='))
     expect(page.locator('#filters')).to_be_hidden()
     page.locator('.file', has_text='Title').get_by_role('button', name='Yes').click()
@@ -104,7 +105,7 @@ def test_more_files_have_a_page_of_their_own_that_keeps_what_is_not_sent(both: B
     assert page.evaluate("JSON.parse(localStorage.getItem('docket.votes')).drafts") == []
     page.get_by_role('button', name='Back to the docket').click()
     expect(page.locator('#filters')).to_be_visible()
-    expect(page.get_by_role('button', name='Open the files')).to_be_visible()
+    expect(page.get_by_role('button', name='Open the 4 pictures')).to_be_visible()
 
 
 def test_a_link_opens_the_voting_page_and_back_does_not_return_to_it(both: Both, page: Any) -> None:  # noqa: F811
@@ -154,10 +155,10 @@ def test_voting_fits_a_phone(both: Both, page: Any, tmp_path: Path) -> None:  # 
     page.set_viewport_size({'width': 360, 'height': 800})
     sign_in(page, both)
     page.locator('.item-row').click()
-    page.get_by_role('button', name='Open to vote').wait_for()
+    page.get_by_role('button', name='Open the 4 recordings to vote').wait_for()
     assert page.evaluate('document.documentElement.scrollWidth') <= 360
     page.screenshot(path=str(tmp_path / 'list.png'), full_page=True)
-    page.get_by_role('button', name='Open to vote').click()
+    page.get_by_role('button', name='Open the 4 recordings to vote').click()
     page.locator('.files audio').nth(3).wait_for()
     page.get_by_role('button', name='Choose this one').first.click()
     assert page.evaluate('document.documentElement.scrollWidth') <= 360

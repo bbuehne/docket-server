@@ -27,6 +27,20 @@ export function voteOf(item) {
 
 export const hasOwnPage = item => Boolean(voteOf(item)) && filesOf(item).length > INSIDE;
 
+const KINDS = { image: 'pictures', audio: 'recordings', video: 'videos', application: 'documents' };
+
+// Why the files aren't in the list, and what the button that leads to them says.
+export function ownPageWords(item, isOpen) {
+  const { vote, comments } = voteOf(item);
+  const kinds = new Set(filesOf(item).map(one => KINDS[asText(one.type).split('/')[0]] || 'files'));
+  const files = `${filesOf(item).length} ${kinds.size === 1 ? [...kinds][0] : 'files'}`;
+  const ways = [{ one: 'choose one', each: 'say yes or no to each' }[vote], comments ? 'comment on each' : null].filter(Boolean);
+  return {
+    why: `The ${files} are on a page of their own, to keep this list short.${isOpen ? ` There you can ${ways.join(' and ')}.` : ''}`,
+    open: `Open the ${files}${isOpen ? ` to ${vote ? 'vote' : 'comment'}` : ''}`,
+  };
+}
+
 const optionsOf = item => (Array.isArray(item.content.options) ? item.content.options : [])
   .map(one => asText(one && typeof one === 'object' ? (one.label ?? one.text) : one)).filter(Boolean);
 

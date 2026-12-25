@@ -2,11 +2,11 @@
 
 import { call, session } from '../shared/api.js';
 import { agoNode, asText, el } from '../shared/dom.js';
-import { countWords, drawFiles, filesOf } from './files.js';
+import { drawFiles } from './files.js';
 import { fromReply } from './live.js';
 import { signed, signedResend } from './signed.js';
 import { CLIENT, keyOf, render, state, unsettled } from './state.js';
-import { hasOwnPage, openVoting, sentVotes, voteOf, votingForm } from './votes.js';
+import { hasOwnPage, openVoting, ownPageWords, sentVotes, voteOf, votingForm } from './votes.js';
 import { linked, written } from './words.js';
 
 export const optionLabel = option => asText(option && typeof option === 'object' ? (option.label ?? option.text ?? '') : option);
@@ -210,11 +210,11 @@ export function drawItem(target, item) {
   const form = voteOf(item) && !isElsewhere ? votingForm(target, item) : null;
   if (form) form.show(isOpen, busy, votes => sendVotes(target, item, votes));
   if (isElsewhere) {
-    parts.push(el('p', { class: 'muted', text: `${countWords(filesOf(item).length)}: ${filesOf(item).map(one => asText(one.label)).join(', ')}` }));
+    parts.push(el('p', { class: 'text', text: ownPageWords(item, isOpen).why }));
   } else parts.push(drawFiles(target, item, form && form.beside));
   if (voteOf(item) && !isAlone) {
     parts.push(el('div', { class: 'row' }, el('button', { type: 'button', class: isElsewhere && isOpen ? '' : 'quiet', 'data-focus': named('page'),
-      text: !isElsewhere ? 'Open on its own page' : isOpen ? 'Open to vote' : 'Open the files',
+      text: isElsewhere ? ownPageWords(item, isOpen).open : 'Open on its own page',
       onclick: () => { openVoting(key); render(); } })));
   }
   if (assumed) {
