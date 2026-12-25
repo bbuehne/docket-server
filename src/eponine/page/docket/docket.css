@@ -73,6 +73,8 @@ button.soft { background: var(--soft); border-color: transparent; color: var(--t
 .about-project { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; font-weight: 700; }
 
 /* -- the queue ---------------------------------------------------------------- */
+.ordering { width: auto; max-width: 100%; min-height: 2.25rem; padding: 0.2rem 0.4rem; border-color: transparent; background: transparent; color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.ordering option { background: var(--card); color: var(--text); }
 .section h2 { margin: 0; padding: 0 0.9rem 0.25rem; font-size: 0.875rem; font-weight: 700; color: var(--muted); overflow-wrap: anywhere; }
 .is-stopped h2 { color: var(--bad); }
 .is-soon h2, .is-review h2 { color: var(--warn); }
@@ -261,7 +263,8 @@ a.button.quiet { background: transparent; border-color: var(--edge); color: var(
 [data-size="desk"]:is([data-at="one"], [data-at="panel"]) { background: var(--card) linear-gradient(to right, var(--rail) 13.5rem, var(--card) 13.5rem); }
 .rail-end { margin-top: auto; display: grid; gap: 0.25rem; }
 .rail-end .who { padding: 0 0.75rem; }
-[data-size="desk"] #search { margin: 0 0 1.25rem; }
+[data-size="desk"] #search { margin: 0 0 0.35rem; }
+[data-size="desk"] .ordering { margin: 0 0 0.75rem 0.4rem; }
 [data-size="desk"] .about-project { padding: 0 0.9rem; margin-bottom: 1.25rem; }
 [data-size="desk"] .section { margin-bottom: 1.4rem; }
 [data-size="desk"] .item-row:hover { background: var(--rail); }
@@ -342,7 +345,8 @@ a.button.quiet { background: transparent; border-color: var(--edge); color: var(
 [data-size="phone"][data-at="all"] .view[aria-pressed="true"] .count { color: inherit; }
 [data-size="phone"][data-at="all"] .rail-end { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
 [data-size="phone"][data-at="all"] .queue { padding: 0 1.1rem 6rem; }
-[data-size="phone"][data-at="all"] #search { margin-bottom: 1.25rem; border-color: transparent; border-radius: 999px; padding-inline: 1.2rem; }
+[data-size="phone"] .ordering { min-height: 2.75rem; margin: 0 0 0.75rem; }
+[data-size="phone"][data-at="all"] #search { margin-bottom: 0.25rem; border-color: transparent; border-radius: 999px; padding-inline: 1.2rem; }
 [data-size="phone"][data-at="all"] .about-project { margin-bottom: 1rem; }
 [data-size="phone"][data-at="all"] .section { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.6rem; margin-bottom: 1.6rem; }
 [data-size="phone"][data-at="all"] .section > :is(h2, .plain, .group-name) { grid-column: 1 / -1; padding-inline: 0.2rem; margin: 0; font-size: 1rem; }

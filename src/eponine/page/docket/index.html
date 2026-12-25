@@ -34,6 +34,11 @@
 
 <section id="queue" class="queue" aria-label="Waiting for you">
   <input id="search" type="search" placeholder="Search" aria-label="Search questions and tasks" autocomplete="off" spellcheck="false">
+  <select id="order" class="ordering" aria-label="Order of the list">
+    <option value="urgent">What holds Claude up first</option>
+    <option value="newest">Newest first</option>
+    <option value="project">By project</option>
+  </select>
   <div id="about-project" class="about-project" hidden></div>
   <div id="sessions"></div>
   <div id="no-match" class="empty" hidden>
@@ -62,13 +67,6 @@
     <h2 class="page-title">Settings</h2>
     <h3>Look</h3>
     <div class="row"><button id="theme" class="quiet" type="button" title="Colours: follow this device, or always dark, or always light">Theme: auto</button></div>
-    <label class="check">Order of the list
-      <select id="order">
-        <option value="urgent">what holds Claude up first</option>
-        <option value="newest">newest first</option>
-        <option value="project">by project</option>
-      </select>
-    </label>
 
     <h3>Answering</h3>
     <label class="check"><input id="can-undo" type="checkbox"> Keep each answer for six seconds before it goes, so I can undo it</label>

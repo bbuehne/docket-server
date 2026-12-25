@@ -32,7 +32,7 @@ version running, and `formats`, which changes whenever a message does.
   and the open question side by side. On a phone it is one question at a time,
   on its project's colour, with the whole list a press away. The queue is in
   sections by what waiting costs, and Claude's own pick is marked among the
-  options with its reason. Theme, order, notifications, stored files, keys and
+  options with its reason. Theme, notifications, stored files, keys and
   signing out are under Settings. Nothing changes for sessions or other clients.
   Its two typefaces are served with it, under the SIL Open Font License.
 

@@ -135,8 +135,8 @@ only carries it.
 - **The queue** is in sections by what waiting costs: Claude has stopped,
   needs your review, holding some work up, from people, when you have a
   minute. Below those: answers on their way, what Claude chose for itself
-  (folded until opened), and what was set aside. **Settings** can order it by
-  newest or by project instead. A group always stays together.
+  (folded until opened), and what was set aside. The list above it can order it
+  by newest or by project instead. A group always stays together.
 - **What to show.** Everything, what has stopped Claude, questions, tasks, or
   what comes from people, each with how many wait; one project; and a search,
   which finds ids too. A project alone has an address, `/docket?project=...`,

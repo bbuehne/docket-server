@@ -54,7 +54,6 @@ def test_the_list_says_what_waiting_costs_until_told_otherwise(page, live: Live)
     expect(page.get_by_role('button', name='Everything')).to_contain_text('8')
     expect(page.locator('.project-chip', has_text='birch')).to_contain_text('3')
 
-    settings(page)
     order = page.get_by_label('Order of the list')
     order.select_option('newest')
     newest = ['Newest', 'Pair one', 'Pair two', 'Important', 'Middle', 'Stuck', 'Oldest', 'No time', 'Put off']
@@ -149,6 +148,8 @@ def test_everything_fits_a_small_phone(page, live: Live, tmp_path) -> None:  # n
     page.get_by_role('button', name='See all').click()
     page.locator('.item-row').first.wait_for()
     assert fits()
+    page.get_by_label('Order of the list').select_option('newest')
+    assert titles(page)[:2] == ['Long', 'Newest']
     page.screenshot(path=str(tmp_path / 'all.png'))
     settings(page)
     assert fits()
