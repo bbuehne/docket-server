@@ -9,6 +9,8 @@ import { keyOf, render, state, unsettled } from './state.js';
 // The server says something at least every 25 seconds. When nothing at all has
 // come for this long, the connection is dead, whatever the browser thinks.
 const SILENT = 60000;
+// One still being made is given this long, when there is reason to look.
+const SLOW = 5000;
 
 // A page left open while the server was updated goes on running the old one.
 // Every version's script has its own address, so the page the server gives now
@@ -75,11 +77,12 @@ export function fromReply(response) {
 // while away are not replayed.
 let heardAt = 0;          // when the stream last said anything
 let reconnect = () => {}; // drops the connection, or the wait for the next
+let isWaiting = false;    // between two connections
 
 // The network came back, or the page is looked at again: a connection that has
 // been silent since is not waited for.
 export function lookAgain() {
-  if (state.stream && (!state.live || Date.now() - heardAt > SILENT / 2)) reconnect();
+  if (state.stream && (isWaiting || Date.now() - heardAt > (state.live ? SILENT / 2 : SLOW))) reconnect();
 }
 
 export async function listen() {
@@ -147,10 +150,12 @@ export async function listen() {
       state.live = false;
       if (stop.signal.aborted) return;
       showLink('down', `Reconnecting in ${Math.round(wait / 1000)} s`);
+      isWaiting = true;
       await new Promise(resolve => {
         const waited = setTimeout(resolve, wait);
         reconnect = () => { clearTimeout(waited); resolve(); };
       });
+      isWaiting = false;
       wait = Math.min(wait * 2, 30000);
     }
   }

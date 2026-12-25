@@ -3,6 +3,7 @@ phone: moving through what waits, and an answer that can be undone."""
 
 import re
 
+import httpx2
 import pytest
 
 pytest.importorskip('playwright')
@@ -267,6 +268,30 @@ def test_each_shape_of_page_has_its_letters_from_this_server(page, live: Live) -
     page.locator('body[data-size="phone"]').wait_for()
     page.wait_for_function("() => [...document.fonts].some(one => one.family.includes('Bricolage') && one.status === 'loaded')")
     assert all(one.startswith(live.url) for one in asked), asked
+
+
+def test_looking_at_the_page_while_it_connects_does_not_start_that_over(page, live: Live) -> None:  # noqa: F811
+    queue(live, question())
+    connected: list[str] = []
+    page.on('request', lambda one: connected.append(one.url) if one.url.endswith('/v1/events') else None)
+    # As the browser says when a tab comes to the front, again and again while the page opens.
+    page.add_init_script("setInterval(() => document.dispatchEvent(new Event('visibilitychange')), 5)")
+    enter(page, live)
+    expect(page.locator('#link')).to_have_text('Live')
+    page.wait_for_timeout(1500)
+    expect(page.locator('#link')).to_have_text('Live')
+    assert len(connected) == 1
+
+
+def test_a_count_stays_in_one_piece_beside_a_long_name(page, live: Live) -> None:  # noqa: F811
+    with httpx2.Client(base_url=live.url, headers=live.as_session()) as http:
+        target = http.post('/v1/targets', json={'tool': 'cc-docket', 'session': 's9', 'name': 'long', 'cwd': 'c', 'machine': 'm',
+                                                'root': '/work/a-rather-long-name-of-a-project-toolkit'}).json()['target']
+        http.put(f'/v1/targets/{target}/items', json={'items': [question(f'q{n}', f'Question {n}?') for n in range(23)]}).raise_for_status()
+    enter(page, live)
+    count = page.locator('.project-chip .count')
+    expect(count).to_have_text('23')
+    assert count.evaluate('one => one.getClientRects().length === 1 && one.offsetHeight < 30')
 
 
 def test_a_phone_says_when_it_shows_only_some(page, live: Live) -> None:  # noqa: F811

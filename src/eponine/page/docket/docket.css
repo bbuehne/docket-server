@@ -68,7 +68,7 @@ button.soft { background: var(--soft); border-color: transparent; color: var(--t
 .view-name { min-width: 0; overflow-wrap: anywhere; }
 .project-chip .view-name { display: inline-flex; gap: 0.55rem; align-items: center; }
 .project-chip .view-name::before { content: ""; flex: none; width: 0.6rem; height: 0.6rem; border-radius: 2px; background: var(--pc); }
-.count { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+.count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .views h2 { margin: 0; padding: 0 0.75rem 0.4rem; font-size: 0.875rem; font-weight: 500; color: var(--muted); }
 .about-project { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; font-weight: 700; }
 
