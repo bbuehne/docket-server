@@ -17,6 +17,8 @@ version running, and `formats`, which changes whenever a message does.
 
 - A new session was offered the answers an owner had passed on also for questions
   decided long before. It now gets the decision only.
+- Signing out while a page was still loading could show the wrong reason, or
+  leave what arrived afterwards in the page. Both are gone.
 
 ## 0.5.0 (2026-12-24)
 

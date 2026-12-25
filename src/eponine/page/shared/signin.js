@@ -41,6 +41,7 @@ async function offerSignInMethods() {
 }
 
 export function signOut(why) {
+  session.ended += 1;
   session.key = null;
   session.signedIn = false;
   session.me = null;

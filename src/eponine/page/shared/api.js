@@ -9,6 +9,7 @@ export const session = {
   me: null,             // the signed-in person's name
   signing: null,        // { pair, fingerprint } once this device's signing key is registered
   signingReady: null,   // the registration under way, for what must wait for it
+  ended: 0,             // how many sign-ins have ended on this page
 };
 
 export class Refused extends Error {
@@ -54,7 +55,15 @@ function whatIsWrong(detail) {
   return `The server could not take that: ${part ? `${part}: ` : ''}${first.msg}.`;
 }
 
+// What was asked under a sign-in that has since ended is no longer anyone's
+// here: its answer isn't shown, and its refusal signs nobody out.
+function stillSignedIn(ended) {
+  if (session.ended !== ended || !connected()) throw new Error('Signed out before the server answered.');
+}
+
 export async function call(method, path, body, quiet) {
+  const { ended } = session;
+  stillSignedIn(ended);
   const how = credentialsOf();
   const answer = await reach(path, {
     method,
@@ -67,6 +76,7 @@ export async function call(method, path, body, quiet) {
     credentials: how.credentials,
     referrerPolicy: 'no-referrer',
   });
+  stillSignedIn(ended);
   if (answer.status === 401 && !quiet) {
     signedOutByServer();
     throw new Refused(401, 'unknown, revoked or expired key');
@@ -77,6 +87,7 @@ export async function call(method, path, body, quiet) {
   } catch {
     data = null;
   }
+  stillSignedIn(ended);
   if (!answer.ok) {
     const detail = data && data.detail;
     throw new Refused(answer.status, typeof detail === 'string' ? detail : whatIsWrong(detail) ?? `The server answered ${answer.status}.`);

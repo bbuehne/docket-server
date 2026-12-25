@@ -138,6 +138,41 @@ def test_forgetting_a_key_ends_this_browsers_notifications(page, live: Live, whe
     assert live.store.subscriptions_of(1) == [] and page.evaluate("localStorage.getItem('test.sub')") is None
 
 
+def on_the_keys_page(page, live: Live) -> None:  # noqa: F811
+    live.store.add_key(1, 'pasted', 'client', {'see', 'answer'}, 'dkc_pasted')
+    page.goto(live.url + '/docket/keys')
+    page.get_by_text('Use a key instead').click()
+    page.get_by_label('Client key').fill('dkc_pasted')
+    page.get_by_role('button', name='Connect').click()
+
+
+def test_forgetting_a_key_while_the_page_is_still_opening_says_so(page, live: Live) -> None:  # noqa: F811
+    """The key list waits for this device's signing key: asked for once the key
+    is gone, its refusal must not take the place of what the page said."""
+    held = []
+    page.route('**/v1/signing-key', held.append)
+    with page.expect_request('**/v1/signing-key'):
+        on_the_keys_page(page, live)
+    page.get_by_role('button', name='Forget key').click()
+    page.get_by_text('Forgotten.').wait_for()
+    held[0].continue_()
+    page.wait_for_timeout(700)
+    expect(page.locator('#signin-error')).to_have_text('Forgotten. Paste a key to connect again.')
+
+
+def test_what_arrives_after_the_key_is_forgotten_is_not_shown(page, live: Live) -> None:  # noqa: F811
+    held = []
+    page.route('**/v1/keys', held.append)
+    with page.expect_request('**/v1/keys'):
+        on_the_keys_page(page, live)
+    page.get_by_role('button', name='Forget key').click()
+    page.get_by_text('Forgotten.').wait_for()
+    held[0].continue_()
+    page.wait_for_timeout(700)
+    expect(page.locator('#key-list')).to_be_empty()
+    expect(page.locator('#signin-error')).to_have_text('Forgotten. Paste a key to connect again.')
+
+
 def test_what_is_being_written_under_a_stakeholder_question_stays(page, live: Live) -> None:  # noqa: F811
     dana, danas = person(live, 'dana')
     target = queue(live, question())
