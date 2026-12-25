@@ -49,11 +49,11 @@ class Server:
 @pytest.fixture
 def server(tmp_path: Path) -> Iterator[Server]:
     app = create_app(tmp_path / 's.sqlite3')
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        port = probe.getsockname()[1]
-    running = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='warning'))
-    thread = threading.Thread(target=running.run, daemon=True)
+    listener = socket.socket()  # Held until the server has it, so no other test is given its port.
+    listener.bind(('127.0.0.1', 0))
+    port = listener.getsockname()[1]
+    running = uvicorn.Server(uvicorn.Config(app, log_level='warning'))
+    thread = threading.Thread(target=running.run, args=([listener],), daemon=True)
     thread.start()
     while not running.started:
         time.sleep(0.02)

@@ -324,7 +324,7 @@ a.button.quiet { background: transparent; border-color: var(--edge); color: var(
 [data-size="phone"][data-at="one"] a { color: #fff; }
 [data-size="phone"][data-at="one"] a.button:not(.quiet) { color: #14181f; border-radius: 999px; }
 [data-size="phone"][data-at="one"] .came-up { animation: come-up 0.38s cubic-bezier(0.2, 0.8, 0.3, 1); }
-@keyframes come-up { from { opacity: 0.2; transform: translateX(2.9rem); } to { opacity: 1; transform: none; } }
+@keyframes come-up { from { opacity: 0.2; transform: translateY(1.75rem); } to { opacity: 1; transform: none; } }
 .narrowed { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; align-items: baseline; }
 [data-size="phone"] .next { margin-top: 1.25rem; }
 [data-size="phone"][data-at="one"] .toast { background: rgb(0 0 0 / 0.55); box-shadow: none; }

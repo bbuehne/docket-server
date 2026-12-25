@@ -7,6 +7,7 @@ import io
 import json
 import re
 import secrets
+import socket
 import threading
 import time
 import wave
@@ -28,7 +29,7 @@ from eponine.app import create_app as eponine_app  # noqa: E402
 from eponine.havresac import digest  # noqa: E402
 from eponine.havresac.app import create_app  # noqa: E402
 from eponine.havresac.config import parse  # noqa: E402
-from test_browser import free_port, settings, sign_in  # noqa: E402
+from test_browser import bound, settings, sign_in  # noqa: E402
 
 PASSWORD = 'correct horse battery'
 
@@ -58,9 +59,9 @@ class Both:
     pages: str = ''
 
 
-def run(app: Any, port: int) -> tuple[uvicorn.Server, threading.Thread]:
-    server = uvicorn.Server(uvicorn.Config(app, host='127.0.0.1', port=port, log_level='critical', timeout_graceful_shutdown=1))
-    thread = threading.Thread(target=server.run, daemon=True)
+def run(app: Any, listener: socket.socket) -> tuple[uvicorn.Server, threading.Thread]:
+    server = uvicorn.Server(uvicorn.Config(app, log_level='critical', timeout_graceful_shutdown=1))
+    thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
     thread.start()
     for _ in range(100):
         if server.started:
@@ -71,13 +72,14 @@ def run(app: Any, port: int) -> tuple[uvicorn.Server, threading.Thread]:
 
 @pytest.fixture
 def both(tmp_path: Path) -> Iterator[Both]:
-    ports = free_port(), free_port()
+    listeners = bound(), bound()
+    ports = [one.getsockname()[1] for one in listeners]
     url, files = (f'http://127.0.0.1:{port}' for port in ports)
     pages = f'http://localhost:{ports[1]}'   # The same service by another name.
     settings = parse(f'[server]\naddress = "{files}"\neponine = "{url}"\npages = "{pages}"\n[sizes]\nleave_free_gb = 0\n')
     server = eponine_app(tmp_path / 'e.sqlite3', files=Files(files, pages=pages))
     service = create_app(tmp_path / 'kept', settings)
-    running = [run(server, ports[0]), run(service, ports[1])]
+    running = [run(server, listeners[0]), run(service, listeners[1])]
     store = server.state.store
     barry = store.add_person('barry')
     store.set_password(barry, PASSWORD)

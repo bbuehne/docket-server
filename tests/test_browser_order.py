@@ -141,6 +141,10 @@ def test_everything_fits_a_small_phone(page, live: Live, tmp_path) -> None:  # n
     fits = lambda: page.evaluate('document.documentElement.scrollWidth') <= 320  # noqa: E731
     page.locator('.item').wait_for()
     assert fits()
+    # Nor in the first moment of a question coming up.
+    assert page.evaluate("""() => { const card = document.querySelector('.item'); card.classList.remove('came-up'); card.offsetWidth;
+        card.classList.add('came-up'); const [moving] = card.getAnimations(); moving.pause(); moving.currentTime = 0;
+        const wide = document.documentElement.scrollWidth; moving.finish(); return wide; }""") <= 320
     page.screenshot(path=str(tmp_path / 'one.png'))
     page.get_by_role('button', name='See all').click()
     page.locator('.item-row').first.wait_for()

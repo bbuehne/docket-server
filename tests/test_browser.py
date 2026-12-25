@@ -8,6 +8,7 @@ Skipped where Playwright isn't installed:
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import socket
@@ -36,17 +37,22 @@ PASSWORD = 'correct horse battery'
 @dataclass
 class Live:
     db: Path
-    port: int
+    listener: socket.socket
     session_key: str = ''
+
+    def __post_init__(self) -> None:
+        self.port: int = self.listener.getsockname()[1]
 
     def start(self) -> None:
         app = create_app(self.db)
         self.store: Store = app.state.store
         self.server = uvicorn.Server(uvicorn.Config(
-            app, host='127.0.0.1', port=self.port, log_level='critical',
+            app, log_level='critical',
             # As `eponine serve` does, so a page left open doesn't hold it up.
             timeout_graceful_shutdown=1))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
+        if self.listener.fileno() < 0:
+            self.listener = bound(self.port)  # Started again, at the same address.
+        self.thread = threading.Thread(target=self.server.run, args=([self.listener],), daemon=True)
         self.thread.start()
         for _ in range(100):
             if self.server.started:
@@ -65,15 +71,20 @@ class Live:
         return {'Authorization': f'Bearer {self.session_key}'}
 
 
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
+def bound(port: int = 0) -> socket.socket:
+    """A port of one's own, held until the server takes it over: tests running
+    side by side could otherwise be given the same one."""
+    listener = socket.socket()
+    if os.name == 'posix':
+        # There, a port just let go can't be taken again at once without it.
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(('127.0.0.1', port))
+    return listener
 
 
 @pytest.fixture
 def live(tmp_path: Path) -> Iterator[Live]:
-    server = Live(tmp_path / 'docket.sqlite3', free_port())
+    server = Live(tmp_path / 'docket.sqlite3', bound())
     server.start()
     barry = server.store.add_person('barry')
     server.store.set_password(barry, PASSWORD)
