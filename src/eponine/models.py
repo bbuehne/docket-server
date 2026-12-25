@@ -748,6 +748,9 @@ class Connected(Strict):
     devicesAt: float | None = None
     #: The project's stakeholder decisions so far (the latest 50), oldest first.
     decisions: list[Decision] = Field(default_factory=list)
+    #: How many of the project's stakeholder questions wait for their owner to
+    #: send them. Always there; when missing, the server is older than this.
+    drafts: int = 0
 
 
 class Target(Strict):
@@ -885,6 +888,9 @@ class Responses(Strict):
     #: (POST .../left/seen). Until a session says it has one, it stays
     #: waiting for the session it was for, too.
     left: list[LeftVote] = Field(default_factory=list)
+    #: As in Connected, now. With `?drafts=` the number the session knows, a
+    #: read answers at once if it is another; a waiting one ends when it changes.
+    drafts: int = 0
 
 
 class Device(Strict):

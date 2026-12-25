@@ -17,6 +17,8 @@ version running, and `formats`, which changes whenever a message does.
 - A vote on a question whose session has ended goes to the next session of the
   same project on the same computer.
 - A response carries the title of what it answers.
+- A session is told how many stakeholder questions of its project wait for their
+  owner to send them (`drafts`).
 
 - A draft of a stakeholder question says who it would go to, or that its project
   has no stakeholders yet, and one can be added right there.

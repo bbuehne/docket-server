@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "4bf2177cf851fa47"
+export declare const FORMATS: "41f35c92c420d18e"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -82,6 +82,7 @@ export interface Connected {
   person?: string | null
   devicesAt?: number | null
   decisions?: Array<Decision>
+  drafts?: number
 }
 
 /**
@@ -743,6 +744,7 @@ export interface Responses {
   decisions?: Array<Decision>
   passedOn?: Array<PassedOn>
   left?: Array<LeftVote>
+  drafts?: number
 }
 
 export interface Revision {

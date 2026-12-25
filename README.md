@@ -339,7 +339,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | --- | --- | --- |
 | Target | `POST /v1/targets` | Connect: tool, session, name, folders, machine, and `project`: the project root by the rule CC-Docket and its clients share, which per-project retention follows. With `service: {name}` the tool registers what it is called to people, which titles notifications about its items. Answers the target's id. |
 | Target | `PUT /v1/targets/{id}/items` | The whole queue. An item's revision counts up when its title, kind or `content` changes. |
-| Target | `GET /v1/targets/{id}/responses?wait=60` | Responses waiting for it, held open until one arrives, and `devicesAt`: when the devices that may answer it last changed. |
+| Target | `GET /v1/targets/{id}/responses?wait=60` | Responses waiting for it, held open until one arrives, `devicesAt`: when the devices that may answer it last changed, and `drafts`: how many of the project's stakeholder questions its owner hasn't sent yet (also in the reply to connecting). With `&drafts=N`, the number the session knows, it answers at once when that has changed. |
 | Target | `POST /v1/targets/{id}/responses/{rid}/outcome` | Accepted, or rejected with a reason; or `waiting: trust`: the session holds it until its person trusts the device that signed it. A held response stays open, is offered again when the session reconnects, and can be withdrawn. |
 | Target | `POST /v1/targets/{id}/decisions/seen` | The session has these stakeholder decisions (`ids`). Until it says so, each is offered again after two minutes, so a dropped connection can't lose one; go by its id. |
 | Target | `POST /v1/targets/{id}/end` | The session ended. |

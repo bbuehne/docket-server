@@ -123,6 +123,7 @@ def add(app: FastAPI, server: Server) -> None:
                 and person_id in store.stakeholders_of(row['owner_id'], row['machine'], row['root']))
 
     def wake_sessions(row: Any) -> None:
+        """The project's sessions: for a decision, words passed on, or another number of drafts."""
         server.wake_project(row['owner_id'], row['machine'], row['root'])
 
     def address_for(owner_id: int, request: Request) -> str:
@@ -190,6 +191,7 @@ def add(app: FastAPI, server: Server) -> None:
             send_out(row, background, request)
         else:
             tell(background, key.person_id, row, body.title, 'stakeholder-draft')
+            wake_sessions(row)
         stakeholder_changed(row)
         return question_view(row, key.person_id)
 
@@ -218,6 +220,7 @@ def add(app: FastAPI, server: Server) -> None:
         row = store.stakeholder_question(question_id)
         send_out(row, background, request)
         stakeholder_changed(row)
+        wake_sessions(row)
         return question_view(row, key.person_id)
 
     @app.post('/v1/stakeholder-questions/{question_id}/withdraw', response_model=StakeholderQuestion)
@@ -225,6 +228,8 @@ def add(app: FastAPI, server: Server) -> None:
         row = owned_question(question_id, key)
         if not store.withdraw_stakeholder_question(question_id, key.person_id):
             raise HTTPException(409, f'this question is {row["state"]}: it can no longer be withdrawn')
+        if row['state'] == 'draft':
+            wake_sessions(row)
         row = store.stakeholder_question(question_id)
         stakeholder_changed(row)
         return question_view(row, key.person_id)

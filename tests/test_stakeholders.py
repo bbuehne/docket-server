@@ -5,7 +5,10 @@ else of the project, and their words never reach a session on their own."""
 
 from __future__ import annotations
 
-from test_server import World, poll, question, send_queue, world  # noqa: F401
+import asyncio
+
+import httpx2
+from test_server import World, poll, question, run_coroutine, send_queue, world  # noqa: F401
 
 ROOT = 'C:\\work\\bookshelf'
 
@@ -158,6 +161,51 @@ def test_without_stakeholders_a_question_waits_as_a_draft(world: World) -> None:
     assert refused.status_code == 409 and 'no stakeholders' in refused.json()['detail']
     withdrawn = world.http.post(f"/v1/stakeholder-questions/{draft['id']}/withdraw", headers=world.as_('phone'))
     assert withdrawn.json()['state'] == 'withdrawn'
+
+
+def drafts(world: World, target: str, **params) -> int:  # noqa: F811
+    return world.http.get(f'/v1/targets/{target}/responses', params={'wait': 0, **params},
+                          headers=world.as_('session')).json()['drafts']
+
+
+def test_a_session_knows_how_many_of_its_projects_questions_wait_to_be_sent(world: World) -> None:  # noqa: F811
+    first = connect(world)
+    assert first['drafts'] == 0 == drafts(world, first['target'])
+    make_stakeholder(world)
+    one, two = (propose(world, first['target']).json()['id'] for _ in range(2))
+    second = connect(world, 's2')
+    assert second['drafts'] == 2, 'another session of the project counts them too'
+    elsewhere = world.http.post('/v1/targets', headers=world.as_('session'), json={
+        'tool': 'cc-docket', 'session': 's3', 'name': 'x', 'cwd': 'D:\\x', 'root': 'D:\\x', 'machine': 'DESKTOP-1'})
+    assert elsewhere.json()['drafts'] == 0
+    for question_id, what, left in ((one, 'send', 1), (two, 'withdraw', 0)):
+        world.http.post(f'/v1/stakeholder-questions/{question_id}/{what}', headers=world.as_('phone'), json={}).raise_for_status()
+        assert drafts(world, first['target']) == drafts(world, second['target']) == left
+
+
+def test_a_waiting_read_ends_when_the_number_of_drafts_changes(world: World) -> None:  # noqa: F811
+    target, other = connect(world)['target'], connect(world, 's2')['target']
+    make_stakeholder(world)
+
+    async def scenario() -> None:
+        transport = httpx2.ASGITransport(app=world.http.app)
+        async with httpx2.AsyncClient(transport=transport, base_url='http://test', headers=world.as_('session')) as http:
+            async def told_after(known: int, change) -> int:
+                waiting = asyncio.create_task(http.get(f'/v1/targets/{other}/responses', params={'wait': 20, 'drafts': known}))
+                await asyncio.sleep(0.2)
+                assert not waiting.done()
+                (await change()).raise_for_status()
+                return (await asyncio.wait_for(waiting, timeout=2)).json()['drafts']
+
+            assert await told_after(0, lambda: http.post(f'/v1/targets/{target}/stakeholder-questions', json={'title': 'A?'})) == 1
+            # It changed between two reads: the next doesn't wait.
+            late = await asyncio.wait_for(http.get(f'/v1/targets/{other}/responses', params={'wait': 20, 'drafts': 0}), timeout=2)
+            assert late.json()['drafts'] == 1
+            question_id = listed(world, 'phone')[0]['id']
+            assert await told_after(1, lambda: http.post(f'/v1/stakeholder-questions/{question_id}/withdraw',
+                                                         headers=world.as_('phone'))) == 0
+
+    run_coroutine(scenario())
 
 
 def test_a_removed_stakeholder_no_longer_sees_or_answers(world: World) -> None:  # noqa: F811

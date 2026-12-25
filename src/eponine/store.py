@@ -911,6 +911,12 @@ class Store:
             ' ORDER BY decided_at DESC', (owner_id, machine)) if same_project(row['root'], root)]
         return list(reversed(rows[:limit]))
 
+    def drafts_of(self, target: sqlite3.Row) -> int:
+        """How many questions of this session's project wait to be sent."""
+        return sum(same_project(row['root'], project_of(target)) for row in self._all(
+            "SELECT root FROM stakeholder_questions WHERE owner_id = ? AND machine = ? AND state = 'draft'",
+            (target['person_id'], target['machine'])))
+
     def take_decisions(self, target: sqlite3.Row, reoffer_after: float) -> list[sqlite3.Row]:
         """The project's decisions this session hasn't said it has, except any
         offered so lately that its word may still be on the way. A reply can
