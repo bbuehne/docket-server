@@ -13,8 +13,8 @@ that turned out harmful would be on an address where nobody is signed in. And
 files are large: they get their own disk space, limits and clean-up.
 
 **Working now:** a tool attaches files to a question or task, and the person it is for
-sees them there. **Not yet:** a page to compare files and vote on them, links to share
-with people who have no sign-in, and uploads from other people.
+sees them there, votes and comments on them. So do a project's stakeholders. **Not
+yet:** links to share with people who have no sign-in, and uploads from other people.
 
 ## Setting it up
 
