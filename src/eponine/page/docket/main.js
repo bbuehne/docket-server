@@ -82,6 +82,7 @@ function controls() {
   $('hide-moved').addEventListener('change', event => { state.view.hideMoved = event.target.checked; saveView(); render(); });
   $('hide-deferred').addEventListener('change', event => { state.view.hideDeferred = event.target.checked; saveView(); render(); });
   $('open-all').addEventListener('change', event => { state.view.openAll = event.target.checked; saveView(); render(); });
+  $('reload').addEventListener('click', () => location.reload());
   $('clear-moved').addEventListener('click', () => clearMovedOn());
   $('more-filters').addEventListener('click', () => {
     $('more').hidden = !$('more').hidden;

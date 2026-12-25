@@ -25,6 +25,7 @@ pytest.importorskip('playwright')
 import uvicorn  # noqa: E402
 from playwright.sync_api import expect  # noqa: E402
 
+from eponine.api.pages import page_bytes, page_files  # noqa: E402
 from eponine.app import create_app  # noqa: E402
 from eponine.signing import asked_digest, verifies  # noqa: E402
 from eponine.store import Store  # noqa: E402
@@ -464,6 +465,35 @@ def test_a_server_that_goes_away_and_comes_back(page, live: Live) -> None:
     page.get_by_text('You: Spaces').wait_for()
     [given] = take(live, target)
     assert given['body']['choices'] == ['Spaces'], 'sent once'
+
+
+def test_a_page_left_open_over_an_update_says_so(page, live: Live) -> None:
+    queue(live, question())
+    sign_in(page, live)
+    expect(page.locator('#link')).to_have_text('Live')
+    live.stop()
+    live.start()
+    page.get_by_text('Reconnecting').wait_for()
+    expect(page.locator('#link')).to_have_text('Live', timeout=15000)
+    page.wait_for_timeout(500)
+    expect(page.locator('#outdated')).to_be_hidden()  # the same version, back again
+
+    files, name = page_files(), 'shared/dom.js'
+    before = files[name]
+    try:
+        live.stop()
+        files[name] = before + b'// newer\n'
+        page_bytes.cache_clear()
+        live.start()
+        expect(page.locator('#outdated')).to_be_visible(timeout=15000)
+        page.get_by_role('button', name='Reload').click()
+        page.locator('.item-row').wait_for()
+        expect(page.locator('#link')).to_have_text('Live')
+        page.wait_for_timeout(500)
+        expect(page.locator('#outdated')).to_be_hidden()
+    finally:
+        files[name] = before
+        page_bytes.cache_clear()
 
 
 def test_a_link_to_an_item_opens_it_past_the_filters(page, live: Live) -> None:

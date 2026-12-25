@@ -1,6 +1,7 @@
 // What the server has, read once and then kept up as it changes.
 
 import { call, connected, credentialsOf, signedOutByServer } from '../shared/api.js';
+import { $ } from '../shared/dom.js';
 import { showLink } from '../shared/header.js';
 import { loadStakeholder } from './stakeholders.js';
 import { keyOf, render, state, unsettled } from './state.js';
@@ -8,6 +9,20 @@ import { keyOf, render, state, unsettled } from './state.js';
 // The server says something at least every 25 seconds. When nothing at all has
 // come for this long, the connection is dead, whatever the browser thinks.
 const SILENT = 60000;
+
+// A page left open while the server was updated goes on running the old one.
+// Every version's script has its own address, so the page the server gives now
+// tells. Only said, never done: a reload would lose what is being written.
+async function lookForNewer() {
+  const mine = new URL(document.querySelector('script[type="module"]').src);
+  try {
+    const answer = await fetch('/docket', { cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer' });
+    const [, now] = /<script type="module" src="([^"]+)"/.exec(await answer.text()) || [];
+    if (answer.ok && now) $('outdated').hidden = now === mine.pathname + mine.search;
+  } catch {
+    // Looked for again at the next connection.
+  }
+}
 
 export async function loadAll() {
   const [listed, held] = await Promise.all([call('GET', '/v1/targets'), call('GET', '/v1/review'), loadStakeholder(false)]);
@@ -118,6 +133,7 @@ export async function listen() {
             await Promise.race([loadAll(), dropped]);
             state.live = true;
             showLink('live', 'Live');
+            lookForNewer();
           } else if (event.name) {
             await Promise.race([handle(event.name, event.data), dropped]);
           }

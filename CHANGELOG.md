@@ -26,6 +26,8 @@ version running, and `formats`, which changes whenever a message does.
 
 ### Fixed
 
+- A page left open while the server was updated went on as the old version
+  without a word. From this version on it says so, with a button to reload.
 - Forgetting a key just as the page opened could leave this browser's
   notifications on the server's list.
 - On a narrow screen the bar's "Live" and the person's name no longer overlap.
