@@ -14,8 +14,10 @@ carries a nonce, so a session can refuse the same signed answer twice.
 
 It may also carry `asked`: a digest of the question as the device showed it
 (`asked_digest`). The session compares that with its own question, so a server
-that showed the person other words is found out. The files under `schema/`
-hold worked examples of both, for clients in other languages.
+that showed the person other words is found out. And it may carry `origin`:
+an id the session made for itself, so an answer signed for one session is no
+answer to another, whatever id the server gave it. The files under `schema/`
+hold worked examples of all three, for clients in other languages.
 """
 
 from __future__ import annotations
@@ -96,6 +98,8 @@ def signed_text(target: str, item: str, fields: dict[str, Any]) -> str:
     if fields.get('asked') is not None:
         # Only when there is one: a device that doesn't send it signs as before.
         material['asked'] = fields['asked']
+    if fields.get('origin') is not None:
+        material['origin'] = fields['origin']
     return json.dumps(material, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
 
 

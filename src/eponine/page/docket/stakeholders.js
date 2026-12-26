@@ -218,6 +218,9 @@ const drawOwnFiles = question => drawAdding(question, upload => button(question,
   'aria-label': `Remove ${asText(upload.name)}`, onclick: () => window.confirm(`Remove ${asText(upload.name)}? It is deleted at once.`)
     && stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/uploads/${upload.id}/remove`) }), () => loadStakeholder(true));
 
+// Of someone who changed their answer since, the tick is gone: it was for the other one.
+const tickedAnswersOf = question => ((state.stakeholderDrafts.get(question.id) || {}).said || [])
+  .filter(id => question.answers.some(one => one.id === id));
 const tickedOf = question => ((state.stakeholderDrafts.get(question.id) || {}).ticks || [])
   .filter(id => question.uploads.some(one => one.id === id));
 
@@ -248,14 +251,18 @@ function drawOwnQuestion(question) {
   }
   const own = box(question, 'own', '', 'textarea', 'Your decision, in your own words');
   const note = box(question, 'note', '', 'input', 'A note to go with what you pass on (optional)');
-  const passOn = (name, words, answers) => button(question, name, { class: 'quiet', text: words, onclick: () =>
-    stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/pass-on`, { answers: answers.map(one => one.id), note: note.value }) });
-  const pickFiles = button(question, 'pass/files', { class: 'quiet', text: 'Pass the ticked files on to Claude', disabled: !tickedOf(question).length,
-    onclick: () => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/pass-on`, { files: tickedOf(question), note: note.value }) });
-  const tick = (id, isOn) => {
-    write(question, 'ticks', [...tickedOf(question).filter(one => one !== id), ...(isOn ? [id] : [])]);
-    pickFiles.disabled = !tickedOf(question).length;
+  // Answers and files are ticked, and go together, with the note, in one press.
+  const isNoneTicked = () => !tickedAnswersOf(question).length && !tickedOf(question).length;
+  const passOn = button(question, 'pass', { class: 'quiet', text: 'Pass what you ticked on to Claude',
+    onclick: () => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/pass-on`,
+      { answers: tickedAnswersOf(question), files: tickedOf(question), note: note.value }) });
+  passOn.disabled ||= isNoneTicked();
+  const ticking = (part, ticked) => (id, isOn) => {
+    write(question, part, [...ticked(question).filter(one => one !== id), ...(isOn ? [id] : [])]);
+    passOn.disabled = state.stakeholderBusy.has(question.id) || isNoneTicked();
   };
+  const tick = ticking('ticks', tickedOf);
+  const tickAnswer = ticking('said', tickedAnswersOf);
   const isVote = Boolean(question.files) && Boolean(voteOf(asItem(question)));
   const seen = question.opened.map(one => one.person);
   const unseen = question.to.filter(name => !seen.includes(name) && !question.answers.some(one => one.person === name));
@@ -272,7 +279,9 @@ function drawOwnQuestion(question) {
           answer.passedOnAt ? el('p', { class: 'muted' }, ['Passed on to Claude ', agoNode(answer.passedOnAt)]) : null,
         ]),
         el('div', { class: 'row' }, [
-        passOn(`pass/${answer.id}`, answer.passedOnAt ? 'Pass on again' : 'Pass on to Claude', [answer]),
+        el('label', { class: 'passing' }, [el('input', { type: 'checkbox', checked: tickedAnswersOf(question).includes(answer.id),
+          'aria-label': `Pass on what ${answer.person} said`, 'data-focus': `${sq(question)}/pass/${answer.id}`,
+          onchange: event => tickAnswer(answer.id, event.target.checked) }), answer.passedOnAt ? 'Pass on again' : 'Pass on']),
         button(question, `accept/${answer.id}`, { class: 'quiet', text: 'Accept this and close',
           onclick: () => stakeholderCall(question, `/v1/stakeholder-questions/${question.id}/decide`, { answer: answer.id }) }),
         ]),
@@ -281,9 +290,7 @@ function drawOwnQuestion(question) {
     ...drawSenders(question),
     drawSentIn(question, tickedOf(question), tick),
     question.answers.length || question.uploads.length ? el('label', { class: 'field' }, ['A note to go with what you pass on (optional)', note]) : null,
-    question.answers.length > 1 || question.uploads.length ? el('div', { class: 'row' }, [
-      question.answers.length > 1 ? passOn('pass/all', 'Pass all answers on to Claude', question.answers) : null,
-      question.uploads.length ? pickFiles : null]) : null,
+    question.answers.length || question.uploads.length ? el('div', { class: 'row' }, passOn) : null,
     el('label', { class: 'field' }, ['Or decide in your own words', own]),
     el('div', { class: 'row' }, [
       isVote && question.answers.length ? button(question, 'tally', { class: 'quiet', text: 'Write down the votes as they stand',

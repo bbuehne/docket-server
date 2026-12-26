@@ -113,7 +113,8 @@ def test_a_vote_from_draft_to_closed(shown: Shown, tmp_path: Any) -> None:
     expect(file_of(all_of_it, 'Teal').locator('.gathered')).to_have_text('1 chose thisdana')
     expect(file_of(all_of_it, 'Rust').locator('.gathered')).to_have_text('0 chose thisdana: Too orange')
     all_of_it.get_by_label('A note to go with what you pass on').fill('Dana is right')
-    all_of_it.locator('.answers li', has_text='dana').get_by_role('button', name='Pass on to Claude').click()
+    all_of_it.get_by_label('Pass on what dana said').check()
+    all_of_it.get_by_role('button', name='Pass what you ticked on to Claude').click()
     all_of_it.get_by_text('Passed on to Claude').wait_for()
     all_of_it.screenshot(path=str(tmp_path / 'gathered.png'), full_page=True)
     [passed] = shown.told()['passedOn']

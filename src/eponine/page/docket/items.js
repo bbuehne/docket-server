@@ -27,7 +27,7 @@ function confirmCorrection(item) {
 // The server takes a choice of one line, at most this long.
 const CHOICE_MAX = 300;
 
-function canSend(target, item, choices) {
+export function canSend(target, item, choices) {
   if (!choices.some(one => [...one].length > CHOICE_MAX || /[\u0000-\u001f\u007f]/.test(one))) return true;
   state.errors.set(keyOf(target.id, item.id),
     `That option can't be sent as a choice: it has more than one line, or more than ${CHOICE_MAX} characters. Write which one you mean instead.`);
@@ -77,7 +77,7 @@ const STATE_WORDS = {
   review: ['Held for your review.', 'warn'],
 };
 
-function responseNote(response) {
+export function responseNote(response) {
   if (!response) return null;
   const words = response.waiting === 'trust'
     ? [`Waiting for you to trust this device in Claude Code${response.signature
@@ -89,6 +89,20 @@ function responseNote(response) {
     : `${asText(response.person)} (${asText(response.client)})`;
   const reason = response.state === 'review' && response.reason ? ` ${asText(response.reason)}` : '';
   return el('p', { class: `note ${words[1]}` }, `${from}: ${said(response)}. ${words[0]}${reason}`);
+}
+
+// The session has it and holds it: trusting the device there applies it, or
+// it can be taken back here.
+export function withdrawal(waiting, focus) {
+  if (waiting.waiting !== 'trust') return [];
+  const error = state.errors.get(`review/${waiting.id}`);
+  return [
+    el('div', { class: 'row' }, [
+      el('button', { type: 'button', class: 'quiet', disabled: state.busy.has(`review/${waiting.id}`), text: 'Withdraw this answer', 'data-focus': focus,
+        onclick: () => resolve(waiting, 'dismiss') }),
+    ]),
+    error ? el('p', { class: 'note bad', role: 'alert', text: error }) : null,
+  ];
 }
 
 // What its waiting costs, in a sentence.
@@ -171,16 +185,7 @@ export function drawItem(target, item) {
     if (waiting.state === 'review') {
       parts.push(el('p', { class: 'muted', text: 'Send it or dismiss it under "Needs your review" before answering again.' }));
     }
-    if (waiting.waiting === 'trust') {
-      // The session has it and holds it: trusting the device there applies
-      // it, or it can be taken back here.
-      parts.push(el('div', { class: 'row' }, [
-        el('button', { type: 'button', class: 'quiet', disabled: state.busy.has(`review/${waiting.id}`), text: 'Withdraw this answer', 'data-focus': named('withdraw'),
-          onclick: () => resolve(waiting, 'dismiss') }),
-      ]));
-      const error = state.errors.get(`review/${waiting.id}`);
-      if (error) parts.push(el('p', { class: 'note bad', role: 'alert', text: error }));
-    }
+    parts.push(...withdrawal(waiting, named('withdraw')));
     return article(parts);
   }
   if (target.access === 'see') {
@@ -276,12 +281,14 @@ export function drawItem(target, item) {
 
   const also = (name, words, action, extra) => el('button', { type: 'button', class: 'soft', disabled: busy, 'data-focus': named(name), text: words,
     onclick: event => { if (!isStray(event)) give(target, item, action, extra); } });
+  const canDismiss = !assumed && item.kind === 'question' && !target.endedAt && (target.actions || []).includes('decline');
   const canSetAside = !assumed && (item.kind === 'question' || item.kind === 'task');
   parts.push(el('footer', { class: 'also' }, [
     assumed ? also('keep', 'Keep what Claude chose', 'keep', {}) : null,
     meta.group ? also('group', 'Send what I have', 'send', { group: asText(meta.group) }) : null,
     also('discuss', 'Talk it over in Claude Code', 'discuss', assumed ? { asCorrection: true } : {}),
     canSetAside ? also('defer', deferred ? 'Bring back' : 'Set aside', 'defer', { isDeferred: !deferred }) : null,
+    canDismiss ? also('decline', 'Dismiss', 'decline', {}) : null,
     state.usesKeys && !isAlone ? el('span', { class: 'keys-hint', text: item.kind === 'question' && !form && !isElsewhere ? 'Numbers answer, J and K move' : 'J and K move' }) : null,
   ]));
   if (meta.group) {

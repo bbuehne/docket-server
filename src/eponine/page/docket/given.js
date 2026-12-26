@@ -32,6 +32,8 @@ export function said(response) {
       return 'Send what I have';
     case 'keep':
       return 'Keep what Claude chose';
+    case 'decline':
+      return 'Dismissed, without an answer';
     default: {
       const picked = (body.choices || []).map(asText).join(', ');
       return [picked, words].filter(Boolean).join(' — ');
@@ -53,6 +55,9 @@ export function draftOf(key, item) {
   return draft;
 }
 
+// What a person writes goes with these, and is let go once they are sent.
+const hasWords = action => action === 'answer' || action === 'finish' || action === 'change';
+
 async function prepare(target, item, action, extra) {
   const draft = state.drafts.get(keyOf(target.id, item.id));
   const text = draft ? draft.text : '';
@@ -73,7 +78,7 @@ async function post(one, isLeaving = false) {
       one.body, false, isLeaving);
     render();
     fromReply(await sending);
-    if (action === 'answer' || action === 'finish') {
+    if (hasWords(action)) {
       // What was written while it was on its way was not sent: it stays.
       if (draft && draft.text !== one.text) draft.picks = [];
       else state.drafts.delete(key);
@@ -221,7 +226,7 @@ export const isStray = event => event.detail > 1 || performance.now() - state.ca
 function keep(one) {
   try {
     if (!one) localStorage.removeItem(UNSENT_STORE);
-    else if (one.action === 'answer' || one.action === 'finish') {
+    else if (hasWords(one.action)) {
       localStorage.setItem(UNSENT_STORE, JSON.stringify({ who: one.who, key: one.key, revision: one.revision, said: said(one), text: one.text }));
     }
   } catch {
@@ -240,7 +245,8 @@ export function recallUnsent() {
   if (!kept || state.held || kept.who !== session.me) return;
   keep(null);
   const [target, id] = kept.key.split('/');
-  const item = ((state.targets.get(target) || {}).items || []).find(one => one.id === id);
+  const { items = [], decided = [] } = state.targets.get(target) || {};
+  const item = [...items, ...decided].find(one => one.id === id);
   if (!item || item.revision !== kept.revision || unsettled(state.latest.get(kept.key))) return;
   draftOf(kept.key, item).text ||= kept.text;
   refuse(kept.key, new Error(`Your answer, "${kept.said}", may not have been sent: the page closed first. Give it again.`));

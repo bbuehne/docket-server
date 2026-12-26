@@ -5,7 +5,7 @@
 export declare const API: 1
 /** The fingerprint of these formats. The server reports its own at GET /v1/health: when the two differ,
  *  this copy is behind (or ahead of) the server, and should be copied again. */
-export declare const FORMATS: "41f35c92c420d18e"
+export declare const FORMATS: "ea8fc7802208fc71"
 
 /**
  * A native app's device token from Apple, as hex; `environment` is
@@ -70,6 +70,15 @@ export interface ConnectIn {
    */
   project?: string | null
   service?: ServiceIn | null
+  /**
+   * @maxItems 20
+   * @each.minLength 1
+   * @each.maxLength 40
+   * @each.pattern ^[A-Za-z0-9._:-]+$
+   */
+  actions?: Array<string>
+  /** @pattern ^[A-Za-z0-9_-]{22,64}$ */
+  origin?: string | null
 }
 
 /**
@@ -83,6 +92,58 @@ export interface Connected {
   devicesAt?: number | null
   decisions?: Array<Decision>
   drafts?: number
+}
+
+/**
+ * A decision that can still be changed, as the server keeps it until its
+ * session ends: what the target sent, its revision, whose it was, and as
+ * `response` the newest response to it not yet settled, as an item has. The
+ * owner sees them all, anyone else only their own.
+ */
+export interface Decided {
+  id: string
+  kind: string
+  title: string
+  content: { [key: string]: unknown }
+  decidedAt: number
+  revision: number
+  person: string | null
+  response?: Response | null
+}
+
+/**
+ * Something its person has decided, which they can still change. `content`
+ * is what they'd need to see again, and holds the decision itself: `how`
+ * (`answered` or `dismissed`) and `answer` (`{choices, text}`, left out when
+ * dismissed). When it, the title or the kind changes, the revision counts up.
+ */
+export interface DecidedIn {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  id: string
+  /**
+   * @minLength 1
+   * @maxLength 40
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  kind: string
+  /**
+   * @minLength 1
+   * @maxLength 500
+   * @pattern ^[^\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]*$
+   */
+  title: string
+  content?: { [key: string]: JsonValue }
+  decidedAt: number
+  /**
+   * @minLength 1
+   * @maxLength 64
+   * @pattern ^[A-Za-z0-9._:-]+$
+   */
+  fromResponse?: string | null
 }
 
 /**
@@ -235,6 +296,7 @@ export interface Health {
   api: number
   version: string
   formats: string
+  takes?: Array<string>
 }
 
 export interface Hello {
@@ -630,15 +692,19 @@ export interface PushUnsubscribeIn {
 export interface QueueChanged {
   target: string
   items: Array<Item>
+  decided?: Array<Decided>
 }
 
 export interface QueueIn {
   /** @maxItems 500 */
   items: Array<ItemIn>
+  /** @maxItems 30 */
+  decided?: Array<DecidedIn>
 }
 
 export interface QueueTaken {
   items: Array<Revision>
+  decided?: Array<Revision>
 }
 
 /**
@@ -654,6 +720,8 @@ export interface ResolveIn {
   nonce?: string | null
   /** @pattern ^[0-9a-f]{64}$ */
   asked?: string | null
+  /** @pattern ^[A-Za-z0-9_-]{22,64}$ */
+  origin?: string | null
   signature?: Signature | null
 }
 
@@ -662,7 +730,7 @@ export interface ResolveIn {
  * saw; `asCorrection` says they know Claude moved on and send it anyway.
  */
 export interface RespondIn {
-  action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep"
+  action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep" | "change" | "decline"
   itemRevision: number
   /**
    * @minLength 1
@@ -694,6 +762,8 @@ export interface RespondIn {
   nonce?: string | null
   /** @pattern ^[0-9a-f]{64}$ */
   asked?: string | null
+  /** @pattern ^[A-Za-z0-9_-]{22,64}$ */
+  origin?: string | null
   signature?: Signature | null
 }
 
@@ -709,7 +779,7 @@ export interface Response {
   title?: string | null
   itemRevision: number
   client: string
-  action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep" | "followup"
+  action: "answer" | "finish" | "defer" | "discuss" | "send" | "keep" | "change" | "decline" | "followup"
   body: ResponseBody
   asCorrection: boolean
   sentAt: number | null
@@ -1145,6 +1215,8 @@ export interface Target {
   owner?: string | null
   access?: "owner" | "see" | "answer"
   muted?: boolean | null
+  actions?: Array<string>
+  origin?: string | null
 }
 
 export interface TargetWithItems {
@@ -1162,7 +1234,10 @@ export interface TargetWithItems {
   owner?: string | null
   access?: "owner" | "see" | "answer"
   muted?: boolean | null
+  actions?: Array<string>
+  origin?: string | null
   items: Array<Item>
+  decided?: Array<Decided>
 }
 
 export interface Targets {

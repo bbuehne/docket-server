@@ -235,6 +235,7 @@ a.button.quiet { background: transparent; border-color: var(--edge); color: var(
 .stakeholder-q .answers, .stakeholder-q ul.options { display: block; margin: 0.5rem 0 1rem; padding-left: 1.2rem; }
 .stakeholder-q .answers { list-style: none; padding: 0; }
 .stakeholder-q .answers li { margin: 0 0 1rem; }
+.answers .passing { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
 .stakeholder-q .answers .said { font-size: 1.125rem; }
 .stakeholder-q button.option { display: block; width: auto; min-height: 2.75rem; padding: 0.5rem 1.1rem; font-weight: 600; }
 .said { white-space: pre-line; overflow-wrap: anywhere; }
@@ -353,7 +354,7 @@ a.button.quiet { background: transparent; border-color: var(--edge); color: var(
 [data-size="phone"][data-at="all"] .item-row { justify-content: space-between; gap: 0.6rem; min-height: 7rem; padding: 1.1rem 1.25rem; border-radius: 22px; background: var(--ground); }
 [data-size="phone"][data-at="all"] .row-title { font-size: 1.25rem; line-height: 1.18; font-weight: 700; }
 [data-size="phone"][data-at="all"] .row-from .where-from::before { content: none; }
-[data-size="phone"][data-at="all"] :is(.is-sent, .is-chosen, .is-aside, .is-see, .is-decided, .is-ended) .item-row { min-height: 0; }
+[data-size="phone"][data-at="all"] :is(.is-sent, .is-chosen, .is-aside, .is-see, .is-changeable, .is-decided, .is-ended) .item-row { min-height: 0; }
 
 @media (max-width: 40rem) {
   .title, .page-title, .nothing h2 { font-size: 2.05rem; }

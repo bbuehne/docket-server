@@ -35,7 +35,7 @@ export async function loadAll() {
   // since: whatever still is, the lists say.
   for (const [key, response] of state.latest) if (unsettled(response)) state.latest.delete(key);
   for (const response of held.responses) note(response);
-  for (const target of listed.targets) noteAnswersIn(target.items);
+  for (const target of listed.targets) noteAnswersIn([...target.items, ...(target.decided || [])]);
   render();
 }
 
@@ -194,7 +194,8 @@ async function handle(name, data) {
       return;
     }
     known.items = data.items;
-    noteAnswersIn(data.items);
+    known.decided = data.decided || [];
+    noteAnswersIn([...known.items, ...known.decided]);
   } else if (name === 'response') {
     note(data);
     heldAgain(data);

@@ -87,7 +87,7 @@ def test_a_file_is_let_in_sent_seen_and_passed_on(asked: Asked, page: Any) -> No
     expect(kim.get_by_text('store.png')).to_have_count(0)
 
     page.reload()
-    passing = page.get_by_role('button', name='Pass the ticked files on to Claude')
+    passing = page.get_by_role('button', name='Pass what you ticked on to Claude')
     expect(passing).to_be_disabled()
     expect(page.locator('.sent img')).to_be_visible()
     assert not asked.told()['passedOn'], 'nothing goes by itself'

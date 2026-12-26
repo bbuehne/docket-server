@@ -41,7 +41,7 @@ def add(app: FastAPI, server: Server) -> None:
         if body.api != API:
             raise HTTPException(400, f'this server speaks api {API}, not {body.api}')
         target_id = store.connect_target(key, body.tool, body.session, body.name, body.cwd, body.root,
-                                         body.repoRoot, body.machine, body.project)
+                                         body.repoRoot, body.machine, body.project, body.actions, body.origin)
         if body.service is not None:
             store.register_service(key.person_id, body.tool, body.service.name)
         target = server.owned_target(target_id, key)
@@ -64,6 +64,7 @@ def add(app: FastAPI, server: Server) -> None:
         before = {item['id']: item for item in store.items_of(target_id)}
         with deciding:
             store.replace_items(target_id, [item.model_dump() for item in body.items])
+            store.replace_decided(target_id, [one.model_dump() for one in body.decided])
         items = store.items_of(target_id)
         store.forget_notices(target_id, [str(item['id']) for item in items])
         # A notification for what is new and open, or open and raised (to a
@@ -86,7 +87,8 @@ def add(app: FastAPI, server: Server) -> None:
         # (which carries its own badge).
         background.add_task(push.update_badges, store.to_notify(target))
         server.announce_queue(target_id)
-        return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items]}
+        return {'items': [{'id': item['id'], 'revision': item['revision']} for item in items],
+                'decided': [{'id': one['id'], 'revision': one['revision']} for one in store.decided_of(target_id)]}
 
     @app.get('/v1/targets/{target_id}/responses', response_model=Responses)
     async def wait_for_responses(
@@ -177,6 +179,7 @@ def add(app: FastAPI, server: Server) -> None:
         hub.wake_target(target_id)  # A read still open ends with the session.
         server.badges_later(store.to_notify(target))
         server.broadcast(store.target(target_id) or target, 'target', None)
+        server.announce_queue(target_id)  # What could still be changed no longer can.
         return {'ended': True}
 
     @app.get('/v1/devices', response_model=Devices)

@@ -26,7 +26,8 @@ def add(app: FastAPI, server: Server) -> None:
 
     @app.get('/v1/targets', response_model=Targets)
     def list_targets(key: Annotated[Key, Depends(seeing)]) -> dict[str, Any]:
-        return {'targets': [{**server.view_for(target, access), 'items': server.items_with_answers(target['id'])}
+        return {'targets': [{**server.view_for(target, access), 'items': server.items_with_answers(target['id']),
+                             'decided': server.decided_for(target, access, key.person_id)}
                             for target, access in store.visible_targets(key.person_id)]}
 
     @app.get('/v1/events')

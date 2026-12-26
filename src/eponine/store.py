@@ -51,6 +51,8 @@ DEFAULT_NOTIFY_AT = 'medium'
 #: applied it. `review`: held for the person (a conflict, or the target
 #: rejected it). `dismissed`, `superseded`: settled without being applied.
 OPEN_STATES = ('pending', 'delivered')
+#: Actions a target takes only when it said so on connecting.
+EXTRA_ACTIONS = ('change', 'decline')
 #: What the server notes for itself (Store.note), with an owner's id after it:
 #: when those who may answer their sessions last changed.
 ANSWERERS_CHANGED = 'answerers_changed_'
@@ -1145,19 +1147,20 @@ class Store:
     # -- targets and their items ------------------------------------------------
 
     def connect_target(self, key: Key, tool: str, session_id: str, name: str, cwd: str, root: str,
-                       repo_root: str | None, machine: str, project: str | None = None) -> str:
+                       repo_root: str | None, machine: str, project: str | None = None,
+                       actions: Iterable[str] = (), origin: str | None = None) -> str:
         target_id = target_id_of(key.person_id, tool, session_id)
         now = self.now()
         is_new = self.target(target_id) is None
         self._run(
             'INSERT INTO targets (id, person_id, tool, session_id, name, cwd, root, repo_root, machine, project,'
-            ' key_id, connected_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            ' key_id, connected_at, last_seen, actions, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             ' ON CONFLICT (id) DO UPDATE SET name = excluded.name, cwd = excluded.cwd, root = excluded.root,'
             ' repo_root = excluded.repo_root, machine = excluded.machine, project = excluded.project,'
             ' key_id = excluded.key_id, connected_at = excluded.connected_at, last_seen = excluded.last_seen,'
-            ' ended_at = NULL',
+            ' actions = excluded.actions, origin = excluded.origin, ended_at = NULL',
             (target_id, key.person_id, tool, session_id, name, cwd, root, repo_root, machine, project, key.id,
-             now, now),
+             now, now, ','.join(name for name in EXTRA_ACTIONS if name in set(actions)), origin),
         )
         self.audit('target.connect', person_id=key.person_id, key_id=key.id, target_id=target_id,
                    detail={'tool': tool, 'name': name, 'machine': machine})
@@ -1199,6 +1202,7 @@ class Store:
         """Marks a target ended. What waits for it stays: a resumed session
         keeps its id, reconnects as the same target, and takes it then."""
         self._run('UPDATE targets SET ended_at = ?, last_seen = ? WHERE id = ?', (self.now(), self.now(), target_id))
+        self.forget_decided()
         self.audit('target.end', person_id=key.person_id, key_id=key.id, target_id=target_id)
 
     def unsettled_response_for(self, target_id: str, item_id: str) -> dict[str, Any] | None:
@@ -1247,6 +1251,56 @@ class Store:
                 self._db.execute('ROLLBACK')
                 raise
 
+    def replace_decided(self, target_id: str, decided: list[dict[str, Any]]) -> None:
+        """Takes a target's decisions that can still be changed, whole, as
+        replace_items takes its queue."""
+        with self._lock:
+            known = {row['id']: row for row in self._db.execute(
+                'SELECT id, revision, fingerprint FROM decided WHERE target_id = ?', (target_id,))}
+            self._db.execute('BEGIN')
+            try:
+                self._db.execute('UPDATE decided SET body = NULL WHERE target_id = ?', (target_id,))
+                for position, one in enumerate(decided):
+                    fingerprint = fingerprint_of(one)
+                    before = known.get(one['id'])
+                    revision = 1 if before is None else (
+                        before['revision'] if before['fingerprint'] == fingerprint else before['revision'] + 1)
+                    self._db.execute(
+                        'INSERT INTO decided (target_id, id, revision, fingerprint, body, position)'
+                        ' VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (target_id, id) DO UPDATE SET'
+                        ' revision = excluded.revision, fingerprint = excluded.fingerprint, body = excluded.body,'
+                        ' position = excluded.position',
+                        (target_id, one['id'], revision, fingerprint, json.dumps(one, ensure_ascii=False), position))
+                self._db.execute('COMMIT')
+            except BaseException:
+                self._db.execute('ROLLBACK')
+                raise
+
+    def decided_of(self, target_id: str, person_id: int | None = None) -> list[dict[str, Any]]:
+        """A target's decisions that can still be changed: all of them, or only
+        those this person's own response made. `person` names who decided."""
+        rows = self._all(
+            "SELECT d.revision, d.body, r.answered_by, r.person_id FROM decided d LEFT JOIN responses r"
+            " ON r.id = json_extract(d.body, '$.fromResponse') AND r.target_id = d.target_id AND r.item_id = d.id"
+            ' WHERE d.target_id = ? AND d.body IS NOT NULL ORDER BY d.position', (target_id,))
+        found = []
+        for row in rows:
+            if person_id is not None and row['person_id'] != person_id:
+                continue
+            body = json.loads(row['body'])
+            body.pop('fromResponse', None)
+            found.append({**body, 'revision': row['revision'], 'person': row['answered_by']})
+        return found
+
+    def decision_to_change(self, target_id: str, item_id: str, person_id: int | None = None) -> dict[str, Any] | None:
+        return next((one for one in self.decided_of(target_id, person_id) if one['id'] == item_id), None)
+
+    def forget_decided(self) -> None:
+        """The words of a decision go when its session ends: from then on
+        nobody can apply a change to it."""
+        self._run('UPDATE decided SET body = NULL WHERE body IS NOT NULL AND target_id IN'
+                  ' (SELECT id FROM targets WHERE ended_at IS NOT NULL)')
+
     def items_of(self, target_id: str) -> list[dict[str, Any]]:
         rows = self._all('SELECT revision, body FROM items WHERE target_id = ? ORDER BY position', (target_id,))
         return [{**json.loads(row['body']), 'revision': row['revision']} for row in rows]
@@ -1270,7 +1324,7 @@ class Store:
                      state: str, conflict: str | None, reason: str | None, signed: str | None = None,
                      signature: str | None = None, signer: str | None = None, signer_key: str | None = None) -> str:
         response_id = uuid.uuid4().hex
-        item = self.item(target_id, item_id)
+        item = self.decision_to_change(target_id, item_id) if action == 'change' else self.item(target_id, item_id)
         self._run(
             'INSERT INTO responses (id, target_id, item_id, item_revision, person_id, key_id, client, action, body,'
             ' as_correction, sent_at, received_at, state, conflict, reason, signed, signature, signer, signer_key,'
@@ -1481,6 +1535,7 @@ class Store:
         removed = 0
         self._run('UPDATE targets SET ended_at = last_seen WHERE ended_at IS NULL AND last_seen < ?',
                   (now - VANISHED_AFTER,))
+        self.forget_decided()
         for target in self._all('SELECT id, person_id, root, repo_root, project, ended_at FROM targets'):
             days = self.retention_for(target['person_id'], project_of(target))
             cutoff = now - days * 86400

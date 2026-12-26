@@ -215,6 +215,7 @@ def test_a_question_has_one_canonical_form(case: dict) -> None:
 def test_the_worked_signatures_hold(case: dict) -> None:
     assert signed_text(case['target'], case['item'], case['fields']) == case['text']
     assert ('"asked"' in case['text']) == ('asked' in case['fields'])
+    assert ('"origin"' in case['text']) == ('origin' in case['fields'])
     assert fingerprint_of(case['publicKey']) == case['fingerprint']
     assert verifies(case['publicKey'], case['text'], case['signature'])
 

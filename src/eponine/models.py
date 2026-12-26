@@ -113,6 +113,15 @@ class ConnectIn(Strict):
     #: The service registering itself as it connects: what it is called to
     #: people. Kept for this person and tool until it says otherwise.
     service: ServiceIn | None = None
+    #: What this session can apply beyond answering, finishing, deferring,
+    #: discussing, sending a group and keeping: `change`, `decline`. A client
+    #: offers no more than that. Send it only if the server's `takes` (see
+    #: Health) names `actions`. An action the server doesn't know is ignored.
+    actions: Annotated[list[Annotated[str, _name(40)]], Field(max_length=20)] = Field(default_factory=list)
+    #: An id of the session's own making: random, and kept for as long as the
+    #: session is. Devices sign it with each answer, so an answer signed for
+    #: one session is no answer to another. Only if `takes` names `origin`.
+    origin: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{22,64}$')] | None = None
 
 
 class ItemIn(Strict):
@@ -128,6 +137,23 @@ class ItemIn(Strict):
     meta: Json = Field(default_factory=dict)
 
 
+class DecidedIn(Strict):
+    """Something its person has decided, which they can still change. `content`
+    is what they'd need to see again, and holds the decision itself: `how`
+    (`answered` or `dismissed`) and `answer` (`{choices, text}`, left out when
+    dismissed). When it, the title or the kind changes, the revision counts up."""
+
+    id: Annotated[str, _name(64)]
+    kind: Annotated[str, _name(40)]
+    title: Annotated[str, _line(500, min_length=1)]
+    content: Json = Field(default_factory=dict)
+    decidedAt: Annotated[float, Field(ge=0)]
+    #: The id of the response this decision came from. Null when it was made
+    #: in the session itself. Whoever sent that response may see the decision,
+    #: and ask to change it; nobody else but the owner may.
+    fromResponse: Annotated[str, _name(64)] | None = None
+
+
 def _each_once(items: list[Any]) -> list[Any]:
     seen: set[str] = set()
     for item in items:
@@ -140,6 +166,10 @@ def _each_once(items: list[Any]) -> list[Any]:
 class QueueIn(Strict):
     #: Each id once. JSON Schema can't say this; the server checks it.
     items: Annotated[list[ItemIn], Field(max_length=500), AfterValidator(_each_once)]
+    #: The latest decisions that can still be changed, newest first. Whole each
+    #: time, like the items: one left out is gone. Send it only if the server's
+    #: `takes` (see Health) names `decided`.
+    decided: Annotated[list[DecidedIn], Field(max_length=30), AfterValidator(_each_once)] = Field(default_factory=list)
 
 
 class MuteIn(Strict):
@@ -200,7 +230,10 @@ class OutcomeIn(Strict):
 
 #: What a person can do with an item. `keep` is for an item Claude moved on
 #: from: keep what it went with, and let the item go.
-Action = Literal['answer', 'finish', 'defer', 'discuss', 'send', 'keep']
+#: `change` is a new answer in place of a decision (see Decided), with
+#: `itemRevision` and `asked` those of the decision. `decline` says a question
+#: won't be answered. Both only for a target whose `actions` name them.
+Action = Literal['answer', 'finish', 'defer', 'discuss', 'send', 'keep', 'change', 'decline']
 
 
 class RespondIn(Strict):
@@ -224,6 +257,8 @@ class RespondIn(Strict):
     #: device showed them, as canonical JSON (RFC 8785). Covered by the
     #: signature, so the session can check it was its own question.
     asked: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = None
+    #: The target's `origin`, when it has one. Covered by the signature.
+    origin: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{22,64}$')] | None = None
     signature: Signature | None = None
 
 
@@ -248,6 +283,8 @@ class ResolveIn(Strict):
     #: device shows them now, as canonical JSON (RFC 8785). Covered by the
     #: signature, so the session can check it was its own question.
     asked: Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')] | None = None
+    #: The target's `origin`, when it has one. Covered by the signature.
+    origin: Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{22,64}$')] | None = None
     signature: Signature | None = None
 
 
@@ -567,6 +604,10 @@ class Health(Strict):
     api: int
     version: str
     formats: str
+    #: What this server takes that an older one would refuse: `actions` and
+    #: `origin` when a session connects, `decided` with its queue. Missing from
+    #: a server older than this list. Read it before each connect.
+    takes: list[str] = Field(default_factory=list)
 
 
 class Decision(Strict):
@@ -773,6 +814,11 @@ class Target(Strict):
     #: For a target shared with this person: whether they muted its project's
     #: notifications. Null for their own.
     muted: bool | None = None
+    #: What this person can do here beyond answering and the like: `change` a
+    #: decision, `decline` a question. Empty when the session can't apply them.
+    actions: list[str] = Field(default_factory=list)
+    #: An id of the session's own making, to sign with each answer.
+    origin: str | None = None
 
 
 class Item(Strict):
@@ -790,8 +836,26 @@ class Item(Strict):
     response: Response | None = None
 
 
+class Decided(Strict):
+    """A decision that can still be changed, as the server keeps it until its
+    session ends: what the target sent, its revision, whose it was, and as
+    `response` the newest response to it not yet settled, as an item has. The
+    owner sees them all, anyone else only their own."""
+
+    id: str
+    kind: str
+    title: str
+    content: dict[str, Any]
+    decidedAt: float
+    revision: int
+    #: Who decided it, when that came through this server; null otherwise.
+    person: str | None
+    response: Response | None = None
+
+
 class TargetWithItems(Target):
     items: list[Item]
+    decided: list[Decided] = Field(default_factory=list)
 
 
 class Targets(Strict):
@@ -805,6 +869,7 @@ class Revision(Strict):
 
 class QueueTaken(Strict):
     items: list[Revision]
+    decided: list[Revision] = Field(default_factory=list)
 
 
 class ResponseBody(Strict):
@@ -1171,6 +1236,8 @@ class Hello(Strict):
 class QueueChanged(Strict):
     target: str
     items: list[Item]
+    #: The decisions this person may change, whole, as the items are.
+    decided: list[Decided] = Field(default_factory=list)
 
 
 class IssueListChanged(Strict):

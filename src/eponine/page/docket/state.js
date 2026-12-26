@@ -13,6 +13,7 @@ export const state = {
   stakeholderErrors: new Map(), // question id -> a refusal to show under it
   whom: null,           // { given, teams }: stakeholder shares and teams, once read for a draft
   decidedOpen: false,   // whether the list of decided questions is open
+  changeableOpen: false, // whether the list of answers that can still be changed is open
   latest: new Map(),    // "target/item" -> the newest response to it
   drafts: new Map(),    // "target/item" -> { text, picks, asked, isGone } the person is composing
   busy: new Set(),      // "target/item" with a request on its way
@@ -54,6 +55,7 @@ export function forget() {
   state.stakeholder = [];
   state.whom = null;
   state.decidedOpen = false;
+  state.changeableOpen = false;
   state.headFor = null;
   state.held = null;
   state.notSent = null;

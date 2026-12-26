@@ -4,7 +4,7 @@
   "title": "Eponine messages, api 1",
   "description": "Every message Eponine takes and sends. Made from the server's own models by `python -m eponine.schema`: edit the models, not this file. A few rules are not here, as JSON Schema cannot say them: a tool's `content` and `meta` may nest at most 8 levels, the object itself being level 0 and any value inside it one level down; a number must be one JSON can carry; an id is listed once; and a date is a real one.",
   "x-api": 1,
-  "x-formats": "41f35c92c420d18e",
+  "x-formats": "ea8fc7802208fc71",
   "x-endpoints": [
     {
       "method": "POST",
@@ -553,6 +553,30 @@
             }
           ],
           "default": null
+        },
+        "actions": {
+          "items": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Actions",
+          "type": "array"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{22,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
         }
       },
       "required": [
@@ -620,6 +644,137 @@
         "target"
       ],
       "title": "Connected",
+      "type": "object"
+    },
+    "Decided": {
+      "additionalProperties": false,
+      "description": "A decision that can still be changed, as the server keeps it until its\nsession ends: what the target sent, its revision, whose it was, and as\n`response` the newest response to it not yet settled, as an item has. The\nowner sees them all, anyone else only their own.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "content": {
+          "additionalProperties": true,
+          "title": "Content",
+          "type": "object"
+        },
+        "decidedAt": {
+          "title": "Decidedat",
+          "type": "number"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "integer"
+        },
+        "person": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Person"
+        },
+        "response": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Response"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "content",
+        "decidedAt",
+        "revision",
+        "person"
+      ],
+      "title": "Decided",
+      "type": "object"
+    },
+    "DecidedIn": {
+      "additionalProperties": false,
+      "description": "Something its person has decided, which they can still change. `content`\nis what they'd need to see again, and holds the decision itself: `how`\n(`answered` or `dismissed`) and `answer` (`{choices, text}`, left out when\ndismissed). When it, the title or the kind changes, the revision counts up.",
+      "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "maxLength": 40,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 500,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$",
+          "title": "Title",
+          "type": "string"
+        },
+        "content": {
+          "propertyNames": {
+            "maxLength": 200,
+            "minLength": 0,
+            "pattern": "^[^\\x00-\\x1f\\x7f\\u202a-\\u202e\\u2066-\\u2069]*$"
+          },
+          "title": "Content",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        "decidedAt": {
+          "minimum": 0,
+          "title": "Decidedat",
+          "type": "number"
+        },
+        "fromResponse": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._:-]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fromresponse"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "decidedAt"
+      ],
+      "title": "DecidedIn",
       "type": "object"
     },
     "Decision": {
@@ -1041,6 +1196,13 @@
         "formats": {
           "title": "Formats",
           "type": "string"
+        },
+        "takes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Takes",
+          "type": "array"
         }
       },
       "required": [
@@ -2252,6 +2414,13 @@
           },
           "title": "Items",
           "type": "array"
+        },
+        "decided": {
+          "items": {
+            "$ref": "#/$defs/Decided"
+          },
+          "title": "Decided",
+          "type": "array"
         }
       },
       "required": [
@@ -2271,6 +2440,14 @@
           "maxItems": 500,
           "title": "Items",
           "type": "array"
+        },
+        "decided": {
+          "items": {
+            "$ref": "#/$defs/DecidedIn"
+          },
+          "maxItems": 30,
+          "title": "Decided",
+          "type": "array"
         }
       },
       "required": [
@@ -2287,6 +2464,13 @@
             "$ref": "#/$defs/Revision"
           },
           "title": "Items",
+          "type": "array"
+        },
+        "decided": {
+          "items": {
+            "$ref": "#/$defs/Revision"
+          },
+          "title": "Decided",
           "type": "array"
         }
       },
@@ -2346,6 +2530,19 @@
           "default": null,
           "title": "Asked"
         },
+        "origin": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{22,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
+        },
         "signature": {
           "anyOf": [
             {
@@ -2375,7 +2572,9 @@
             "defer",
             "discuss",
             "send",
-            "keep"
+            "keep",
+            "change",
+            "decline"
           ],
           "title": "Action",
           "type": "string"
@@ -2491,6 +2690,19 @@
           "default": null,
           "title": "Asked"
         },
+        "origin": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_-]{22,64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
+        },
         "signature": {
           "anyOf": [
             {
@@ -2556,7 +2768,9 @@
                 "defer",
                 "discuss",
                 "send",
-                "keep"
+                "keep",
+                "change",
+                "decline"
               ],
               "type": "string"
             },
@@ -4182,6 +4396,25 @@
           ],
           "default": null,
           "title": "Muted"
+        },
+        "actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Actions",
+          "type": "array"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
         }
       },
       "required": [
@@ -4302,11 +4535,37 @@
           "default": null,
           "title": "Muted"
         },
+        "actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Actions",
+          "type": "array"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
+        },
         "items": {
           "items": {
             "$ref": "#/$defs/Item"
           },
           "title": "Items",
+          "type": "array"
+        },
+        "decided": {
+          "items": {
+            "$ref": "#/$defs/Decided"
+          },
+          "title": "Decided",
           "type": "array"
         }
       },

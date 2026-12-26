@@ -157,6 +157,14 @@ class Server:
         return [{**item, 'response': self.store.unsettled_response_for(target_id, item['id'])}
                 for item in self.store.items_of(target_id)]
 
+    def decided_for(self, target: Any, access: dict[str, Any], person_id: int) -> list[dict[str, Any]]:
+        """The decisions this person may see, and change: the owner all of
+        them, whoever else may answer only their own."""
+        if access['role'] != 'owner' and not access['answer']:
+            return []
+        return [{**one, 'response': self.store.unsettled_response_for(target['id'], one['id'])}
+                for one in self.store.decided_of(target['id'], None if access['role'] == 'owner' else person_id)]
+
     def owned_target(self, target_id: str, key: Key) -> Any:
         target = self.store.target(target_id)
         # Someone else's target answers as missing, not as forbidden: a key
@@ -183,7 +191,10 @@ class Server:
         name = (self.store_project_name(target) or target['name'])
         return {**view, 'cwd': name, 'root': name, 'repoRoot': None, 'project': name, 'machine': access['owner'],
                 'owner': access['owner'], 'access': 'answer' if access['answer'] else 'see',
-                'muted': bool(access.get('muted'))}
+                'muted': bool(access.get('muted')),
+                # Theirs to change is their own answer. Leaving a question
+                # unanswered is the owner's to say.
+                'actions': [one for one in view['actions'] if one == 'change' and access['answer']]}
 
     def store_project_name(self, target: Any) -> str:
         return self.project_name_of(project_of(target))
@@ -200,6 +211,11 @@ class Server:
                 continue
             if event == 'target':
                 self.hub.publish(person_id, 'target', self.view_for(target, access))
+            elif event == 'queue':
+                self.hub.publish(person_id, event, {**data, 'decided': self.decided_for(target, access, person_id)})
+            elif event == 'response' and data['action'] == 'change' and access['role'] != 'owner' \
+                    and self.store.response_sender(data['id']) != person_id:
+                continue  # A decision is shown only to the owner and whoever made it.
             else:
                 self.hub.publish(person_id, event, data)
 
@@ -216,6 +232,8 @@ class Server:
             'connectedAt': target['connected_at'],
             'lastSeen': target['last_seen'],
             'endedAt': target['ended_at'],
+            'actions': [one for one in target['actions'].split(',') if one],
+            'origin': target['origin'],
         }
 
     def announce_response(self, person_id: int, response_id: str) -> None:

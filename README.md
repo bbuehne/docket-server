@@ -147,6 +147,10 @@ only carries it.
   browser was stopped before it could go, the page says so at the next visit.
   Votes, and letting go of many at once, go right away. Settings can switch
   the wait off.
+- **Change an answer, or dismiss a question**, with a tool that takes these.
+  Answers it still keeps are listed, folded, under "Answered: you can still
+  change these". Someone a project is shared with can change only their own
+  answers, and each change waits for the owner's OK. Only the owner dismisses.
 - **Keys**, on a computer: a number picks that option, J and K move through
   the queue. Settings can switch them off.
 - **Votes.** A question can ask for a vote on its files, a comment on each, or
@@ -230,6 +234,8 @@ not forge them.
 The signature also covers the question's own words, as `asked`: a digest of the
 item's kind, title and content as the device showed them. The session compares
 it with what it asked, so an answer to other words than its own is found out.
+A session that gives an id of its own when it connects (`origin`) has that
+signed too, and can check that an answer was meant for it.
 Two limits. What stands beside a question (a tool's recommendation, say, sent
 in `meta`) isn't covered. And the page is itself served by the server, so this
 protects against a dishonest server only for a client that didn't come from
@@ -346,8 +352,8 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 
 | Who | Call | Does |
 | --- | --- | --- |
-| Target | `POST /v1/targets` | Connect: tool, session, name, folders, machine, and `project`: the project root by the rule CC-Docket and its clients share, which per-project retention follows. With `service: {name}` the tool registers what it is called to people, which titles notifications about its items. Answers the target's id. |
-| Target | `PUT /v1/targets/{id}/items` | The whole queue. An item's revision counts up when its title, kind or `content` changes. |
+| Target | `POST /v1/targets` | Connect: tool, session, name, folders, machine, and `project`: the project root by the rule CC-Docket and its clients share, which per-project retention follows. With `service: {name}` the tool registers what it is called to people, which titles notifications about its items. `actions` names what it takes beyond the usual (`change`, `decline`), and `origin` is a random id of the session's own, to be signed in answers to it. Answers the target's id. |
+| Target | `PUT /v1/targets/{id}/items` | The whole queue. An item's revision counts up when its title, kind or `content` changes. `decided` lists up to 30 answers that can still be changed, each with `decidedAt` in seconds and, for an answer that came through the server, `fromResponse`. Left out, there are none. |
 | Target | `GET /v1/targets/{id}/responses?wait=60` | Responses waiting for it, held open until one arrives, `devicesAt`: when the devices that may answer it last changed, and `drafts`: how many of the project's stakeholder questions its owner hasn't sent yet (also in the reply to connecting). With `&drafts=N`, the number the session knows, it answers at once when that has changed. |
 | Target | `POST /v1/targets/{id}/responses/{rid}/outcome` | Accepted, or rejected with a reason; or `waiting: trust`: the session holds it until its person trusts the device that signed it. A held response stays open, is offered again when the session reconnects, and can be withdrawn. |
 | Target | `POST /v1/targets/{id}/decisions/seen` | The session has these stakeholder decisions (`ids`). Until it says so, each is offered again after two minutes, so a dropped connection can't lose one; go by its id. |
@@ -355,7 +361,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Target | `GET /v1/devices` | The signing devices whose answers may reach the key's sessions (its person's, and those of anyone a share lets answer), so a session can trust one before any answer comes. |
 | Client | `GET /v1/targets` | The person's targets, each with its items. |
 | Client | `GET /v1/events` | A stream of `target`, `queue`, `response` and `stakeholder` events. It ends when its key is revoked or expires, and when what the person may see changes (a share or team they are in): connect again and read everything afresh, as after any gap. |
-| Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read: `answer`, `finish`, `defer`, `discuss`, `send` (a group's held answers), or `keep` (let a moved-on item go, keeping what Claude chose). Needs `answer`. |
+| Client | `POST /v1/targets/{id}/items/{item}/responses` | Respond, naming the item's revision as read: `answer`, `finish`, `defer`, `discuss`, `send` (a group's held answers), or `keep` (let a moved-on item go, keeping what Claude chose). Where the target's `actions` list them, also `change` (another answer to one of its `decided`) and `decline` (dismiss a question; the owner only). Needs `answer`. |
 | Client | `GET /v1/review` | What is held for the person's review. |
 | Client | `POST /v1/responses/{rid}/resolve` | `send` or `dismiss` a held response. Needs `answer`. |
 | Client | `PUT /v1/settings` | Moved-on answers: `review` (default) or `correction`. |
@@ -365,7 +371,7 @@ takes a key: `Authorization: Bearer <key>`, or the docket page's cookie.
 | Client | `POST /v1/stakeholder-questions/{id}/send`, `/withdraw`, `/decide` | The owner sends a draft (with edits), withdraws one, or decides one (`answer`, an answer's id, and or `text`). Needs `see` and `answer`. |
 | Client | `POST /v1/stakeholder-questions/{id}/answer` | A stakeholder answers (`choice`, `text`, and `votes` on its files); a second answer replaces the first. Needs `answer`. |
 | Client | `POST /v1/stakeholder-questions/{id}/opened` | A stakeholder has it open: its owner sees who has, and when first. Needs `see`. |
-| Client | `POST /v1/stakeholder-questions/{id}/pass-on` | The owner passes some answers (`answers`, by id, with a `note` if they like) on to the project's sessions, as they are now. The question stays open. Needs `see` and `answer`. |
+| Client | `POST /v1/stakeholder-questions/{id}/pass-on` | The owner passes some answers (`answers`) and files (`files`), by id, with a `note` if they like, on to the project's sessions, as they are now. The question stays open. Needs `see` and `answer`. |
 | Client | `POST /v1/stakeholder-questions/{id}/uploads`, `.../uploads/{upload}/arrived`, `.../uploads/{upload}/remove` | A stakeholder who may send files starts one, says it has arrived, or takes it back. Needs `answer`. |
 | Target | `GET /v1/targets/{id}/passed-files/{upload}` | Where to fetch a file that was passed on, for a while. 404 once it is no longer kept. |
 | Target | `POST /v1/targets/{id}/left/seen` | The session has these votes (`ids`), given to a session of the same project and computer that has ended (`left`, in its replies). Until it says so, each is offered again after two minutes. To refuse one, or hold it (`waiting: trust`), it reports the outcome under the ended session's id; one it holds stays with it while it runs. |

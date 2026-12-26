@@ -5,6 +5,8 @@
 import { session } from '../shared/api.js';
 import { asText, toMillis } from '../shared/dom.js';
 import { said } from './given.js';
+import { answerOf } from './decided.js';
+import { answeredBy } from './signed.js';
 import { groupByProject, isDeferred, isMovedOn, itemText, projectOf } from './projects.js';
 import { keyOf, state, unsettled } from './state.js';
 
@@ -19,6 +21,7 @@ const SECTIONS = [
   ['chosen', 'Claude already chose'],
   ['aside', 'Set aside'],
   ['see', 'Shared with you to see'],
+  ['changeable', 'Answered: you can still change these'],
   ['decided', 'Decided'],
 ];
 // These wait for the person; the rest is there to be looked up.
@@ -44,9 +47,20 @@ function itemEntry(project, target, item) {
     needs: WAITING.includes(section) && !meta.heldAnswer, text: itemText(target, item) };
 }
 
+// A decision the session still keeps. What is on its way to change one is listed with the rest that is.
+function decidedEntry(project, target, item) {
+  const key = keyOf(target.id, item.id);
+  const isGoing = unsettled(state.latest.get(key)) || state.going.has(key) || (state.held && state.held.key === key);
+  return { key, section: isGoing ? 'sent' : 'changeable', project, target, item, isDecision: true, id: asText(item.id), title: asText(item.title),
+    at: toMillis(item.decidedAt), priority: 1, group: '', needs: false, text: `${itemText(target, item)}\n${answerOf(item)}` };
+}
+
+// An id used again for a new question is that question. A session that takes no changes has none to list.
+const decidedIn = target => (!(target.actions || []).includes('change') ? [] : target.decided || []).filter(one => !target.items.some(item => item.id === one.id));
+
 function reviewEntry(response) {
   const target = state.targets.get(response.target);
-  const item = target && (target.items || []).find(one => one.id === response.item);
+  const item = answeredBy(target, response);
   const title = item ? asText(item.title) : asText(response.title) || '(no longer queued)';
   return { key: `review/${response.id}`, section: 'review', response, target, needs: true, priority: 1, group: '',
     project: target ? projectOf(target) : { key: '', name: 'A session', label: 'A session', root: '' },
@@ -73,10 +87,11 @@ function questionEntry(question, projects) {
 }
 
 export function readQueue() {
-  const projects = groupByProject([...state.targets.values()].filter(target => Array.isArray(target.items) && target.items.length));
+  const projects = groupByProject([...state.targets.values()].filter(target => Array.isArray(target.items) && (target.items.length || (target.decided || []).length)));
   const entries = [
     ...state.review.map(reviewEntry),
     ...projects.flatMap(project => project.sessions.flatMap(target => target.items.map(item => itemEntry(project, target, item)))),
+    ...projects.flatMap(project => project.sessions.flatMap(target => decidedIn(target).map(item => decidedEntry(project, target, item)))),
     ...state.stakeholder.filter(one => one.state !== 'withdrawn').map(one => questionEntry(one, projects)),
   ];
   // A project may be here for a stakeholder question alone.
@@ -136,11 +151,11 @@ export function sectionsOf(entries) {
       one.under = WAITING.find(section => together.includes(section));
     } else one.under = one.section;
   }
-  const folds = { chosen: hideMoved, aside: hideDeferred, decided: !state.decidedOpen };
+  const folds = { chosen: hideMoved, aside: hideDeferred, changeable: !state.changeableOpen, decided: !state.decidedOpen };
   const section = (id, label, under, rankOf) => ({ id, label, entries: inOrder(under, rankOf),
     canFold: id in folds, isFolded: Boolean(folds[id]) && !search.trim() });
   const waiting = shown.filter(one => WAITING.includes(one.under));
-  let sections = SECTIONS.map(([id, label]) => section(id, label, shown.filter(one => one.under === id), id === 'decided' ? newestFirst : mostUrgentFirst));
+  let sections = SECTIONS.map(([id, label]) => section(id, label, shown.filter(one => one.under === id), id === 'decided' || id === 'changeable' ? newestFirst : mostUrgentFirst));
   if (order !== 'urgent') {
     const first = order === 'newest' ? [section('waiting', 'Newest first', waiting, newestFirst)]
       : [...new Set(waiting.map(one => one.project))].map(project => section('project', project.label, waiting.filter(one => one.project === project), mostUrgentFirst))

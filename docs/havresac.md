@@ -299,7 +299,7 @@ list, more on a review page: `/docket#s{question}` leads to the right one.
 
 **9. Ask stakeholders for files.** Add `"wantsFiles": true` to a stakeholder question.
 Those its owner lets send files for the project can then add some under it, on the page.
-The owner sees each one, and ticks which to pass on. Those come in `passedOn`, whose
+The owner sees each one, and ticks which to pass on, together with any answers. Those come in `passedOn`, whose
 `words` may then be empty:
 
 ```

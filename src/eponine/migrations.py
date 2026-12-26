@@ -355,6 +355,22 @@ def add_uploads(db: sqlite3.Connection) -> None:
     db.execute('CREATE INDEX uploads_of_question ON uploads (question_id)')
 
 
+def add_decided(db: sqlite3.Connection) -> None:
+    """Decisions a session says can still be changed. One it no longer sends
+    keeps its row, without its words, so that its revision goes on from there."""
+    db.execute("ALTER TABLE targets ADD COLUMN actions TEXT NOT NULL DEFAULT ''")
+    db.execute('ALTER TABLE targets ADD COLUMN origin TEXT')
+    db.execute("""CREATE TABLE decided (
+  target_id TEXT NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  body TEXT,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (target_id, id)
+)""")
+
+
 #: Each change, in order: a database's number is how many it has had.
 MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     as_first_numbered,
@@ -362,6 +378,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection], None], ...] = (
     add_issue_lists,
     add_demonstrations,
     add_uploads,
+    add_decided,
 )
 
 

@@ -43,6 +43,8 @@ log = logging.getLogger(__name__)
 
 MAX_BODY = 1024 * 1024
 PURGE_EVERY = 3600.0
+#: What a session may send that an older server refuses: see Health.takes.
+TAKES = ('actions', 'decided', 'origin')
 
 #: In the order their paths are tried: the pages come last, since one of theirs
 #: takes any path under /docket/.
@@ -128,7 +130,7 @@ def create_app(db_path: str | Path, now: Callable[[], float] = time.time, access
     def health() -> dict[str, Any]:
         from .schema import formats
 
-        return {'ok': True, 'api': API, 'version': VERSION, 'formats': formats()}
+        return {'ok': True, 'api': API, 'version': VERSION, 'formats': formats(), 'takes': list(TAKES)}
 
     for calls in CALLS:
         calls.add(app, server)

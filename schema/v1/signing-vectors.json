@@ -1,5 +1,5 @@
 {
-  "about": "Worked examples for signing an answer, for clients in any language. `asked` is the SHA-256, in hex, of `canonical` (UTF-8): the item's kind, title and content as RFC 8785 JSON. `text` is what a device signs; `asked` is in it only when the device sends one. `signature` holds over `text` with `publicKey` (ECDSA P-256 with SHA-256, r and s, base64url); a signature differs each time it is made, so check it, don't compare it.",
+  "about": "Worked examples for signing an answer, for clients in any language. `asked` is the SHA-256, in hex, of `canonical` (UTF-8): the item's kind, title and content as RFC 8785 JSON. A change is to a decision, whose content holds the decision itself. `text` is what a device signs; `asked` is in it only when the device sends one, and `origin` only when the target has one. `signature` holds over `text` with `publicKey` (ECDSA P-256 with SHA-256, r and s, base64url); a signature differs each time it is made, so check it, don't compare it.",
   "asked": [
     {
       "why": "A question as CC-Docket sends one",
@@ -82,6 +82,48 @@
       },
       "canonical": "{\"content\":{\"options\":[1,1,0.5,0,0.000001,1e-7,100000000000000000000,1e+21,15000000000000000,123456789.125,9007199254740991]},\"kind\":\"question\",\"title\":\"How many?\"}",
       "asked": "7bacd6c4fcf34a6923b18685464c5ec561377288345879bd5c853390c9d8e9ad"
+    },
+    {
+      "why": "An answered decision, as `change` shows it: how it was decided and the answer are part of its content",
+      "item": {
+        "kind": "question",
+        "title": "Tabs or spaces?",
+        "content": {
+          "context": "The repository mixes both.",
+          "options": [
+            "Tabs",
+            "Spaces"
+          ],
+          "isMulti": false,
+          "how": "answered",
+          "answer": {
+            "choices": [
+              "Tabs"
+            ],
+            "text": ""
+          }
+        }
+      },
+      "canonical": "{\"content\":{\"answer\":{\"choices\":[\"Tabs\"],\"text\":\"\"},\"context\":\"The repository mixes both.\",\"how\":\"answered\",\"isMulti\":false,\"options\":[\"Tabs\",\"Spaces\"]},\"kind\":\"question\",\"title\":\"Tabs or spaces?\"}",
+      "asked": "41e6d732e9919c6ab489f8408a2bc29c2a6304ba41769fd12ed340d68136de1a"
+    },
+    {
+      "why": "A dismissed decision: it has no answer, and the member is left out, not null",
+      "item": {
+        "kind": "question",
+        "title": "Tabs or spaces?",
+        "content": {
+          "context": "The repository mixes both.",
+          "options": [
+            "Tabs",
+            "Spaces"
+          ],
+          "isMulti": false,
+          "how": "dismissed"
+        }
+      },
+      "canonical": "{\"content\":{\"context\":\"The repository mixes both.\",\"how\":\"dismissed\",\"isMulti\":false,\"options\":[\"Tabs\",\"Spaces\"]},\"kind\":\"question\",\"title\":\"Tabs or spaces?\"}",
+      "asked": "ccdcb2b704b56f5ad3e2814216289bfeb58d82f05c46d6ea7afb1a6490547cc0"
     }
   ],
   "signed": [
@@ -133,6 +175,134 @@
       "publicKey": "BGiMUcoNrGfoWJMSUGBAeELHR821LDI9ut75S4ifSE98kts8wDU9jV9u-KRSv85jIL2_llIGKPBcGLpndMRoIrU",
       "fingerprint": "CE5A-F5CF-9322-D46C-9960",
       "signature": "CG3TbO06dkKwISMUZyysVR6y92BQH_d8dUfinxyN1_y_wBHaqB_JWg_suKFfYcpkUjCyvq94TBxwWfoeIKIGBg"
+    },
+    {
+      "why": "With the session's own id, `origin`, from a target that has one",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "client": "phone",
+        "choices": [
+          "Spaces"
+        ],
+        "text": "",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": false,
+        "sentAt": 1800000000.5,
+        "origin": "s3ss10n-0wn-1d-AAAAAAAA",
+        "action": "answer",
+        "itemRevision": 1,
+        "nonce": "BBBBBBBBBBBBBBBBBBBBBBBB",
+        "asked": "8a7986e75834ef4c9ea5f56dbeaa5f44a04a830edfd43cd3d5df63d10a8627b6"
+      },
+      "text": "{\"action\":\"answer\",\"asCorrection\":false,\"asked\":\"8a7986e75834ef4c9ea5f56dbeaa5f44a04a830edfd43cd3d5df63d10a8627b6\",\"choices\":[\"Spaces\"],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":1,\"nonce\":\"BBBBBBBBBBBBBBBBBBBBBBBB\",\"origin\":\"s3ss10n-0wn-1d-AAAAAAAA\",\"sentAt\":1800000000.5,\"target\":\"t1\",\"text\":\"\"}",
+      "publicKey": "BLOlx8PBXqAATprdcWcTdOo-be44JX_vFxcyw8_Dxfdzi0E2fxQsML3TecG0NgejRqia6N0WJxKijunke3k68uc",
+      "fingerprint": "1B77-282C-A107-A567-39AA",
+      "signature": "fX7xQDF3UZKIAKO7mGs-TH88HoVEOgF1BjrHUT3CRM2UFGUkjzFcjz2CGnCNFnKQxkZLOcNBr1WSBOOP9yL_1A"
+    },
+    {
+      "why": "Declining a question: no choices and no words",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "client": "phone",
+        "choices": [],
+        "text": "",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": false,
+        "sentAt": 1800000000.5,
+        "origin": "s3ss10n-0wn-1d-AAAAAAAA",
+        "action": "decline",
+        "itemRevision": 1,
+        "nonce": "CCCCCCCCCCCCCCCCCCCCCCCC",
+        "asked": "8a7986e75834ef4c9ea5f56dbeaa5f44a04a830edfd43cd3d5df63d10a8627b6"
+      },
+      "text": "{\"action\":\"decline\",\"asCorrection\":false,\"asked\":\"8a7986e75834ef4c9ea5f56dbeaa5f44a04a830edfd43cd3d5df63d10a8627b6\",\"choices\":[],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":1,\"nonce\":\"CCCCCCCCCCCCCCCCCCCCCCCC\",\"origin\":\"s3ss10n-0wn-1d-AAAAAAAA\",\"sentAt\":1800000000.5,\"target\":\"t1\",\"text\":\"\"}",
+      "publicKey": "BLOlx8PBXqAATprdcWcTdOo-be44JX_vFxcyw8_Dxfdzi0E2fxQsML3TecG0NgejRqia6N0WJxKijunke3k68uc",
+      "fingerprint": "1B77-282C-A107-A567-39AA",
+      "signature": "oWQj12oFXWagGjlV4xPqTNGAbsmWHx4kWjNxlYCruseiWH8JEe9WeOrDdiIZjki_s1IGkMITRXkAVOiTlIOkRA"
+    },
+    {
+      "why": "Changing an answer: the decision's own revision, and the digest of the decision, which holds the earlier answer",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "client": "phone",
+        "choices": [
+          "Spaces"
+        ],
+        "text": "",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": false,
+        "sentAt": 1800000000.5,
+        "origin": "s3ss10n-0wn-1d-AAAAAAAA",
+        "action": "change",
+        "itemRevision": 1,
+        "nonce": "DDDDDDDDDDDDDDDDDDDDDDDD",
+        "asked": "41e6d732e9919c6ab489f8408a2bc29c2a6304ba41769fd12ed340d68136de1a"
+      },
+      "text": "{\"action\":\"change\",\"asCorrection\":false,\"asked\":\"41e6d732e9919c6ab489f8408a2bc29c2a6304ba41769fd12ed340d68136de1a\",\"choices\":[\"Spaces\"],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":1,\"nonce\":\"DDDDDDDDDDDDDDDDDDDDDDDD\",\"origin\":\"s3ss10n-0wn-1d-AAAAAAAA\",\"sentAt\":1800000000.5,\"target\":\"t1\",\"text\":\"\"}",
+      "publicKey": "BLOlx8PBXqAATprdcWcTdOo-be44JX_vFxcyw8_Dxfdzi0E2fxQsML3TecG0NgejRqia6N0WJxKijunke3k68uc",
+      "fingerprint": "1B77-282C-A107-A567-39AA",
+      "signature": "nI_tGbjFOxUO49s6YvxnFf_x4JaxtLZFfm5ZwL5MB_jWIKgoZ9D6Hox64Sqw_BHWEGzyGiRg0zV5wJfV3uLlqQ"
+    },
+    {
+      "why": "Answering a question dismissed before: also a change",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "client": "phone",
+        "choices": [
+          "Spaces"
+        ],
+        "text": "After all.",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": false,
+        "sentAt": 1800000000.5,
+        "origin": "s3ss10n-0wn-1d-AAAAAAAA",
+        "action": "change",
+        "itemRevision": 1,
+        "nonce": "EEEEEEEEEEEEEEEEEEEEEEEE",
+        "asked": "ccdcb2b704b56f5ad3e2814216289bfeb58d82f05c46d6ea7afb1a6490547cc0"
+      },
+      "text": "{\"action\":\"change\",\"asCorrection\":false,\"asked\":\"ccdcb2b704b56f5ad3e2814216289bfeb58d82f05c46d6ea7afb1a6490547cc0\",\"choices\":[\"Spaces\"],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":1,\"nonce\":\"EEEEEEEEEEEEEEEEEEEEEEEE\",\"origin\":\"s3ss10n-0wn-1d-AAAAAAAA\",\"sentAt\":1800000000.5,\"target\":\"t1\",\"text\":\"After all.\"}",
+      "publicKey": "BLOlx8PBXqAATprdcWcTdOo-be44JX_vFxcyw8_Dxfdzi0E2fxQsML3TecG0NgejRqia6N0WJxKijunke3k68uc",
+      "fingerprint": "1B77-282C-A107-A567-39AA",
+      "signature": "ghv-ccLC8CF2AVi2p9VKNNjloj6gqCIcXz5T5x9hYOAWi9sd6d4hoQPOkK3HAVSmJxFq8s_NYKpo6ksR3jdJXw"
+    },
+    {
+      "why": "A held change sent on: still `change`, as a correction, against the decision as it is now",
+      "target": "t1",
+      "item": "q1",
+      "fields": {
+        "client": "phone",
+        "choices": [
+          "Spaces"
+        ],
+        "text": "",
+        "isDone": null,
+        "isDeferred": null,
+        "group": null,
+        "asCorrection": true,
+        "sentAt": 1800000000.5,
+        "origin": "s3ss10n-0wn-1d-AAAAAAAA",
+        "action": "change",
+        "itemRevision": 2,
+        "nonce": "FFFFFFFFFFFFFFFFFFFFFFFF",
+        "asked": "41e6d732e9919c6ab489f8408a2bc29c2a6304ba41769fd12ed340d68136de1a"
+      },
+      "text": "{\"action\":\"change\",\"asCorrection\":true,\"asked\":\"41e6d732e9919c6ab489f8408a2bc29c2a6304ba41769fd12ed340d68136de1a\",\"choices\":[\"Spaces\"],\"client\":\"phone\",\"group\":null,\"isDeferred\":null,\"isDone\":null,\"item\":\"q1\",\"itemRevision\":2,\"nonce\":\"FFFFFFFFFFFFFFFFFFFFFFFF\",\"origin\":\"s3ss10n-0wn-1d-AAAAAAAA\",\"sentAt\":1800000000.5,\"target\":\"t1\",\"text\":\"\"}",
+      "publicKey": "BLOlx8PBXqAATprdcWcTdOo-be44JX_vFxcyw8_Dxfdzi0E2fxQsML3TecG0NgejRqia6N0WJxKijunke3k68uc",
+      "fingerprint": "1B77-282C-A107-A567-39AA",
+      "signature": "gFWX4RBZT44H3vNaeJDBXj6rEhtvUbxUjcU9nV0z8XwXvOa9PfnZ3tRGGnnNRcRkW_vb3dN46StNBnM8oMSxWQ"
     }
   ]
 }

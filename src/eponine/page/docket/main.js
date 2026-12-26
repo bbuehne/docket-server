@@ -110,7 +110,7 @@ function drawToast(onScreen) {
 }
 
 function forgetGone() {
-  const live = new Set([...state.targets.values()].flatMap(target => (target.items || []).map(item => keyOf(target.id, item.id))));
+  const live = new Set([...state.targets.values()].flatMap(target => [...(target.items || []), ...(target.decided || [])].map(item => keyOf(target.id, item.id))));
   for (const key of state.cards.keys()) if (!live.has(key)) state.cards.delete(key);
   // What was being written stays a while, in case the item comes back.
   for (const [key, draft] of state.drafts) if (!live.has(key)) draft.isGone = true;
