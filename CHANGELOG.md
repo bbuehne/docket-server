@@ -6,7 +6,11 @@ calls under `/v1/` keep working for existing clients throughout: a field may be
 added, never removed or given another meaning. `GET /v1/health` gives the
 version running, and `formats`, which changes whenever a message does.
 
-## Unreleased
+## 0.6.0 (2026-12-25)
+
+Upgrading changes the database once (to change 5), having first copied it. It
+also changes Havresac's own database once (to change 3), which is not copied
+first: if you may want to go back, stop Havresac and copy its folder before.
 
 ### Added
 
